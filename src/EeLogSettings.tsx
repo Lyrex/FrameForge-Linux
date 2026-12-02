@@ -5,6 +5,7 @@
 // settings and other saves cannot clobber it.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ROW_CLASS, ROW_INFO_CLASS, ROW_LABEL_CLASS, ROW_DESC_CLASS, SECTION_CLASS, SECTION_TITLE_CLASS } from "./shared/settingsStyles";
 
 interface EeLogStatus {
   detected: string | null;
@@ -46,21 +47,21 @@ export default function EeLogSettings() {
   }, [path]);
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-title">Game Log</div>
-      <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>
-        Trade, riven and reward detection all read Warframe's <code style={{ fontSize: 10 }}>EE.log</code>.
+    <div className={SECTION_CLASS}>
+      <div className={SECTION_TITLE_CLASS}>Game Log</div>
+      <div className="mb-2 text-11 leading-1.5 text-muted">
+        Trade, riven and reward detection all read Warframe's <code className="text-10">EE.log</code>.
         Steam, Flatpak Steam, Lutris and plain Wine prefixes are found automatically; set a path here if yours is somewhere else.
       </div>
-      <div className="settings-row">
-        <div className="settings-row-info" style={{ flex: 1 }}>
-          <span className="settings-row-label">EE.log path</span>
+      <div className={ROW_CLASS}>
+        <div className={`${ROW_INFO_CLASS} flex-1`}>
+          <span className={ROW_LABEL_CLASS}>EE.log path</span>
           <input
             type="text"
             value={draft}
             spellCheck={false}
             placeholder={status?.detected ?? "Detecting…"}
-            style={{ width: "100%", marginTop: 4, fontSize: 11, fontFamily: "monospace", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 4, color: "var(--text)", padding: "4px 6px" }}
+            className="mt-1 w-full rounded-4 border border-border bg-surface px-1.5 py-1 font-mono text-11 text-foreground focus:border-accent focus:outline-none"
             onChange={e => setDraft(e.target.value)}
             onBlur={e => {
               const next = e.target.value.trim();
@@ -72,12 +73,12 @@ export default function EeLogSettings() {
               });
             }}
           />
-          <span className="settings-row-desc" style={{ marginTop: 4 }}>
+          <span className={`${ROW_DESC_CLASS} mt-1`}>
             Leave empty to auto-detect. Takes effect after a restart.
             {status && !status.exists && (
               (path ?? "").trim() !== ""
-                ? <span style={{ color: "#f0c040" }}> No file there yet. Expected if Warframe has not run since you set this; otherwise check the path.</span>
-                : <span style={{ color: "#f0c040" }}> Nothing at the detected path. Normal before Warframe's first run; set a path here if the game lives somewhere else.</span>
+                ? <span className="text-warning"> No file there yet. Expected if Warframe has not run since you set this; otherwise check the path.</span>
+                : <span className="text-warning"> Nothing at the detected path. Normal before Warframe's first run; set a path here if the game lives somewhere else.</span>
             )}
           </span>
         </div>

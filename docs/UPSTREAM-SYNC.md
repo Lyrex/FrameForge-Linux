@@ -144,3 +144,5 @@ inside release squashes and closes them unmerged, so PR state is not evidence
 | v2.8.0 | Blob scan seeded at the enclosing brace | #25 |
 | v2.8.0 | Market list shows known price instead of loading spinner | #26 |
 | v2.8.0 | Riven OCR reads the whole card without its border | #27 |
+| v4.7.0 | Arbitrations tab: schedule, alerts, run history | #71 |
+| v4.7.2 | Mastery tab replacing Weapons | #101 |

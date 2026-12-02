@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { TAURI_EVENTS } from "../constants/tauri";
+import { invoke } from "@tauri-apps/api/core";
+import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
+import { parseOverlayOffsets, type OverlayOffsets } from "../types/settings";
 import { getCurrentWindow, primaryMonitor, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { overlayScale } from "./uiScale";
 
@@ -19,11 +21,17 @@ const RIGHT_MARGIN = 100;
  * callback ref: the root does not exist until a payload arrives, so a
  * mount-time effect would have nothing to observe.
  */
-export function useOverlayWindow(width: number, anchor: OverlayAnchor) {
-  const roRef   = useRef<ResizeObserver | null>(null);
-  const rootRef = useRef<HTMLDivElement | null>(null);
+export function useOverlayWindow(
+  width: number,
+  anchor: OverlayAnchor,
+  offsetKeys?: [keyof OverlayOffsets, keyof OverlayOffsets],
+) {
+  const roRef     = useRef<ResizeObserver | null>(null);
+  const rootRef   = useRef<HTMLDivElement | null>(null);
+  const offsetRef = useRef<[number, number]>([0, 0]);
+  const [offX, offY] = offsetKeys ?? [];
 
-  // contentRect reports the pre-zoom layout size; the drawn size is × scale.
+  // offsetHeight is the pre-zoom layout size; the drawn size is × scale.
   const place = useCallback(async (layoutHeight: number) => {
     if (layoutHeight <= 0) return;
     const s = overlayScale();
@@ -42,7 +50,8 @@ export function useOverlayWindow(width: number, anchor: OverlayAnchor) {
       }
       const win = getCurrentWindow();
       await win.setSize(new LogicalSize(Math.round(w), Math.round(h)));
-      await win.setPosition(new LogicalPosition(Math.round(Math.max(0, x)), TOP_MARGIN));
+      const [dx, dy] = offsetRef.current;
+      await win.setPosition(new LogicalPosition(Math.round(Math.max(0, x + dx)), Math.max(0, TOP_MARGIN + dy)));
     } catch {}
   }, [width, anchor]);
 
@@ -50,19 +59,33 @@ export function useOverlayWindow(width: number, anchor: OverlayAnchor) {
     if (roRef.current) { roRef.current.disconnect(); roRef.current = null; }
     rootRef.current = el;
     if (!el) return;
-    const ro = new ResizeObserver(entries => place(Math.ceil(entries[0].contentRect.height)));
+    // offsetHeight is the border box; contentRect leaves out the root's
+    // padding and border, which clipped the bottom of the window.
+    const ro = new ResizeObserver(() => {
+      if (rootRef.current) place(Math.ceil(rootRef.current.offsetHeight));
+    });
     ro.observe(el);
     roRef.current = ro;
   }, [place]);
 
-  // Refit an already-open window when the overlay scale changes.
   useEffect(() => {
-    const un = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => {
+    const refit = async () => {
+      if (offX && offY) {
+        try {
+          const json = await invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS);
+          const o = parseOverlayOffsets(json ? JSON.parse(json).overlayOffsets : undefined);
+          offsetRef.current = [o[offX], o[offY]];
+        } catch {
+          // Keep the last offset; a bad settings file should not move the overlay.
+        }
+      }
       const el = rootRef.current;
-      if (el) place(Math.ceil(el.getBoundingClientRect().height / overlayScale()));
-    });
+      if (el) place(Math.ceil(el.offsetHeight));
+    };
+    void refit();
+    const un = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => { void refit(); });
     return () => { un.then(f => f()); };
-  }, [place]);
+  }, [place, offX, offY]);
 
   return root;
 }

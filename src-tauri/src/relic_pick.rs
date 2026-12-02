@@ -23,6 +23,19 @@ pub(crate) fn show_overlay(app: &tauri::AppHandle, label: &str) {
 
 // ── Relic pick overlay ────────────────────────────────────────────────────────
 
+/// One overlay's saved x/y offset (logical pixels) from settings.json.
+/// Missing settings or missing axes mean 0, which keeps the built-in placement.
+fn saved_offset(app: &tauri::AppHandle, prefix: &str) -> (f64, f64) {
+    use tauri::Manager;
+    let Some(state) = app.try_state::<AppState>() else { return (0.0, 0.0) };
+    let Ok(map) = crate::settings::read_settings_map(&state.settings_path) else { return (0.0, 0.0) };
+    let Some(obj) = map.get("overlayOffsets").and_then(|v| v.as_object()) else { return (0.0, 0.0) };
+    let axis = |suffix: &str| -> f64 {
+        obj.get(&format!("{prefix}{suffix}")).and_then(|v| v.as_f64()).unwrap_or(0.0)
+    };
+    (axis("X"), axis("Y"))
+}
+
 pub(crate) fn relic_pick_show(app: &tauri::AppHandle) {
     show_overlay(app, "relic-pick-overlay");
 }
@@ -81,6 +94,19 @@ pub(crate) fn test_relic_pick_overlay(era: String, app: tauri::AppHandle) -> Str
     relic_pick_show(&app);
     let _ = app.emit(events::RELIC_PICK_OPEN, &payload);
     format!("Emitted relic-pick-open: era={}, {} relics in inventory", era, relic_count)
+}
+
+/// Debug/preview: hide the relic pick overlay again (pairs with test_relic_pick_overlay).
+#[tauri::command]
+pub(crate) fn hide_relic_pick_overlay(app: tauri::AppHandle) {
+    relic_pick_hide(&app);
+}
+
+/// Position and show the pick window without emitting a payload — used by the
+/// outline toggle and by live offset changes, which only need the placement.
+#[tauri::command]
+pub(crate) fn show_relic_pick_window(app: tauri::AppHandle) {
+    relic_pick_show(&app);
 }
 
 /// Debug: return the last ~4 KB of EE.log so we can see what strings appear when
@@ -303,6 +329,12 @@ pub(crate) fn show_overlay_window(
     let _ = win.set_size(tauri::Size::Physical(
         tauri::PhysicalSize { width: w, height: h }
     ));
+    // Caller passes physical pixels, offsets are stored as logical — scale them
+    // with the window's own monitor so the shift reads the same at any DPI.
+    let (off_x, off_y) = saved_offset(&app, "relic");
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let x = x + (off_x * scale).round() as i32;
+    let y = y + (off_y * scale).round() as i32;
     let _ = win.set_position(tauri::Position::Physical(
         tauri::PhysicalPosition { x, y }
     ));
@@ -320,7 +352,7 @@ pub(crate) fn show_overlay_window(
         if url.as_str() == "about:blank" || url.as_str().starts_with("about:") {
             debug!(%url, "deferred load detected, navigating to overlay URL");
             let overlay_url = if cfg!(debug_assertions) {
-                "http://localhost:1420/index.html?overlay"
+                "http://localhost:1422/index.html?overlay"
             } else {
                 "tauri://localhost/index.html?overlay"
             };

@@ -4,17 +4,26 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ALL_STATS, verdictColor } from "./rivenTypes";
 import { PlatIcon } from "../shared/icons";
 import type { AuctionQuery, GradedAuction, GradedStat } from "./rivenTypes";
-import "./RivenSearch.css";
+import { FilterBar, FilterChip, FilterLabel, FilterSeparator, FoundrySearch } from "../shared/ui/FilterControls";
+import { RIV_BUFF, RIV_CARD, RIV_CARD_HDR, RIV_CARD_META, RIV_CURSE, RIV_LIST, RIV_MOD_NAME, RIV_SELL, RIV_WEAPON } from "./rivenStyles";
+
+const RS_NUM = "w-12 bg-surface border border-border rounded-4 text-foreground text-11 px-1 py-px outline-none focus:border-accent";
+// The stat pickers list every riven stat. They scroll on their own so the
+// results stay on screen.
+const RS_FILTERS = "max-h-19 overflow-y-auto";
+const RS_MESSAGE = "flex flex-col items-center gap-1.5 px-5 py-10 text-center text-12 text-muted [&_strong]:text-13 [&_strong]:text-foreground";
+const RS_VERDICT = "text-11 font-semibold";
+const SELLER_DOT: Record<string, string> = { ingame: "bg-success", online: "bg-ducat" };
 
 const POLARITIES = ["madurai", "vazarin", "naramon"];
 
 function StatRow({ stat }: { stat: GradedStat }) {
   return (
-    <div className={`rs-stat ${stat.positive ? "riven-buff" : "riven-curse"}`}>
-      <span className="rs-stat-label">{stat.label}</span>
-      <span className="rs-stat-value">{stat.display}</span>
-      <span className="rs-stat-range">
-        <span className="rs-stat-range-fill" style={{ width: `${Math.min(100, Math.round(stat.position * 100))}%` }} />
+    <div className={`flex items-center gap-1.5 text-11 rounded-3 px-1.5 py-px ${stat.positive ? RIV_BUFF : RIV_CURSE}`}>
+      <span className="flex-1">{stat.label}</span>
+      <span className="tabular-nums">{stat.display}</span>
+      <span className="w-15 h-1 rounded-2 bg-white/12 shrink-0">
+        <span className="block h-full rounded-2 bg-current" style={{ width: `${Math.min(100, Math.round(stat.position * 100))}%` }} />
       </span>
     </div>
   );
@@ -92,18 +101,17 @@ export default function RivenSearch() {
     arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v];
 
   return (
-    <div className="rs-tab">
-      <div className="foundry-search-wrap rs-weapon-wrap">
-        <input
-          className="foundry-search"
+    <div className="flex-1 flex flex-col min-h-0">
+      <div className="relative px-2 pt-1.5 pb-1 shrink-0">
+        <FoundrySearch
           placeholder="Weapon name — leave empty to search all…"
           value={weapon}
           onChange={e => setWeapon(e.target.value)}
         />
         {suggestions.length > 0 && (
-          <div className="rs-suggestions">
+          <div className="absolute z-20 left-2 right-2 bg-surface border border-border rounded-6 max-h-50 overflow-y-auto">
             {suggestions.map(w => (
-              <div key={w} className="rs-suggestion"
+              <div key={w} className="px-2 py-1 text-12 text-foreground cursor-pointer hover:bg-accent/15"
                    onClick={() => setWeapon(w)}>
                 {w.charAt(0).toUpperCase() + w.slice(1)}
               </div>
@@ -112,103 +120,103 @@ export default function RivenSearch() {
         )}
       </div>
 
-      <div className="filter-bar rs-filters">
-        <span className="fbar-label">Positives:</span>
+      <FilterBar className={RS_FILTERS}>
+        <FilterLabel>Positives:</FilterLabel>
         {ALL_STATS.map(s => (
-          <button key={s} className={`fchip ${positives.includes(s) ? "fchip-on" : ""}`}
-                  onClick={() => setPositives(p => toggle(p, s))}>{s}</button>
+          <FilterChip key={s} active={positives.includes(s)}
+                  onClick={() => setPositives(p => toggle(p, s))}>{s}</FilterChip>
         ))}
-      </div>
+      </FilterBar>
 
-      <div className="filter-bar rs-filters">
-        <span className="fbar-label">Negative:</span>
+      <FilterBar className={RS_FILTERS}>
+        <FilterLabel>Negative:</FilterLabel>
         {ALL_STATS.map(s => (
-          <button key={s} className={`fchip ${negative === s ? "fchip-on" : ""}`}
-                  onClick={() => setNegative(n => n === s ? null : s)}>{s}</button>
+          <FilterChip key={s} active={negative === s}
+                  onClick={() => setNegative(n => n === s ? null : s)}>{s}</FilterChip>
         ))}
-      </div>
+      </FilterBar>
 
-      <div className="filter-bar">
-        <span className="fbar-label">Polarity:</span>
+      <FilterBar>
+        <FilterLabel>Polarity:</FilterLabel>
         {POLARITIES.map(p => (
-          <button key={p} className={`fchip ${polarity === p ? "fchip-on" : ""}`}
-                  onClick={() => setPolarity(cur => cur === p ? null : p)}>{p}</button>
+          <FilterChip key={p} active={polarity === p}
+                  onClick={() => setPolarity(cur => cur === p ? null : p)}>{p}</FilterChip>
         ))}
-        <span className="fbar-sep" />
-        <span className="fbar-label">MR</span>
-        <input className="rs-num" type="number" min={0} max={16} placeholder="min"
+        <FilterSeparator />
+        <FilterLabel>MR</FilterLabel>
+        <input className={RS_NUM} type="number" min={0} max={16} placeholder="min"
                value={masteryMin} onChange={e => setMasteryMin(e.target.value)} />
-        <input className="rs-num" type="number" min={0} max={16} placeholder="max"
+        <input className={RS_NUM} type="number" min={0} max={16} placeholder="max"
                value={masteryMax} onChange={e => setMasteryMax(e.target.value)} />
-        <span className="fbar-sep" />
-        <span className="fbar-label">Rerolls</span>
-        <input className="rs-num" type="number" min={0} placeholder="min"
+        <FilterSeparator />
+        <FilterLabel>Rerolls</FilterLabel>
+        <input className={RS_NUM} type="number" min={0} placeholder="min"
                value={rerollsMin} onChange={e => setRerollsMin(e.target.value)} />
-        <input className="rs-num" type="number" min={0} placeholder="max"
+        <input className={RS_NUM} type="number" min={0} placeholder="max"
                value={rerollsMax} onChange={e => setRerollsMax(e.target.value)} />
-        <span className="fbar-sep" />
-        <button className={`fchip ${buyoutOnly ? "fchip-on" : ""}`}
-                onClick={() => setBuyoutOnly(v => !v)}>Buyout only</button>
-        <span className="fbar-sep" />
-        <span className="fbar-label">Sort:</span>
-        <button className={`fchip ${sort === "price" ? "fchip-on" : ""}`} onClick={() => setSort("price")}>Price</button>
-        <button className={`fchip ${sort === "score" ? "fchip-on" : ""}`} onClick={() => setSort("score")}>Score</button>
-        <span className="fbar-sep" />
-        <button className="fchip fchip-reset" onClick={runSearch} disabled={searching}>
+        <FilterSeparator />
+        <FilterChip active={buyoutOnly}
+                onClick={() => setBuyoutOnly(v => !v)}>Buyout only</FilterChip>
+        <FilterSeparator />
+        <FilterLabel>Sort:</FilterLabel>
+        <FilterChip active={sort === "price"} onClick={() => setSort("price")}>Price</FilterChip>
+        <FilterChip active={sort === "score"} onClick={() => setSort("score")}>Score</FilterChip>
+        <FilterSeparator />
+        <FilterChip reset onClick={runSearch} disabled={searching}>
           {searching ? "Searching…" : "Search"}
-        </button>
-      </div>
+        </FilterChip>
+      </FilterBar>
 
-      <div className="rs-results">
+      <div className="flex-1 overflow-y-auto p-2.5 min-h-0">
         {error && (
-          <div className="rs-message rs-message-error">
+          <div className={`${RS_MESSAGE} [&_strong]:text-danger!`}>
             <strong>The search failed.</strong>
             <span>{error}</span>
-            <button className="fchip fchip-reset" onClick={runSearch}>Try again</button>
+            <FilterChip reset onClick={runSearch}>Try again</FilterChip>
           </div>
         )}
 
         {!error && results === null && (
-          <div className="rs-message">Pick a weapon and the stats you want, then hit Search.</div>
+          <div className={RS_MESSAGE}>Pick a weapon and the stats you want, then hit Search.</div>
         )}
 
         {!error && results !== null && results.length === 0 && (
-          <div className="rs-message">
+          <div className={RS_MESSAGE}>
             <strong>No auctions match these filters.</strong>
             <span>Nothing is wrong — try dropping a stat or widening the MR and reroll ranges.</span>
           </div>
         )}
 
         {!error && sorted.length > 0 && (
-          <div className="rivens-list">
+          <div className={RIV_LIST}>
             {sorted.map(a => {
               const analysis = a.riven.analysis;
               return (
-                <div key={a.auction_id} className="riven-card">
-                  <div className="riven-card-header">
-                    <span className="riven-weapon">
-                      {a.riven.weapon_name ? <>{a.riven.weapon_name}<span className="riven-mod-name"> {a.riven.mod_name}</span></> : a.riven.mod_name}
+                <div key={a.auction_id} className={`${RIV_CARD} border-border`}>
+                  <div className={RIV_CARD_HDR}>
+                    <span className={RIV_WEAPON}>
+                      {a.riven.weapon_name ? <>{a.riven.weapon_name}<span className={RIV_MOD_NAME}> {a.riven.mod_name}</span></> : a.riven.mod_name}
                     </span>
                     {analysis
-                      ? <span className="rs-verdict" style={{ color: verdictColor(analysis.verdict) }}>
+                      ? <span className={RS_VERDICT} style={{ color: verdictColor(analysis.verdict) }}>
                           {analysis.verdict} · {Math.round(analysis.score * 100)}%
                         </span>
-                      : <span className="rs-verdict rs-no-grade">no grading data</span>}
-                    <button className="riven-sell-btn" onClick={() => openUrl(a.url)}>Open ↗</button>
+                      : <span className={`${RS_VERDICT} text-muted font-normal italic`}>no grading data</span>}
+                    <button className={RIV_SELL} onClick={() => openUrl(a.url)}>Open ↗</button>
                   </div>
 
-                  <div className="riven-card-meta">
-                    {a.buyout_price !== null && <span className="rs-price"><PlatIcon size={12} />{a.buyout_price} buyout</span>}
+                  <div className={RIV_CARD_META}>
+                    {a.buyout_price !== null && <span className="inline-flex items-center gap-0.75 text-foreground"><PlatIcon size={12} />{a.buyout_price} buyout</span>}
                     {a.starting_price !== null && <span>start {a.starting_price}</span>}
                     {a.top_bid !== null && <span>top bid {a.top_bid}</span>}
-                    <span>{a.seller_name} <span className={`rs-dot rs-dot-${a.seller_status}`} />{a.seller_status}</span>
+                    <span>{a.seller_name} <span className={`inline-block size-1.5 rounded-full mr-0.75 ${SELLER_DOT[a.seller_status] ?? "bg-muted"}`} />{a.seller_status}</span>
                     {a.riven.polarity && <span>{a.riven.polarity}</span>}
                     {a.riven.mastery_level !== null && <span>MR {a.riven.mastery_level}</span>}
                     <span>rank {a.riven.mod_rank}</span>
                     <span>{a.riven.rerolls} rerolls</span>
                   </div>
 
-                  <div className="riven-stats rs-stats">
+                  <div className="flex flex-col gap-0.5 mt-0.5">
                     {[...a.riven.buffs, ...a.riven.curses].map((s, i) => <StatRow key={i} stat={s} />)}
                   </div>
                 </div>

@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import "./Mastery.css";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import type { ClockFormat } from "../lib/clockFormat";
@@ -12,10 +11,11 @@ import WhatNext from "./WhatNext";
 import TargetMr from "./TargetMr";
 import type { InventoryItem } from "../types/items";
 import type { MasteryOverview, MasteryProvenance } from "../types/mastery";
+import { MST_ROOT, MST_VIEWS, MST_VIEW_SWITCH, MST_BODY, MST_EMPTY, MST_SELECT, filterBtnClass, pillClass } from "./masteryStyles";
 
 function ProvenancePill({ provenance, now, clockFormat }: { provenance: MasteryProvenance; now: number; clockFormat: ClockFormat }) {
   const { state, text, title } = pillSummary(provenance, now, clockFormat);
-  return <span className={`mst-pill mst-pill-${state}`} title={title}>{text}</span>;
+  return <span className={pillClass(state)} title={title}>{text}</span>;
 }
 
 interface Props {
@@ -54,10 +54,18 @@ export default function Mastery({ inventory, refreshKey, clockFormat, tracked, o
 
   useEffect(() => {
     let stale = false;
-    invoke<MasteryOverview>(TAURI_COMMANDS.GET_MASTERY_OVERVIEW)
-      .then(o => { if (!stale) { setOverview(o); setError(null); setNow(Math.floor(Date.now() / 1000)); } })
-      .catch(e => { if (!stale) setError(String(e)); });
-    return () => { stale = true; };
+    // inventory churns several times within the same tick during cold boot
+    // (catalog, quantities, mastery XP, etc. each land separately) — without
+    // this, each one cancels the in-flight fetch and restarts it, so the
+    // overview never gets a chance to land.
+    const debounce = setTimeout(() => {
+      invoke<MasteryOverview>(TAURI_COMMANDS.GET_MASTERY_OVERVIEW)
+        .then(o => {
+          if (!stale) { setOverview(o); setError(null); setNow(Math.floor(Date.now() / 1000)); }
+        })
+        .catch(e => { if (!stale) setError(String(e)); });
+    }, 300);
+    return () => { stale = true; clearTimeout(debounce); };
   }, [inventory, refreshKey, observationKey]);
 
   // Quotes are fetched only once the platinum view asks for them, a few a
@@ -101,14 +109,14 @@ export default function Mastery({ inventory, refreshKey, clockFormat, tracked, o
   const update = (patch: Partial<MasteryControls>) => setControls(c => ({ ...c, ...patch }));
 
   return (
-    <div className="mst-root">
-      <div className="mst-toolbar mst-views">
-        <div role="group" aria-label="Mastery view" className="mst-view-switch">
+    <div className={MST_ROOT}>
+      <div className={MST_VIEWS}>
+        <div role="group" aria-label="Mastery view" className={MST_VIEW_SWITCH}>
           {VIEW_OPTIONS.map(v => (
             <button
               key={v.key}
               aria-pressed={controls.view === v.key}
-              className={`mst-filter-btn ${controls.view === v.key ? "active" : ""}`}
+              className={filterBtnClass(controls.view === v.key)}
               onClick={() => update({ view: v.key })}
             >
               {v.label}
@@ -117,14 +125,14 @@ export default function Mastery({ inventory, refreshKey, clockFormat, tracked, o
         </div>
         {overview && <Progress counts={overview.counts} label="All" />}
         {overview && <ProvenancePill provenance={overview.provenance} now={now} clockFormat={clockFormat} />}
-        <label className="mst-select" title="Only what is not blocked, without the filters">
+        <label className={MST_SELECT} title="Only what is not blocked, without the filters">
           <input type="checkbox" checked={controls.easy} onChange={e => update({ easy: e.target.checked })} />
           Easy mode
         </label>
       </div>
 
-      {error && <div className="mst-body"><div className="mst-empty">Mastery overview unavailable: {error}</div></div>}
-      {!error && !overview && <div className="mst-body"><div className="mst-empty">Loading mastery…</div></div>}
+      {error && <div className={MST_BODY}><div className={MST_EMPTY}>Mastery overview unavailable: {error}</div></div>}
+      {!error && !overview && <div className={MST_BODY}><div className={MST_EMPTY}>Loading mastery…</div></div>}
       {overview && controls.view === "collection" && <Collection overview={overview} />}
       {overview && controls.view === "whatnext" && (
         <WhatNext overview={overview} controls={controls} onChange={update} now={now} clockFormat={clockFormat} />

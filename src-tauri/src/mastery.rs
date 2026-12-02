@@ -459,13 +459,13 @@ pub(crate) async fn evaluate_mastery_plan(app: tauri::AppHandle, plan: MasteryPl
 }
 
 #[tauri::command]
-pub(crate) fn load_mastery_plan(state: tauri::State<'_, AppState>) -> Option<MasteryPlan> {
-    state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).record().plan.clone()
+pub(crate) fn load_mastery_plan(state: tauri::State<'_, AppState>) -> Result<Option<MasteryPlan>, String> {
+    Ok(state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).record().plan.clone())
 }
 
 #[tauri::command]
-pub(crate) fn save_mastery_plan(state: tauri::State<'_, AppState>, plan: MasteryPlan) {
-    state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).set_plan(plan);
+pub(crate) fn save_mastery_plan(state: tauri::State<'_, AppState>, plan: MasteryPlan) -> Result<(), String> {
+    state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).set_plan(plan)
 }
 
 /// Builds the overview and, once an inventory scan says what the player
@@ -531,8 +531,23 @@ fn planning_inventory(inventory: InventoryStateCache) -> Option<InventoryStateCa
 
 /// Prime parts carry a ducat value; the catalogue's `tradable` flag covers
 /// whole items players sell, such as Baro and syndicate weapons.
+///
+/// WFCD marks some genuinely non-tradeable items `tradable: true`. Without
+/// this exclusion they pass the filter below and show up as a spurious
+/// "not listed" purchase/component — e.g. "Orokin Ducats x1000" on the
+/// Paracesis recipe (Ducats are a currency, never a listable item), or
+/// "Ignis Wraith: not listed" in the With Platinum tab (bound reward
+/// weapon — untradeable even as a blueprint, confirmed on the wiki; the
+/// other Wraith/Vandal clantech weapons are genuinely tradeable, so this
+/// is a per-item fix, not a category exclusion).
+const NON_TRADEABLE_OVERRIDE: &[&str] = &[
+    "/Lotus/Types/Items/MiscItems/PrimeBucks",            // Orokin Ducats
+    "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith", // Ignis Wraith
+];
+
 fn market_items(items: &[WfcdItem]) -> HashSet<String> {
     items.iter()
+        .filter(|i| !NON_TRADEABLE_OVERRIDE.contains(&i.unique_name.as_str()))
         .filter(|i| i.ducats.is_some() || i.tradable == Some(true))
         .map(|i| i.unique_name.clone())
         .collect()

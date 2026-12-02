@@ -1,5 +1,3 @@
-import type { ModCopy } from "./inventory";
-import type { QuantityMap } from "./items";
 import type { WfmRivenAttribute } from "./market";
 import type { RivenStat } from "./rivens";
 import type { SettingsSnapshot } from "./settings";
@@ -10,12 +8,6 @@ export interface RelicRewardsPayload {
 }
 
 export type PendingRelicRewards = RelicRewardsPayload | null;
-
-export interface SavedApiInventory extends Record<string, unknown> {
-  apiQuantities: QuantityMap;
-  apiModCopies: ModCopy[];
-  consumedSuits: string[];
-}
 
 export interface OverlayWindowBounds extends Record<string, unknown> {
   x: number;
@@ -65,6 +57,11 @@ export interface AddTradeArgs extends Record<string, unknown> {
   sessionId?: string;
   tradeType?: string;
   timestamp?: string;
+}
+
+export interface UpdateTradeArgs extends Record<string, unknown> {
+  id: number;
+  platinum: number;
 }
 
 export interface WfmCreateRivenAuctionArgs extends Record<string, unknown> {

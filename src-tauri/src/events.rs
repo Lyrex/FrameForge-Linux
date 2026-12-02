@@ -34,6 +34,7 @@ pub const MASTERY_OBSERVED: &str = "mastery-observed";
 pub const INVENTORY_UPDATE: &str = "inventory-update";
 pub const INVENTORY_REWARD: &str = "inventory-reward";
 pub const CATALOGUE_UPDATED: &str = "catalogue-updated";
+pub const BULK_PRICES_UPDATED: &str = "bulk-prices-updated";
 pub const TRADE_COMPLETED: &str = "trade-completed";
 pub const STATS_CHANGED: &str = "stats-changed";
 

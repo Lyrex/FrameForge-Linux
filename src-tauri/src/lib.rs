@@ -38,6 +38,7 @@ mod wfm;
 mod app_state;
 mod catalogue;
 mod companion_api;
+mod companions;
 mod credentials;
 mod diagnostics;
 mod events;
@@ -76,6 +77,7 @@ pub struct OcrParams<'a> {
     capture_info: &'a str,
     hint_squad_size: Option<usize>,
     player_names: &'a [String],
+    own_item: Option<&'a str>,
 }
 
 // ─── Live monitor ─────────────────────────────────────────────────────────────
@@ -116,7 +118,6 @@ async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
 
     let debug_path = state.roots.state.join("frameforge_reward_debug.txt");
     let last_found_path = state.roots.state.join("frameforge_last_reward.txt");
-    monitor::start_memory_trigger(app);
     monitor::start_legacy_reward_worker(state.monitor_active.clone(), debug_path, last_found_path);
 
     Ok(())
@@ -325,6 +326,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             blob_sync_pending: Arc::new(AtomicBool::new(false)),
             blob_log_enabled: Arc::new(AtomicBool::new(false)),
             blob_log_dir,
+            wfm_whisper_log_enabled: Arc::new(AtomicBool::new(false)),
             wfm: {
                 let w = Arc::new(Wfm::new());
                 w.load_quotes(&wfm_quotes_path);
@@ -353,8 +355,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             corrections,
             force_pid_check: Arc::new(AtomicBool::new(false)),
             relic_pick_overlay_enabled: Arc::new(AtomicBool::new(true)),
-            mem_trigger_enabled: Arc::new(AtomicBool::new(false)),
             arbitration_overlay_enabled: Arc::new(AtomicBool::new(false)),
+            overlays_enabled: Arc::new(AtomicBool::new(true)),
         })
         .setup(|app| {
             use tauri::Manager;
@@ -402,6 +404,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = win.set_ignore_cursor_events(true);
                     overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
                 }
+            }
+
+            // The picker turns on click-through from its page as soon as it
+            // mounts. On GTK that request unwraps the window's GdkWindow, which
+            // a never-mapped window does not have yet, and the panic aborts the
+            // app. Mapping it once here creates the GdkWindow before the page
+            // can ask.
+            if let Some(win) = app.get_webview_window("relic-pick-overlay") {
+                let _ = win.show();
+                park_overlay_offscreen(app.handle(), "relic-pick-overlay");
+                overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
             }
 
             // The riven panel is created from the frontend on demand and is on
@@ -481,6 +494,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             stats::get_item_snapshots,
             trade_log::get_trades,
             trade_log::add_trade,
+            trade_log::update_trade,
             stats::get_arbitration_runs,
             stats::delete_arbitration_run,
             stats::export_stats,
@@ -493,6 +507,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             diagnostics::toggle_raw_scan,
             diagnostics::set_blob_log,
             diagnostics::set_auto_capture_enabled,
+            diagnostics::set_wfm_whisper_log,
+            diagnostics::get_wfm_whisper_debug_log,
             updater::check_for_update,
             updater::pending_update,
             updater::restart_app,
@@ -515,6 +531,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             wfm_queue::wfm_get_cached_prices,
             wfm_top::get_wfm_top_items,
             wfm_commands::get_item_price,
+            pricing::get_bulk_prices,
             settings::factory_reset,
             pricing::refresh_all_caches,
             pricing::get_cache_statuses,
@@ -582,13 +599,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             monitor::stop_monitor,
             monitor::poke_scan,
             monitor::set_relic_pick_enabled,
-            monitor::set_mem_trigger_enabled,
+            monitor::set_overlays_enabled,
             relic_pick::set_arbitration_overlay_enabled,
             monitor::get_monitor_status,
             platform::get_system_locale,
             catalogue::get_current_crafting,
             relic_pick::debug_detect_fissure_era,
             relic_pick::test_relic_pick_overlay,
+            relic_pick::hide_relic_pick_overlay,
+            relic_pick::show_relic_pick_window,
             relic_pick::test_arbitration_overlay,
             relic_pick::debug_ee_log_tail,
             wfcd::get_drop_data,

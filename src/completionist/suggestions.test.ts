@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  acquisitionLines, actionText, activePreset, alsoNeedsText, chanceText, costText, DEFAULT_CONTROLS, inSuggestions, parseControls, quoteText, PRESETS, rankPurchases, readyText, remainingText, shownControls, sourceLines, visibleOpportunities, visiblePurchases,
+  acquisitionLines, actionText, activePreset, alsoNeedsText, chanceText, costText, DEFAULT_CONTROLS, inSuggestions, parseControls, quoteText, PRESETS, rankPurchases, readyText, remainingText, shownControls, sourceLines, statusPill, visibleOpportunities, visiblePurchases,
 } from "./suggestions.ts";
 import { RELIC_SUGGESTION_THRESHOLD } from "../constants/relics.ts";
 import { blockerText } from "../constants/blockers.ts";
@@ -378,4 +378,9 @@ test("blocker labels come from the kind, with the numbers formatted", () => {
   }
   assert.equal(blockerText({ kind: "standing_rank_below", required: 3, syndicate: "The Hex" }), "Rank 3 with The Hex needed");
   assert.equal(blockerText({ kind: "standing_short", short: 4_000 }), "4,000 standing short");
+});
+
+test("an opportunity whose access is unknown never reads as available", () => {
+  assert.deepEqual(statusPill(opportunity("Braton", { access: "unknown", blockers: [{ kind: "drop_sources_unknown" }] })), { label: "Unknown access", tone: "unknown" });
+  assert.equal(statusPill(opportunity("Braton")).label, "Available");
 });

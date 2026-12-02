@@ -8,14 +8,15 @@ import { TAURI_COMMANDS } from "../constants/tauri";
 import { wfmSlugLookup } from "../utils";
 import { dayAndClock, type ClockFormat } from "../lib/clockFormat";
 import {
-  actionText, activeFilters, chanceText, costText, quoteText, remainingText, shownControls, visibleOpportunities, visiblePurchases,
-  ACCESS_LABELS, COMPARISON_OPTIONS, RELIC_GROUP_LABELS, RELIC_GROUP_ORDER, RESULT_OPTIONS, STAGE_LABELS, STAGE_ORDER,
+  actionText, activeFilters, chanceText, costText, quoteText, remainingText, shownControls, statusPill, visibleOpportunities, visiblePurchases,
+  COMPARISON_OPTIONS, RELIC_GROUP_LABELS, RELIC_GROUP_ORDER, RESULT_OPTIONS, STAGE_LABELS, STAGE_ORDER,
   type Comparison, type MasteryControls, type Priced,
 } from "./suggestions";
 import { OpportunityModal } from "./OpportunityModal";
 import type { Listing, MasteryOverview, Opportunity } from "../types/mastery";
 import type { WfmItem } from "../types/market";
 import type { WfmSession } from "../types/tauri";
+import { MST_TABS, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, mstTabClass, pillClass, MST_PILL_KIND, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_BLOCKERS, MST_OPP_ACTION, MST_OPP_LISTINGS, quoteClass } from "./masteryStyles";
 
 /** A click on a button inside the row belongs to the button. Enter opens only from the row itself, because a focused button's Enter bubbles up too. */
 const rowOpeners = (open: () => void) => ({
@@ -25,20 +26,25 @@ const rowOpeners = (open: () => void) => ({
 
 function Title({ opportunity: { category, mastery_req, name, action, needed_for } }: { opportunity: Opportunity }) {
   return (
-    <div className="mst-opp-title">
-      <span className="mst-name">{name}</span>
-      {action === "level" && needed_for.length > 0 && <span className="mst-mr">Needed for {needed_for.join(", ")}</span>}
-      <span className="mst-mr">{category}</span>
+    <div className={MST_OPP_TITLE}>
+      <span className={MST_OPP_NAME}>{name}</span>
+      {action === "level" && needed_for.length > 0 && <span className={MST_MR}>Needed for {needed_for.join(", ")}</span>}
+      <span className={MST_MR}>{category}</span>
       {mastery_req != null && mastery_req > 0 && (
-        <span className="mst-mr" title={`Mastery Rank ${mastery_req} required`}>MR{mastery_req}</span>
+        <span className={MST_MR} title={`Mastery Rank ${mastery_req} required`}>MR{mastery_req}</span>
       )}
     </div>
   );
 }
 
-function Remaining({ opportunity: { remaining_mastery, state, spend, forma } }: { opportunity: Opportunity }) {
+function Status({ opportunity }: { opportunity: Opportunity }) {
+  const { label, tone } = statusPill(opportunity);
+  return <span className={pillClass(tone)}>{label}</span>;
+}
+
+function Remaining({ opportunity: { remaining_mastery, spend, forma } }: { opportunity: Opportunity }) {
   return (
-    <span className={`mst-rank rank-${state}`} title={remaining_mastery == null ? "Remaining mastery unknown: no scan yet" : "Remaining mastery"}>
+    <span className={MST_MR} title={remaining_mastery == null ? "Remaining mastery unknown: no scan yet" : "Remaining mastery"}>
       {remainingText(spend?.mastery ?? remaining_mastery, forma)}
     </span>
   );
@@ -56,20 +62,20 @@ interface RowProps {
 export function OpportunityRow({ opportunity, clockFormat, notes = [], levelFirst = false, onOpen, children }: RowProps) {
   const { access, craft, image_name, name, relic } = opportunity;
   return (
-    <div className={`mst-opp mst-opp-${access}`} tabIndex={0} {...rowOpeners(onOpen)}>
-      <ItemImg imageName={image_name ?? undefined} fallback={<div className="img-fallback">{name[0]?.toUpperCase() ?? "?"}</div>} />
-      <div className="mst-opp-main">
+    <div className={oppClass(access === "blocked")} tabIndex={0} {...rowOpeners(onOpen)}>
+      <ItemImg imageName={image_name ?? undefined} fallbackText={name[0]?.toUpperCase() ?? "?"} />
+      <div className={MST_OPP_MAIN}>
         <Title opportunity={opportunity} />
         {craft && <IngredientIcons plan={craft} />}
-        {notes.length > 0 && <div className="mst-opp-blockers">{notes.join(" · ")}</div>}
+        {notes.length > 0 && <div className={MST_OPP_BLOCKERS}>{notes.join(" · ")}</div>}
       </div>
-      <span className="mst-opp-action">{levelFirst ? `Level ${name} first` : actionText(opportunity, ms => dayAndClock(ms, clockFormat))}</span>
+      <span className={MST_OPP_ACTION}>{levelFirst ? `Level ${name} first` : actionText(opportunity, ms => dayAndClock(ms, clockFormat))}</span>
       {relic && (
-        <span className={`mst-pill mst-pill-relic-${relic.coverage.kind}`} title="Chance of every missing relic part dropping from the relics you own, run solo at their current refinement">
-          <span className="mst-pill-kind">Relics</span> {chanceText(relic.coverage)}
+        <span className={pillClass(`relic-${relic.coverage.kind}`)} title="Chance of every missing relic part dropping from the relics you own, run solo at their current refinement">
+          <span className={MST_PILL_KIND}>Relics</span> {chanceText(relic.coverage)}
         </span>
       )}
-      <span className={`mst-pill mst-pill-${access}`}>{ACCESS_LABELS[access]}</span>
+      <Status opportunity={opportunity} />
       <Remaining opportunity={opportunity} />
       {children}
     </div>
@@ -91,25 +97,25 @@ function PurchaseRow({ opportunity, comparison, now, onQuote, onOpen }: Purchase
   const count = (part: { needed: number; short: number }) => comparison === "full" ? part.needed : part.short;
   const parts = purchase.parts.filter(p => count(p) > 0);
   return (
-    <div className={`mst-opp mst-opp-${access}`} tabIndex={0} {...rowOpeners(onOpen)}>
-      <ItemImg imageName={image_name ?? undefined} fallback={<div className="img-fallback">{name[0]?.toUpperCase() ?? "?"}</div>} />
-      <div className="mst-opp-main">
+    <div className={oppClass(access === "blocked")} tabIndex={0} {...rowOpeners(onOpen)}>
+      <ItemImg imageName={image_name ?? undefined} fallbackText={name[0]?.toUpperCase() ?? "?"} />
+      <div className={MST_OPP_MAIN}>
         <Title opportunity={opportunity} />
-        <div className="mst-opp-listings">
+        <div className={MST_OPP_LISTINGS}>
           {set && (
-            <button className={`mst-quote ${cost?.route === "set" ? "mst-quote-chosen" : ""}`} title="Market details" onClick={() => onQuote(set)}>
+            <button className={quoteClass(cost?.route === "set")} title="Market details" onClick={() => onQuote(set)}>
               {set.name}: {quoteText(set, now)}
             </button>
           )}
           {parts.map(p => (
-            <button key={p.unique_name} className={`mst-quote ${cost?.route === "parts" ? "mst-quote-chosen" : ""}`} title="Market details" onClick={() => onQuote(p)}>
+            <button key={p.unique_name} className={quoteClass(cost?.route === "parts")} title="Market details" onClick={() => onQuote(p)}>
               {p.name}{count(p) > 1 ? ` ×${count(p)}` : ""}: {quoteText(p, now)}
             </button>
           ))}
         </div>
       </div>
-      <span className="mst-opp-action">{costText(opportunity, comparison)}</span>
-      <span className={`mst-pill mst-pill-${access}`}>{ACCESS_LABELS[access]}</span>
+      <span className={MST_OPP_ACTION}>{costText(opportunity, comparison)}</span>
+      <Status opportunity={opportunity} />
       <Remaining opportunity={opportunity} />
     </div>
   );
@@ -164,12 +170,12 @@ export default function WhatNext({ overview, controls, onChange, now, clockForma
 
   return (
     <>
-      <div className="mst-tabs" role="group" aria-label="Result view">
+      <div className={MST_TABS} role="group" aria-label="Result view">
         {RESULT_OPTIONS.map(v => (
           <button
             key={v.key}
             aria-pressed={controls.result === v.key}
-            className={`mst-tab ${controls.result === v.key ? "active" : ""}`}
+            className={mstTabClass(controls.result === v.key)}
             onClick={() => onChange({ result: v.key })}
           >
             {v.label}
@@ -179,35 +185,35 @@ export default function WhatNext({ overview, controls, onChange, now, clockForma
 
       <Filters overview={overview} controls={controls} onChange={onChange} result={controls.result} search={search} onSearch={setSearch} />
 
-      <div className="mst-body">
+      <div className={MST_BODY}>
         {suggestions && overview.opportunities.length === 0 && (
-          <div className="mst-empty">No suggestions yet: nothing owned or building with mastery left, and no known recipe or vendor route.</div>
+          <div className={MST_EMPTY}>No suggestions yet: nothing owned or building with mastery left, and no known recipe or vendor route.</div>
         )}
         {controls.result === "relics" && !overview.opportunities.some(o => o.relic) && (
-          <div className="mst-empty">No relic routes: nothing with mastery left is short a part that drops from a relic.</div>
+          <div className={MST_EMPTY}>No relic routes: nothing with mastery left is short a part that drops from a relic.</div>
         )}
         {listed && overview.opportunities.length > 0 && visible.length === 0 && (
-          <div className="mst-empty">Nothing matches.</div>
+          <div className={MST_EMPTY}>Nothing matches.</div>
         )}
         {listed && groups.filter(g => g.items.length > 0).map(({ key, label, items }) => (
-          <section key={key} className="mst-group" aria-label={label}>
-            <div className="mst-group-header">{label} <span className="mst-count">{items.length}</span></div>
-            <div className="mst-opp-list">
+          <section key={key} className={MST_GROUP} aria-label={label}>
+            <div className={MST_GROUP_HEADER}>{label} <span className={MST_COUNT}>{items.length}</span></div>
+            <div className={MST_OPP_LIST}>
               {items.map(o => <OpportunityRow key={o.unique_name} opportunity={o} clockFormat={clockFormat} onOpen={() => setOpened(o)} />)}
             </div>
           </section>
         ))}
         {platinum && purchases.length === 0 && (
-          <div className="mst-empty">
+          <div className={MST_EMPTY}>
             {isFiltered ? "Nothing matches." : "Nothing to buy: no missing part or whole item with mastery left is sold on warframe.market."}
           </div>
         )}
         {platinum && purchases.length > 0 && (
-          <section className="mst-group" aria-label="Purchases">
-            <div className="mst-group-header">
-              Cached estimates, ranked by {COMPARISON_OPTIONS.find(c => c.key === controls.comparison)?.label.toLowerCase()} <span className="mst-count">{purchases.length}</span>
+          <section className={MST_GROUP} aria-label="Purchases">
+            <div className={MST_GROUP_HEADER}>
+              Cached estimates, ranked by {COMPARISON_OPTIONS.find(c => c.key === controls.comparison)?.label.toLowerCase()} <span className={MST_COUNT}>{purchases.length}</span>
             </div>
-            <div className="mst-opp-list">
+            <div className={MST_OPP_LIST}>
               {purchases.map(o => (
                 <PurchaseRow key={o.unique_name} opportunity={o} comparison={controls.comparison} now={now} onQuote={setPopup} onOpen={() => setOpened(o)} />
               ))}

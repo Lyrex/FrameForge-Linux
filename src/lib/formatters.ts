@@ -8,7 +8,6 @@ export function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-
 export function formatAge(ts: number | null, now = Math.floor(Date.now() / 1000)): string {
   if (ts == null) return "never";
   const secs = now - ts;

@@ -122,6 +122,10 @@ pub struct AppState {
     /// When true, save a timestamped inventory blob to blobs/ on each full scan pass.
     pub blob_log_enabled: Arc<AtomicBool>,
     pub blob_log_dir: PathBuf,
+    /// When true, log every suspected WFM trade whisper (raw EE.log line +
+    /// parsed result) to the whisper debug log. Off by default — high-volume
+    /// traders generate a lot of these.
+    pub wfm_whisper_log_enabled: Arc<AtomicBool>,
     /// The warframe.market client: session, rate limiters, and the slug → price
     /// cache all live behind this one seam, shared (Arc) with the prefetch thread.
     pub wfm: Arc<Wfm>,
@@ -174,10 +178,9 @@ pub struct AppState {
     pub force_pid_check: Arc<AtomicBool>,
     /// When false, the Relic Pick Overlay is suppressed even when EE.log triggers it.
     pub relic_pick_overlay_enabled: Arc<AtomicBool>,
-    /// When true, a parallel memory-scan thread polls Warframe's process memory for the
-    /// relic reward screen open/close events instead of relying solely on EE.log.
-    pub mem_trigger_enabled: Arc<AtomicBool>,
     pub arbitration_overlay_enabled: Arc<AtomicBool>,
+    /// When false, all automatically-triggered overlays are suppressed.
+    pub overlays_enabled: Arc<AtomicBool>,
 }
 
 #[cfg(test)]

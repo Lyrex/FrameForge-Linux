@@ -126,8 +126,8 @@ export const ALL_STATS = [
 ];
 
 export function verdictColor(verdict: string): string {
-  if (verdict.startsWith("GREAT"))    return "var(--green)";
+  if (verdict.startsWith("GREAT"))    return "var(--color-success)";
   if (verdict.startsWith("GOOD"))     return "#a8d8a8";
   if (verdict.startsWith("MEDIOCRE")) return "#f0c040";
-  return "var(--red)";
+  return "var(--color-danger)";
 }

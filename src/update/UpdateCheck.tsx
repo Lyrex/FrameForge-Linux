@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { SecondaryButton } from "../shared/ui/ActionButton";
+import { ROW_CLASS, ROW_INFO_CLASS, ROW_LABEL_CLASS, ROW_DESC_CLASS, SECTION_MSG_CLASS } from "../shared/settingsStyles";
 import { checkForUpdate, type UpdateAvailable } from "./updater";
 import { checkMessage, runCheck } from "./updateFlow";
 
@@ -21,18 +23,18 @@ export default function UpdateCheckRow({ onUpdateFound }: Props) {
 
   return (
     <>
-      <div className="settings-row">
-        <div className="settings-row-info">
-          <span className="settings-row-label">Updates</span>
-          <span className="settings-row-desc">
+      <div className={ROW_CLASS}>
+        <div className={ROW_INFO_CLASS}>
+          <span className={ROW_LABEL_CLASS}>Updates</span>
+          <span className={ROW_DESC_CLASS}>
             Nothing is downloaded or installed until you confirm it.
           </span>
         </div>
-        <button className="btn-secondary" onClick={run} disabled={busy}>
+        <SecondaryButton onClick={run} disabled={busy}>
           {busy ? "Checking…" : "Check for updates"}
-        </button>
+        </SecondaryButton>
       </div>
-      {msg && <div className="settings-msg">{msg}</div>}
+      {msg && <div className={SECTION_MSG_CLASS}>{msg}</div>}
     </>
   );
 }

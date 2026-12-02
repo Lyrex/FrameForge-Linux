@@ -5,7 +5,7 @@ import { mark } from "../startupMark";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
-import type { ChangeLogEntry, InventoryUpdate } from "../types/inventory";
+import type { ChangeLogEntry, InventoryUpdate, ResolvedCompanion } from "../types/inventory";
 import type { ItemListStatus } from "../types/tauri";
 
 interface UseInventoryDataReturn {
@@ -34,6 +34,7 @@ interface UseInventoryDataReturn {
   fetchMsg: string;
   imgCacheDir: string;
   itemsRefreshKey: number;
+  companions: ResolvedCompanion[];
 
   // Refs
   catalogRef: React.MutableRefObject<CatalogItem[]>;
@@ -83,6 +84,7 @@ export function useInventoryData(): UseInventoryDataReturn {
   const [fetchMsg, setFetchMsg] = useState("");
   const [imgCacheDir, setImgCacheDir] = useState("");
   const [itemsRefreshKey, setItemsRefreshKey] = useState(0);
+  const [companions, setCompanions] = useState<ResolvedCompanion[]>([]);
 
   // ── Refs ────────────────────────────────────────────────────────────────────
   const inventoryReadyRef = useRef(false);
@@ -238,6 +240,7 @@ export function useInventoryData(): UseInventoryDataReturn {
           setArchonShards(prev => ({ ...prev, ...parsed }));
         }
       }
+      if (p.companions) setCompanions(p.companions);
       if (p.forma_counts) {
         if (p.is_full_pass) {
           setFormaData(p.forma_counts);
@@ -292,6 +295,7 @@ export function useInventoryData(): UseInventoryDataReturn {
     fetchMsg,
     imgCacheDir,
     itemsRefreshKey,
+    companions,
 
     // Refs
     catalogRef,

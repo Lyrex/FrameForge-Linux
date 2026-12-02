@@ -1,5 +1,11 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { SecondaryButton } from "../shared/ui/ActionButton";
+
+const ROW_CLASS = "flex items-center justify-between gap-4";
+const ROW_INFO_CLASS = "flex min-w-0 flex-col gap-0.5";
+const ROW_LABEL_CLASS = "text-13 font-medium text-foreground";
+const ROW_DESC_CLASS = "text-11 leading-1.4 text-muted";
 
 type ImportCounts = {
   trades_added: number;
@@ -42,27 +48,29 @@ export default function StatsDataTransfer() {
   }
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-title">Statistics Backup</div>
-      <div className="settings-row">
-        <div className="settings-row-info">
-          <span className="settings-row-label">Export</span>
-          <span className="settings-row-desc">Save trade history, item snapshots, tracked items and arbitration runs to a JSON file.</span>
+    <div className="border-b border-border/60 px-5 py-3 last:border-b-0">
+      <div className="mb-2.5 text-10 font-bold uppercase tracking-0.07 text-muted">Statistics Backup</div>
+      <div className="flex flex-col gap-2.5">
+        <div className={ROW_CLASS}>
+          <div className={ROW_INFO_CLASS}>
+            <span className={ROW_LABEL_CLASS}>Export</span>
+            <span className={ROW_DESC_CLASS}>Save trade history, item snapshots, tracked items and arbitration runs to a JSON file.</span>
+          </div>
+          <SecondaryButton onClick={() => run("export")} disabled={busy !== null}>
+            {busy === "export" ? "Exporting…" : "Export"}
+          </SecondaryButton>
         </div>
-        <button className="btn-secondary" onClick={() => run("export")} disabled={busy !== null}>
-          {busy === "export" ? "Exporting…" : "Export"}
-        </button>
-      </div>
-      <div className="settings-row">
-        <div className="settings-row-info">
-          <span className="settings-row-label">Import</span>
-          <span className="settings-row-desc">Merge a previously exported file. Existing entries are kept; nothing is deleted.</span>
+        <div className={ROW_CLASS}>
+          <div className={ROW_INFO_CLASS}>
+            <span className={ROW_LABEL_CLASS}>Import</span>
+            <span className={ROW_DESC_CLASS}>Merge a previously exported file. Existing entries are kept; nothing is deleted.</span>
+          </div>
+          <SecondaryButton onClick={() => run("import")} disabled={busy !== null}>
+            {busy === "import" ? "Importing…" : "Import"}
+          </SecondaryButton>
         </div>
-        <button className="btn-secondary" onClick={() => run("import")} disabled={busy !== null}>
-          {busy === "import" ? "Importing…" : "Import"}
-        </button>
       </div>
-      {msg && <div className="settings-msg">{msg}</div>}
+      {msg && <div className="mt-2 text-11 text-success">{msg}</div>}
     </div>
   );
 }

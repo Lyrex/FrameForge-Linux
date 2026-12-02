@@ -140,6 +140,20 @@ pub struct PriceQuote {
     pub fetched_at: Option<i64>,
 }
 
+/// Who populated a price_cache entry.
+///
+/// `Bulk` entries come from the FrameForgePricing/relics.run single-day snapshot
+/// (one untrimmed "closed" median, no 48h/90d smoothing). `Live` entries come from
+/// a genuine per-item `price_with_fallback`/`price_for_slug` call. A `Bulk` write
+/// must never clobber a fresh `Live` entry, and `Live`-only gating lets the
+/// per-item queue keep refining a slug the bulk mirror already touched instead of
+/// treating any cache hit as "done forever".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PriceSource {
+    Live,
+    Bulk,
+}
+
 pub struct Wfm {
     session: Mutex<Option<WfmSession>>,
     /// Counts session changes. A restore validates its token over the network
@@ -153,7 +167,7 @@ pub struct Wfm {
     /// Contract limit: ≤10 requests/minute for /v1/auctions/... (rivens, liches, sisters).
     auction_limiter: Mutex<RateLimiter>,
     /// Shared with the prefetch thread.
-    price_cache: Mutex<std::collections::HashMap<String, PriceQuote>>,
+    price_cache: Mutex<std::collections::HashMap<String, (PriceQuote, PriceSource)>>,
     quotes_dirty: std::sync::atomic::AtomicBool,
     /// Top-items-by-volume result, cached in memory for the session.
     top_cache: Mutex<Option<(Instant, Vec<WfmTopItem>)>>,
@@ -682,9 +696,21 @@ impl Wfm {
         tcp.set_read_timeout(Some(RW_TIMEOUT)).ok();
         tcp.set_write_timeout(Some(RW_TIMEOUT)).ok();
 
-        let req = "wss://ws.warframe.market/socket"
+        let mut req = "wss://ws.warframe.market/socket"
             .into_client_request()
             .map_err(|e| format!("WS request: {}", e))?;
+        // WFM's WS gateway requires the "wfm" subprotocol and rejects the handshake
+        // (HTTP 403) without it — see docs/websockets/overview.mdx in 42bytes-team/wfm-docs.
+        req.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            "wfm".parse().map_err(|e| format!("WS header: {}", e))?,
+        );
+        // WFM's third-party client rules require a descriptive User-Agent identifying
+        // the app, or the connection may be blocked — see docs/rules/overview.md in 42bytes-team/wfm-docs.
+        req.headers_mut().insert(
+            "User-Agent",
+            USER_AGENT.parse().map_err(|e| format!("WS header: {}", e))?,
+        );
         let (mut ws, _) = tungstenite::client_tls(req, tcp).map_err(|e| format!("WS connect: {}", e))?;
 
         let send = |ws: &mut tungstenite::WebSocket<_>, route: &str, payload: serde_json::Value| {
@@ -1351,18 +1377,26 @@ impl Wfm {
 
     /// The cached price for a slug when the entry is still live: `Some(price_opt)`
     /// when the slug was fetched recently, `None` when never fetched or TTL expired.
+    /// Returns a value regardless of source (Live or Bulk) — for display purposes
+    /// any cached value is better than nothing.
     pub fn cached_price(&self, slug: &str) -> Option<Option<u32>> {
         let guard = self.price_cache.lock().unwrap_or_else(|e| e.into_inner());
-        guard.get(slug).filter(|q| Self::price_entry_live(q)).map(|q| q.price)
+        guard.get(slug).filter(|(q, _)| Self::price_entry_live(q)).map(|(q, _)| q.price)
     }
 
-    pub fn is_price_cached(&self, slug: &str) -> bool {
-        self.cached_price(slug).is_some()
+    /// True only when a *live*, per-item fetch for this slug is still fresh.
+    /// A Bulk-sourced entry (the FrameForgePricing/relics.run mirror) never counts
+    /// here, so the per-item queue always gets a chance to fetch/refine a slug the
+    /// bulk mirror has merely seeded.
+    pub fn is_live_price_cached(&self, slug: &str) -> bool {
+        let guard = self.price_cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(slug).is_some_and(|(q, src)| *src == PriceSource::Live && Self::price_entry_live(q))
     }
 
+    /// Cache a price from a genuine per-item fetch (`price_with_fallback` / `price_for_slug`).
     pub fn cache_price(&self, slug: String, price: Option<u32>) {
         let quote = PriceQuote { price, fetched_at: Some(crate::cache::now_unix() as i64) };
-        self.price_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(slug, quote);
+        self.price_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(slug, (quote, PriceSource::Live));
         self.quotes_dirty.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -1372,35 +1406,52 @@ impl Wfm {
         if self.quotes_dirty.swap(false, std::sync::atomic::Ordering::SeqCst) { self.save_quotes(path); }
     }
 
-    /// Offers a quote replayed from disk or the bulk mirror. The newer one
-    /// stays, and a quote of unknown age never displaces a stamped one.
+    /// Offers a quote from the bulk mirror. The newer one stays, a quote of
+    /// unknown age never displaces a stamped one, and a still-fresh live quote
+    /// is never displaced: the mirror's single-day median is the rougher figure.
     pub fn seed_price(&self, slug: String, quote: PriceQuote) {
+        self.offer_price(slug, quote, PriceSource::Bulk);
+    }
+
+    fn offer_price(&self, slug: String, quote: PriceQuote, source: PriceSource) {
         let mut guard = self.price_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.get(&slug).is_none_or(|have| have.fetched_at < quote.fetched_at) {
-            guard.insert(slug, quote);
+        let keep = guard.get(&slug).is_some_and(|(have, have_src)| {
+            have.fetched_at >= quote.fetched_at
+                || (source == PriceSource::Bulk && *have_src == PriceSource::Live && Self::price_entry_live(have))
+        });
+        if !keep {
+            guard.insert(slug, (quote, source));
         }
     }
 
     /// Returns every quote, expired ones included, since the views show them
     /// as estimates with their age.
     pub fn quotes(&self) -> std::collections::HashMap<String, PriceQuote> {
-        self.price_cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.price_cache.lock().unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(slug, (q, _))| (slug.clone(), *q))
+            .collect()
     }
 
     /// A clone of the whole slug → price cache (live entries only).
     pub fn cached_prices(&self) -> std::collections::HashMap<String, Option<u32>> {
         self.price_cache.lock().unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|(_, q)| Self::price_entry_live(q))
-            .map(|(slug, q)| (slug.clone(), q.price))
+            .filter(|(_, (q, _))| Self::price_entry_live(q))
+            .map(|(slug, (q, _))| (slug.clone(), q.price))
             .collect()
     }
 
-    /// Only stamped quotes are saved. A seed of unknown age stays where it
-    /// came from.
+    /// Only stamped per-item quotes are saved, which is what lets a replayed
+    /// quote count as live. A bulk seed comes back from the bulk cache, and a
+    /// seed of unknown age stays where it came from.
     pub fn save_quotes(&self, path: &std::path::Path) {
-        let stamped: std::collections::HashMap<String, PriceQuote> = self.quotes()
-            .into_iter().filter(|(_, q)| q.fetched_at.is_some()).collect();
+        let stamped: std::collections::HashMap<String, PriceQuote> = self.price_cache.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, (q, src))| *src == PriceSource::Live && q.fetched_at.is_some())
+            .map(|(slug, (q, _))| (slug.clone(), *q))
+            .collect();
         match serde_json::to_vec(&stamped) {
             Ok(json) => if let Err(e) = crate::cache::atomic_write(path, &json) {
                 warn!(path = %path.display(), error = %e, "quote cache not written");
@@ -1412,7 +1463,7 @@ impl Wfm {
     pub fn load_quotes(&self, path: &std::path::Path) {
         let saved: Option<std::collections::HashMap<String, PriceQuote>> =
             std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        for (slug, q) in saved.unwrap_or_default() { self.seed_price(slug, q); }
+        for (slug, q) in saved.unwrap_or_default() { self.offer_price(slug, q, PriceSource::Live); }
     }
 
     // ── Top items cache ───────────────────────────────────────────────────────
@@ -1619,6 +1670,7 @@ mod tests {
         assert_eq!(to_wfm_slug("Vay Hek's Frequency"), "vay_heks_frequency");
         assert_eq!(to_wfm_slug("Já Prime"), "j_prime"); // non-ascii dropped
         assert_eq!(to_wfm_slug("Ack & Brunt"), "ack_and_brunt");
+        assert_eq!(to_wfm_slug("Silva & Aegis Prime"), "silva_and_aegis_prime");
     }
 
     #[test]
@@ -1700,6 +1752,30 @@ mod tests {
         wfm.seed_price("set".into(), quote(Some(40), Some(5)));
         wfm.seed_price("set".into(), quote(Some(35), None));
         assert_eq!(wfm.quotes()["set"], quote(Some(45), Some(10)));
+    }
+
+    /// A mirror seed shows as a price but leaves the slug to the queue, and
+    /// never overwrites a fresh per-item quote however recent the mirror is.
+    #[test]
+    fn a_bulk_seed_neither_blocks_the_queue_nor_clobbers_a_live_quote() {
+        let wfm = Wfm::new();
+        let now = crate::cache::now_unix() as i64;
+        wfm.seed_price("seeded".into(), PriceQuote { price: Some(30), fetched_at: Some(now - 60) });
+        assert_eq!(wfm.cached_price("seeded"), Some(Some(30)));
+        assert!(!wfm.is_live_price_cached("seeded"));
+
+        wfm.cache_price("fetched".into(), Some(20));
+        wfm.seed_price("fetched".into(), PriceQuote { price: Some(25), fetched_at: Some(now + 1) });
+        assert_eq!(wfm.cached_price("fetched"), Some(Some(20)));
+        assert!(wfm.is_live_price_cached("fetched"));
+
+        let (_dir, path) = crate::cache::test_scratch("wfm-quotes-bulk-not-saved");
+        wfm.save_quotes(&path);
+        let replayed = Wfm::new();
+        replayed.load_quotes(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(replayed.is_live_price_cached("fetched"));
+        assert!(!replayed.quotes().contains_key("seeded"), "the bulk cache re-seeds it");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use tracing::warn;
-use tauri::Manager;
+use tauri::{Emitter, Manager, State};
 use crate::app_state::AppState;
 use crate::wfm::{to_wfm_slug, PriceQuote};
 use crate::{cache, refresh};
@@ -14,6 +14,7 @@ pub(crate) fn refresh_bulk_prices_task(app: &tauri::AppHandle, force: bool) -> R
         Some(prices) if warning.is_none() => {
             let retrieved_at = cache::statuses().get(BULK_PRICES_CACHE).and_then(|s| s.last_updated).map(|t| t as i64);
             apply_bulk_prices(&app.state::<AppState>(), prices, retrieved_at);
+            let _ = app.emit(crate::events::BULK_PRICES_UPDATED, ());
             Ok(())
         }
         _ => Err(warning.unwrap_or_else(|| "bulk prices unavailable".into())),
@@ -34,6 +35,12 @@ pub(crate) fn get_cache_statuses() -> HashMap<String, cache::CacheStatus> {
 #[tauri::command]
 pub(crate) fn refresh_all_caches() {
     refresh::force_all();
+}
+
+/// Lowercase display name → plat, from the bulk mirror.
+#[tauri::command]
+pub(crate) fn get_bulk_prices(state: State<'_, AppState>) -> HashMap<String, u32> {
+    state.relics_run_prices.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Publish bulk prices into the shared state. They carry the time the mirror

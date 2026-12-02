@@ -3,15 +3,18 @@ import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "../ItemImg";
 import { useModal } from "../shared/useModal";
 import { IngredientIcon } from "../shared/IngredientIcons";
+import { ModalCloseButton } from "../shared/ui/ModalCloseButton";
+import { EmptyMessage } from "../shared/ui/FilterControls";
 import { TAURI_COMMANDS } from "../constants/tauri";
-import { CREDITS_PATH } from "../constants/ingredients";
+import { CREDITS_PATH, ingredientRing } from "../constants/ingredients";
 import { blockerText } from "../constants/blockers";
 import { dayAndClock, fmtClock, type ClockFormat } from "../lib/clockFormat";
 import { availableText, ingredients, stateLabel } from "../lib/ingredients";
 import { distinct, isBlueprint } from "../lib/craftPlan";
-import { ACCESS_LABELS, acquisitionLines, actionText, alsoNeedsText, chanceText, sourceLines } from "./suggestions";
+import { acquisitionLines, actionText, alsoNeedsText, chanceText, sourceLines, statusPill } from "./suggestions";
 import type { Opportunity, Requirement } from "../types/mastery";
 import type { RecipeComponent } from "../types/items";
+import { MST_MR, pillClass, MST_PILL_KIND, MST_OPP_BLOCKERS, MST_OPP_ACTION, OPP_SOURCE, OPP_ACQUISITION, OPP_STATE, OPP_MODAL_OVERLAY, OPP_MODAL, OPP_MODAL_HEADER, OPP_MODAL_TITLE, OPP_MODAL_BODY, recipeRowClass, RECIPE_CHEVRON, RECIPE_CHEVRON_LEAF, RECIPE_NAME, RECIPE_COUNTS } from "./masteryStyles";
 
 type RecipeNode = Pick<RecipeComponent, "unique_name" | "name" | "components">;
 
@@ -37,19 +40,19 @@ function Line({ node, rows, opportunity, now, depth, blueprint = false }: LinePr
   const counts = row && availableText(row);
   return (
     <div style={{ marginLeft: depth * 16 }}>
-      <div className="recipe-row" onClick={() => expandable && setOpen(o => !o)} style={{ cursor: expandable ? "pointer" : "default" }}>
+      <div className={recipeRowClass(expandable)} onClick={() => expandable && setOpen(o => !o)}>
         {expandable
-          ? <span className="recipe-chevron">{open ? "▾" : "▸"}</span>
-          : <span className="recipe-chevron recipe-chevron-leaf">·</span>}
+          ? <span className={RECIPE_CHEVRON}>{open ? "▾" : "▸"}</span>
+          : <span className={RECIPE_CHEVRON_LEAF}>·</span>}
         {row && <IngredientIcon line={row} />}
-        <span className="recipe-name">{node.name}</span>
-        {counts && <span className="recipe-counts">{counts}</span>}
-        {row && <span className={`opp-state ingredient-${row.state}`}>{stateLabel(row)}</span>}
+        <span className={RECIPE_NAME}>{node.name}</span>
+        {counts && <span className={RECIPE_COUNTS}>{counts}</span>}
+        {row && <span className={`${OPP_STATE} ${ingredientRing(row.state)}`}>{stateLabel(row)}</span>}
       </div>
       {open && distinct(node.components).map(child => (
         <Line key={child.unique_name} node={child} rows={rows} opportunity={opportunity} now={now} depth={depth + 1} />
       ))}
-      {open && acquisition.map(text => <div key={text} className="opp-acquisition">{text}</div>)}
+      {open && acquisition.map(text => <div key={text} className={OPP_ACQUISITION}>{text}</div>)}
     </div>
   );
 }
@@ -85,33 +88,34 @@ export function OpportunityModal({ opportunity: o, notes = [], now, clockFormat,
   const rows = useMemo(() => o.craft ? ingredients(o.craft) : [], [o.craft]);
   const credits = rows.find(r => r.unique_name === CREDITS_PATH);
   const lineProps = { rows, opportunity: o, now, depth: 0 };
+  const status = statusPill(o);
   return (
-    <dialog className="craft-modal-overlay" {...modal}>
-      <div className="craft-modal" onClick={e => e.stopPropagation()}>
-        <div className="craft-modal-header">
+    <dialog className={OPP_MODAL_OVERLAY} {...modal}>
+      <div className={OPP_MODAL} onClick={e => e.stopPropagation()}>
+        <div className={OPP_MODAL_HEADER}>
           <ItemImg imageName={o.image_name ?? undefined} category={o.category} size={36} />
-          <span className="craft-modal-title">{o.name}</span>
-          <span className="mst-mr">{o.category}</span>
-          {o.mastery_req != null && o.mastery_req > 0 && <span className="mst-mr">MR{o.mastery_req}</span>}
-          <span className="mst-opp-action">{actionText(o, ms => dayAndClock(ms, clockFormat))}</span>
+          <span className={OPP_MODAL_TITLE}>{o.name}</span>
+          <span className={MST_MR}>{o.category}</span>
+          {o.mastery_req != null && o.mastery_req > 0 && <span className={MST_MR}>MR{o.mastery_req}</span>}
+          <span className={MST_OPP_ACTION}>{actionText(o, ms => dayAndClock(ms, clockFormat))}</span>
           {o.relic && (
-            <span className={`mst-pill mst-pill-relic-${o.relic.coverage.kind}`}><span className="mst-pill-kind">Relics</span> {chanceText(o.relic.coverage)}</span>
+            <span className={pillClass(`relic-${o.relic.coverage.kind}`)}><span className={MST_PILL_KIND}>Relics</span> {chanceText(o.relic.coverage)}</span>
           )}
-          <span className={`mst-pill mst-pill-${o.access}`}>{ACCESS_LABELS[o.access]}</span>
-          <button className="craft-detail-close" onClick={onClose}>✕</button>
+          <span className={pillClass(status.tone)}>{status.label}</span>
+          <ModalCloseButton onClick={onClose}>✕</ModalCloseButton>
         </div>
-        <div className="craft-modal-body">
+        <div className={OPP_MODAL_BODY}>
           {(source.length > 0 || blockers.length > 0 || o.purchase) && (
-            <div className="opp-source">
+            <div className={OPP_SOURCE}>
               {source.map((text, i) => <div key={i}>{text}</div>)}
               {o.purchase && <div>Also needs {alsoNeedsText(o)}</div>}
-              {blockers.length > 0 && <div className="mst-opp-blockers">{blockers.join(" · ")}</div>}
+              {blockers.length > 0 && <div className={`${MST_OPP_BLOCKERS} whitespace-normal!`}>{blockers.join(" · ")}</div>}
             </div>
           )}
           {credits && <Line node={leaf(credits)} {...lineProps} />}
           {tree ? (
-            recipe == null ? <div className="empty-msg">Loading…</div>
-            : recipe.length === 0 ? <div className="empty-msg">No recipe data.</div>
+            recipe == null ? <EmptyMessage>Loading…</EmptyMessage>
+            : recipe.length === 0 ? <EmptyMessage>No recipe data.</EmptyMessage>
             : distinct(recipe).map(node => (
               <Line key={node.unique_name} node={node} blueprint={isBlueprint(node)} {...lineProps} />
             ))

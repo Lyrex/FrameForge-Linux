@@ -63,3 +63,13 @@ pub(crate) fn add_trade(
     app.emit(events::STATS_CHANGED, ()).ok();
     Ok(trade_id)
 }
+
+#[tauri::command]
+pub(crate) fn update_trade(app: tauri::AppHandle, state: State<AppState>, id: i64, platinum: i64) -> Result<(), String> {
+    {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        db::update_trade_platinum(&conn, id, platinum).map_err(|e| e.to_string())?;
+    }
+    app.emit(events::STATS_CHANGED, ()).ok();
+    Ok(())
+}

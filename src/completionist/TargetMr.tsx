@@ -9,6 +9,7 @@ import type { ClockFormat } from "../lib/clockFormat";
 import { addable, addToPlan, candidates, moved, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, summaryText, TARGET_RANK_MAX, type RingFractions } from "./plan";
 import { activeFilters, RESULT_OPTIONS, remainingText, type MasteryControls, type ResultView } from "./suggestions";
 import type { MasteryOverview, MasteryPlan, Opportunity, PlanEntry, PlanEvaluation } from "../types/mastery";
+import { MST_TOOLBAR, MST_TOOLBAR_WRAP, MST_VIEW_SWITCH, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, MST_SELECT, filterBtnClass, pillClass, rankClass, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_DETAIL, MST_OPP_BLOCKERS, MST_PLAN_TARGET, MST_PLAN_SUMMARY_TEXT, MST_PLAN_RANGE, MST_PLAN_ROW, MST_PLAN_INDEX, MST_PLAN_CONTROLS, MST_PLAN_ALLOWANCES, planBtnClass, MST_RINGS, MST_RING_TRACK, MST_RING, MST_RING_EARNED, MST_RING_PLANNED, MST_RING_COVERED, MST_RING_BAND } from "./masteryStyles";
 
 // Sixty rows are enough to browse, and the search narrows the rest.
 const ADD_LIST_LIMIT = 60;
@@ -21,8 +22,8 @@ function Ring({ radius, fraction, className }: { radius: number; fraction: numbe
   const centre = RING_SIZE / 2;
   return (
     <>
-      <circle className="mst-ring-track" cx={centre} cy={centre} r={radius} />
-      <circle className={`mst-ring ${className}`} cx={centre} cy={centre} r={radius}
+      <circle className={MST_RING_TRACK} cx={centre} cy={centre} r={radius} />
+      <circle className={`${MST_RING} ${className}`} cx={centre} cy={centre} r={radius}
         strokeDasharray={length} strokeDashoffset={length * (1 - Math.min(1, Math.max(0, fraction)))} />
     </>
   );
@@ -31,11 +32,11 @@ function Ring({ radius, fraction, className }: { radius: number; fraction: numbe
 function Rings({ rings, target, title }: { rings: RingFractions | null; target: number; title: string }) {
   const [earned, planned, band] = rings ? [rings.earned, rings.planned, rings.band] : [0, 0, 0];
   return (
-    <svg className="mst-rings" width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} role="img" aria-label={title}>
+    <svg className={MST_RINGS} width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} role="img" aria-label={title}>
       <title>{title}</title>
-      <Ring radius={RING_RADII[0]} fraction={earned} className="mst-ring-earned" />
-      <Ring radius={RING_RADII[1]} fraction={planned} className={planned >= 1 ? "mst-ring-covered" : "mst-ring-planned"} />
-      <Ring radius={RING_RADII[2]} fraction={band} className="mst-ring-band" />
+      <Ring radius={RING_RADII[0]} fraction={earned} className={MST_RING_EARNED} />
+      <Ring radius={RING_RADII[1]} fraction={planned} className={planned >= 1 ? MST_RING_COVERED : MST_RING_PLANNED} />
+      <Ring radius={RING_RADII[2]} fraction={band} className={MST_RING_BAND} />
       <text x="50%" y="50%" textAnchor="middle" dominantBaseline="central">{target}</text>
     </svg>
   );
@@ -60,18 +61,18 @@ function Placeholder({ path, entry, overview }: { path: string; entry: PlanEntry
     ?? overview.opportunities.find(o => o.unique_name === path) ?? null;
   const name = source?.name ?? path.split("/").pop() ?? path;
   return (
-    <div className={`mst-opp ${entry?.completed ? "mst-plan-done" : ""}`}>
-      <ItemImg imageName={source?.image_name ?? undefined} fallback={<div className="img-fallback">{name[0]?.toUpperCase() ?? "?"}</div>} />
-      <div className="mst-opp-main">
-        <div className="mst-opp-title">
-          <span className="mst-name">{name}</span>
-          {source && <span className="mst-mr">{source.category}</span>}
+    <div className={oppClass(entry?.completed ?? false)}>
+      <ItemImg imageName={source?.image_name ?? undefined} fallbackText={name[0]?.toUpperCase() ?? "?"} />
+      <div className={MST_OPP_MAIN}>
+        <div className={MST_OPP_TITLE}>
+          <span className={MST_OPP_NAME}>{name}</span>
+          {source && <span className={MST_MR}>{source.category}</span>}
         </div>
-        {entry && entry.notes.length > 0 && <div className="mst-opp-blockers">{entry.notes.join(" · ")}</div>}
-        {!entry && <div className="mst-opp-detail">Evaluating…</div>}
+        {entry && entry.notes.length > 0 && <div className={MST_OPP_BLOCKERS}>{entry.notes.join(" · ")}</div>}
+        {!entry && <div className={MST_OPP_DETAIL}>Evaluating…</div>}
       </div>
-      {entry?.completed && <span className="mst-pill mst-pill-done">Completed</span>}
-      {source && <span className={`mst-rank rank-${source.state}`}>{remainingText(entry ? entry.gain : source.remaining_mastery, entry?.opportunity?.forma)}</span>}
+      {entry?.completed && <span className={pillClass("done")}>Completed</span>}
+      {source && <span className={rankClass(source.state)}>{remainingText(entry ? entry.gain : source.remaining_mastery, entry?.opportunity?.forma)}</span>}
     </div>
   );
 }
@@ -95,9 +96,9 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
         if (saved) { setPlan({ ...saved, view: planView(saved.view) }); setFresh(false); }
         else { setPlan({ target: (overview.mastery_rank ?? 0) + 1, view: "suggestions", selections: [], allowances: {} }); setFresh(true); }
       })
-      .catch(() => {});
+      .catch(e => console.error("load_mastery_plan failed:", e));
     return () => { stale = true; };
-  }, [overview.mastery_rank]); // eslint-disable-line
+  }, [overview.mastery_rank]);
 
   // Every observation re-evaluates the same selections. Only the player changes them.
   useEffect(() => {
@@ -119,7 +120,7 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
     next = { ...next, intrinsic_targets: snapshotIntrinsicTargets(next, overview.opportunities), purchase_comparison: controls.comparison };
     setPlan(next);
     setFresh(false);
-    invoke(TAURI_COMMANDS.SAVE_MASTERY_PLAN, { plan: next }).catch(() => {});
+    invoke<void>(TAURI_COMMANDS.SAVE_MASTERY_PLAN, { plan: next }).catch(e => console.error("save_mastery_plan failed:", e));
   };
 
   // Before the rank is observed the default target is MR 1 and the gap zero, so the prefill waits.
@@ -129,7 +130,7 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
     save({ ...plan, selections: prefill(pool, evaluation.gap) });
   }, [fresh, evaluation]); // eslint-disable-line
 
-  if (!plan) return <div className="mst-body"><div className="mst-empty">Loading plan…</div></div>;
+  if (!plan) return <div className={MST_BODY}><div className={MST_EMPTY}>Loading plan…</div></div>;
 
   const entries = evaluation && evaluation.entries.length === plan.selections.length ? evaluation.entries : null;
   const entryAt = (i: number): PlanEntry | null => entries && entries[i].unique_name === plan.selections[i] ? entries[i] : null;
@@ -147,76 +148,76 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
 
   return (
     <>
-      <div className="mst-toolbar mst-plan-bar">
-        <label className="mst-select">Target
-          <input type="number" className="mst-plan-target" min={1} max={TARGET_RANK_MAX} value={plan.target} onChange={e => setTarget(e.target.value)} aria-label="Target Mastery Rank" />
+      <div className={MST_TOOLBAR}>
+        <label className={MST_SELECT}>Target
+          <input type="number" className={MST_PLAN_TARGET} min={1} max={TARGET_RANK_MAX} value={plan.target} onChange={e => setTarget(e.target.value)} aria-label="Target Mastery Rank" />
         </label>
-        <div role="group" aria-label="Prefill from" className="mst-view-switch">
+        <div role="group" aria-label="Prefill from" className={MST_VIEW_SWITCH}>
           {RESULT_OPTIONS.map(v => (
             <button
               key={v.key}
               aria-pressed={view === v.key}
-              className={`mst-filter-btn ${view === v.key ? "active" : ""}`}
+              className={filterBtnClass(view === v.key)}
               onClick={() => save({ ...plan, view: v.key })}
             >
               {v.label}
             </button>
           ))}
         </div>
-        <button className="mst-filter-btn" disabled={evaluation?.gap == null} title="Fill the plan again from the chosen view, replacing the current selections"
+        <button className={filterBtnClass()} disabled={evaluation?.gap == null} title="Fill the plan again from the chosen view, replacing the current selections"
           onClick={() => evaluation?.gap != null && save({ ...plan, selections: prefill(pool, evaluation.gap), intrinsic_targets: {} })}>
           Regenerate
         </button>
-        <button className="mst-filter-btn" disabled={plan.selections.length === 0} onClick={() => save({ ...plan, selections: [] })}>Clear all</button>
+        <button className={filterBtnClass()} disabled={plan.selections.length === 0} onClick={() => save({ ...plan, selections: [] })}>Clear all</button>
       </div>
 
-      <div className="mst-toolbar mst-plan-summary">
+      <div className={MST_TOOLBAR_WRAP}>
         <Rings rings={evaluation ? ringFractions(evaluation) : null} target={plan.target} title={evaluation ? ringTitle(evaluation, plan.target) : "Evaluating plan…"} />
         {evaluation ? (
           <>
-            <span className="mst-plan-summary-text" title='Projection means "if these actions finish"'>{summaryText(evaluation, plan.target)}</span>
+            <span className={MST_PLAN_SUMMARY_TEXT} title='Projection means "if these actions finish"'>{summaryText(evaluation, plan.target)}</span>
             {evaluation.total && (
-              <button className="mst-filter-btn" aria-expanded={showRange} onClick={() => setShowRange(s => !s)}>{showRange ? "Hide range" : "Range"}</button>
+              <button className={filterBtnClass()} aria-expanded={showRange} onClick={() => setShowRange(s => !s)}>{showRange ? "Hide range" : "Range"}</button>
             )}
-            {evaluation.total_reason && <span className="mst-plan-range">Lower bound: {evaluation.total_reason}</span>}
-            {showRange && <span className="mst-plan-range">{rangeText(evaluation)}</span>}
+            {evaluation.total_reason && <span className={MST_PLAN_RANGE}>Lower bound: {evaluation.total_reason}</span>}
+            {showRange && <span className={MST_PLAN_RANGE}>{rangeText(evaluation)}</span>}
             {evaluation.rejected_allowances.length > 0 && (
-              <span className="mst-opp-blockers">Allowance refused for unmastered or unowned equipment</span>
+              <span className={MST_OPP_BLOCKERS}>Allowance refused for unmastered or unowned equipment</span>
             )}
           </>
-        ) : <span className="mst-plan-summary-text">Evaluating plan…</span>}
+        ) : <span className={MST_PLAN_SUMMARY_TEXT}>Evaluating plan…</span>}
       </div>
 
       <Filters overview={overview} controls={controls} onChange={onChange} result={view} search={search} onSearch={setSearch} />
 
-      <div className="mst-body">
-        <section className="mst-group" aria-label="Plan">
-          <div className="mst-group-header">Plan <span className="mst-count">{plan.selections.length}</span></div>
+      <div className={MST_BODY}>
+        <section className={MST_GROUP} aria-label="Plan">
+          <div className={MST_GROUP_HEADER}>Plan <span className={MST_COUNT}>{plan.selections.length}</span></div>
           {plan.selections.length === 0 && (
-            <div className="mst-empty">
+            <div className={MST_EMPTY}>
               {evaluation?.gap == null ? "Mastery Rank unknown. Add actions below, or regenerate once a scan has seen the account."
                 : "Nothing planned. Regenerate to fill from the chosen view, or add actions below."}
             </div>
           )}
-          <div className="mst-opp-list">
+          <div className={MST_OPP_LIST}>
             {plan.selections.map((path, i) => {
               const entry = entryAt(i);
               const o = entry?.opportunity ?? null;
               const controlsFor = (
-                <span className="mst-plan-controls">
+                <span className={MST_PLAN_CONTROLS}>
                   {o?.craft && !o.owned && (
-                    <button className={`mst-plan-btn mst-plan-star ${tracked.includes(path) ? "tracked" : ""}`} title={tracked.includes(path) ? "Tracked in Foundry" : "Track in Foundry"} onClick={() => onTrackToggle(path)}>
+                    <button className={planBtnClass(tracked.includes(path))} title={tracked.includes(path) ? "Tracked in Foundry" : "Track in Foundry"} onClick={() => onTrackToggle(path)}>
                       {tracked.includes(path) ? "★" : "☆"}
                     </button>
                   )}
-                  <button className="mst-plan-btn" aria-label="Move up" disabled={i === 0} onClick={() => save({ ...plan, selections: moved(plan.selections, i, -1) })}>↑</button>
-                  <button className="mst-plan-btn" aria-label="Move down" disabled={i === plan.selections.length - 1} onClick={() => save({ ...plan, selections: moved(plan.selections, i, 1) })}>↓</button>
-                  <button className="mst-plan-btn" aria-label="Remove" onClick={() => save({ ...plan, selections: plan.selections.filter((_, j) => j !== i) })}>✕</button>
+                  <button className={planBtnClass()} aria-label="Move up" disabled={i === 0} onClick={() => save({ ...plan, selections: moved(plan.selections, i, -1) })}>↑</button>
+                  <button className={planBtnClass()} aria-label="Move down" disabled={i === plan.selections.length - 1} onClick={() => save({ ...plan, selections: moved(plan.selections, i, 1) })}>↓</button>
+                  <button className={planBtnClass()} aria-label="Remove" onClick={() => save({ ...plan, selections: plan.selections.filter((_, j) => j !== i) })}>✕</button>
                 </span>
               );
               return (
-                <div key={`${path}#${i}`} className="mst-plan-row">
-                  <span className="mst-plan-index">{i + 1}</span>
+                <div key={`${path}#${i}`} className={MST_PLAN_ROW}>
+                  <span className={MST_PLAN_INDEX}>{i + 1}</span>
                   {o ? (
                     <OpportunityRow opportunity={o} notes={entry?.notes} clockFormat={clockFormat} onOpen={() => setOpened({ opportunity: o, notes: entry?.notes })}
                       levelFirst={o.action === "level" && entries?.slice(i + 1).some(e => e.opportunity?.craft?.level_first?.some(step => step.unique_name === path))}>
@@ -226,13 +227,13 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
                     <><Placeholder path={path} entry={entry} overview={overview} />{controlsFor}</>
                   )}
                   {entry && entry.allowable.length > 0 && (
-                    <div className="mst-plan-allowances">
+                    <div className={MST_PLAN_ALLOWANCES}>
                       {entry.allowable.map(a => (
-                        <label key={a.unique_name} className="mst-select" title="How many copies of this mastered piece the plan may spend as an ingredient">
+                        <label key={a.unique_name} className={MST_SELECT} title="How many copies of this mastered piece the plan may spend as an ingredient">
                           Spend owned {a.name}
-                          <input type="number" className="mst-plan-target" min={0} max={a.owned} value={plan.allowances[a.unique_name] ?? 0}
+                          <input type="number" className={MST_PLAN_TARGET} min={0} max={a.owned} value={plan.allowances[a.unique_name] ?? 0}
                             onChange={e => setAllowance(a.unique_name, e.target.value, a.owned)} />
-                          <span className="mst-count">of {a.owned}</span>
+                          <span className={MST_COUNT}>of {a.owned}</span>
                         </label>
                       ))}
                     </div>
@@ -243,21 +244,21 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
           </div>
         </section>
 
-        <section className="mst-group" aria-label="Add to plan">
-          <div className="mst-group-header">
-            Add from {RESULT_OPTIONS.find(v => v.key === view)?.label} <span className="mst-count">{toAdd.length}</span>
+        <section className={MST_GROUP} aria-label="Add to plan">
+          <div className={MST_GROUP_HEADER}>
+            Add from {RESULT_OPTIONS.find(v => v.key === view)?.label} <span className={MST_COUNT}>{toAdd.length}</span>
           </div>
-          {toAdd.length === 0 && <div className="mst-empty">Nothing left to add from this view.</div>}
-          <div className="mst-opp-list">
+          {toAdd.length === 0 && <div className={MST_EMPTY}>Nothing left to add from this view.</div>}
+          <div className={MST_OPP_LIST}>
             {toAdd.slice(0, ADD_LIST_LIMIT).map(o => (
               <OpportunityRow key={o.unique_name} opportunity={o} clockFormat={clockFormat} onOpen={() => setOpened({ opportunity: o })}>
-                <span className="mst-plan-controls">
-                  <button className="mst-plan-btn" aria-label={`Add ${o.name}`} onClick={() => save({ ...plan, selections: addToPlan(plan.selections, o) })}>+</button>
+                <span className={MST_PLAN_CONTROLS}>
+                  <button className={planBtnClass()} aria-label={`Add ${o.name}`} onClick={() => save({ ...plan, selections: addToPlan(plan.selections, o) })}>+</button>
                 </span>
               </OpportunityRow>
             ))}
           </div>
-          {toAdd.length > ADD_LIST_LIMIT && <div className="mst-empty">{toAdd.length - ADD_LIST_LIMIT} more; narrow the search.</div>}
+          {toAdd.length > ADD_LIST_LIMIT && <div className={MST_EMPTY}>{toAdd.length - ADD_LIST_LIMIT} more; narrow the search.</div>}
         </section>
       </div>
 

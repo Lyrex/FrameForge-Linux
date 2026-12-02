@@ -117,8 +117,8 @@ pub(crate) fn start_wfm_queue(app: tauri::AppHandle, state: State<'_, AppState>)
             };
             if last_flush.elapsed() >= FLUSH_INTERVAL { flush(&mut pending, &mut last_flush); }
 
-            // Skip if already cached (avoid redundant API calls within a session).
-            if resolver::slug_variants(&slug).iter().any(|s| wfm.is_price_cached(s)) { continue; }
+            // A bulk-mirror seed does not count: the queue refines it.
+            if resolver::slug_variants(&slug).iter().any(|s| wfm.is_live_price_cached(s)) { continue; }
 
             // Fetch — the rate limiter inside enforces the 3 req/sec limit.
             let price = match wfm.price_with_fallback(&slug) {
@@ -145,8 +145,9 @@ pub(crate) fn start_wfm_queue(app: tauri::AppHandle, state: State<'_, AppState>)
     Ok(())
 }
 
-/// Add slugs to the normal-priority WFM price queue. A slug with a live
-/// quote under either blueprint spelling is skipped.
+/// Add slugs to the normal-priority WFM price queue. A slug with a fresh
+/// per-item quote under either blueprint spelling is skipped; a bulk-mirror
+/// seed does not count, so the queue still refines it.
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn wfm_queue_prices(state: State<'_, AppState>, url_names: Vec<String>) {
@@ -154,7 +155,7 @@ pub(crate) fn wfm_queue_prices(state: State<'_, AppState>, url_names: Vec<String
     // Snapshot existing queue entries to deduplicate without holding a borrow during push_back.
     let already_queued: std::collections::HashSet<String> = q.iter().cloned().collect();
     for slug in url_names {
-        let cached = resolver::slug_variants(&slug).iter().any(|s| state.wfm.is_price_cached(s));
+        let cached = resolver::slug_variants(&slug).iter().any(|s| state.wfm.is_live_price_cached(s));
         if !cached && !already_queued.contains(&slug) {
             q.push_back(slug);
         }

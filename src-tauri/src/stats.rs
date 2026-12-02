@@ -65,8 +65,12 @@ pub(crate) fn get_arbitration_runs(state: State<AppState>) -> Result<Vec<db::Run
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn delete_arbitration_run(app: tauri::AppHandle, state: State<AppState>, uid: String) -> Result<(), String> {
-    let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let deleted = db::delete_arbitration_run(&conn, &uid).map_err(|e| e.to_string())?;
+    // The guard ends with the block, so no command waits on the database
+    // during the emit below.
+    let deleted = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        db::delete_arbitration_run(&conn, &uid).map_err(|e| e.to_string())?
+    };
     if !deleted {
         return Err("run not found; the history shown may be out of date".to_string());
     }

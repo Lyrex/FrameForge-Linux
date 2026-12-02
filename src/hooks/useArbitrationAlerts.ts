@@ -1,21 +1,34 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { fmtMs } from "../TimerHelper";
-import { notify } from "../lib/notify";
 import { runAlertPass, DEFAULT_LEAD_MINS, EVAL_INTERVAL_MS, type AlertRule, type ScheduleEntry } from "../arbitration/arbitrationAlerts";
 import { useArbitrationSchedule } from "../arbitration/arbitrationSchedule";
 import type { TierKey } from "../arbitration/arbitrationTiers";
+import { TAURI_COMMANDS } from "../constants/tauri";
+import { notify, permissionGranted } from "../lib/notify";
+import { fmtMs } from "../TimerHelper";
+import type { SettingsFile, SettingsPatch } from "../types/tauri";
 
-/** The alert loop lives here rather than in Arbitrations because that module
- *  is not mounted until the user first opens it. */
+// Called from App because Arbitrations does not mount until its tab is first
+// opened, and an alert has to fire before that.
 export function useArbitrationAlerts(
   favorites: string[],
   alertTiers: TierKey[],
   leadMins: number,
-  firedRef: React.MutableRefObject<string[]>,
+  settingsLoadedRef: React.MutableRefObject<boolean>,
 ) {
+  // Persisted, so a restart inside the lead window does not alert a second
+  // time for the same hour.
+  const firedRef = useRef<string[]>([]);
+  const firedDirtyRef = useRef(false);
   const alertsOn = favorites.length > 0 || alertTiers.length > 0;
-  const { schedule, error } = useArbitrationSchedule(alertsOn);
+
+  // Only the startup load restores this. A later settings-updated broadcast
+  // could carry a list older than an unsaved one held here.
+  const restoreFired = useCallback((s: SettingsFile) => {
+    if (Array.isArray(s.arbitrationAlertsFired)) firedRef.current = s.arbitrationAlertsFired.filter((x: unknown) => typeof x === "string");
+  }, []);
+
+  const { schedule, error: scheduleError } = useArbitrationSchedule(alertsOn);
 
   // The loop reads its inputs from here rather than from the effect closure, so
   // starring a node changes what the next tick sees without tearing the timer
@@ -34,44 +47,75 @@ export function useArbitrationAlerts(
   // passes reading the same fired state would raise one occurrence twice.
   const checkingRef = useRef(false);
 
+  // Only Arbitrations raises the prompt — it does that on a user gesture — but
+  // a pass the platform refuses sets the flag too, so a blocked alert is shown
+  // instead of retried every tick without a word.
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  // One warning per stretch of denial, not one per pass.
+  const deniedLoggedRef = useRef(false);
+
   useEffect(() => {
-    if (alertsOn && error) {
-      console.error("arbitration schedule unavailable, alerts paused:", error);
+    if (alertsOn && scheduleError) {
+      console.error("arbitration schedule unavailable, alerts paused:", scheduleError);
     }
-  }, [alertsOn, error]);
+  }, [alertsOn, scheduleError]);
 
   useEffect(() => {
     const check = async () => {
-      // A prune raises nothing, so it need not wait for a pass already running;
-      // queuing it behind the guard would drop it, since unstarring the last
-      // node also stops the timer that would otherwise come back to it.
-      if (alertsOn && checkingRef.current) return;
+      // Loading settings must finish before a pass can replace persisted keys.
+      if (!settingsLoadedRef.current || checkingRef.current) return;
       checkingRef.current = true;
       try {
         const { entries, rule, leadMins } = inputsRef.current;
         const nowMs = Date.now();
         const fired = await runAlertPass(
           entries, rule, leadMins, firedRef.current, nowMs / 1000,
-          e => notify(
-            `Arbitration — ${e.node}${e.region ? ` (${e.region})` : ""}`,
-            `${[e.mission_type, e.faction].filter(Boolean).join(" · ")} — ${e.start * 1000 > nowMs
-              ? `starts in ${fmtMs(e.start * 1000 - nowMs)}`
-              : `under way, ${fmtMs(e.end * 1000 - nowMs)} left`}`,
-          ));
-        if (fired === null) return;
-        firedRef.current = fired;
-        invoke("save_settings", { json: JSON.stringify({ arbitrationAlertsFired: fired }) })
-          .catch(e => console.error("saving arbitration alert state failed", e));
+          async e => {
+            const handedOver = await notify(
+              `Arbitration — ${e.node}${e.region ? ` (${e.region})` : ""}`,
+              `${[e.mission_type, e.faction].filter(Boolean).join(" · ")} — ${e.start * 1000 > nowMs
+                ? `starts in ${fmtMs(e.start * 1000 - nowMs)}`
+                : `under way, ${fmtMs(e.end * 1000 - nowMs)} left`}`,
+            );
+            if (handedOver) {
+              deniedLoggedRef.current = false;
+              return true;
+            }
+            // A pass that could not hand over leaves the occurrence out of the
+            // fired list, so the next one offers it again. Say so once rather
+            // than retry in silence.
+            if (!(await permissionGranted())) {
+              if (!deniedLoggedRef.current) {
+                deniedLoggedRef.current = true;
+                console.warn("arbitration alert not sent: notification permission is missing; the occurrence stays due");
+              }
+              setPermissionDenied(true);
+            }
+            return false;
+          });
+        if (fired !== null) {
+          firedRef.current = fired;
+          firedDirtyRef.current = true;
+        }
+        // Keep successful handoffs in memory even if saving fails, then retry
+        // persistence on the next pass without raising the same alert again.
+        if (firedDirtyRef.current) {
+          const patch: SettingsPatch = { arbitrationAlertsFired: firedRef.current };
+          await invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) });
+          firedDirtyRef.current = false;
+        }
+      } catch (e) {
+        console.error("saving arbitration alert state failed", e);
       } finally {
         checkingRef.current = false;
       }
     };
 
-    // Unstarring the last node still leaves keys behind, so one pass runs to
-    // prune them; only a user with favorites keeps the timer.
+    // Persistence retries must continue after the last alert rule is removed.
     void check();
-    if (!alertsOn) return;
     const poll = setInterval(check, EVAL_INTERVAL_MS);
     return () => clearInterval(poll);
-  }, [alertsOn]); // eslint-disable-line
+  }, [alertsOn, settingsLoadedRef]);
+
+  return { permissionDenied, setPermissionDenied, restoreFired };
 }

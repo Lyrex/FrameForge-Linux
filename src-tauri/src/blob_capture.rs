@@ -8,6 +8,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::app_state::AppState;
 use crate::catalogue::{fix_category, DebugUnmatched};
+use crate::companions;
 use crate::db::{self, QuantityChange};
 use crate::events;
 use crate::inventory_state::{build_inventory_from_blob, compare_inventory_quantities, load_inventory_state_cache, persist_complete_inventory, BlobBuildParams};
@@ -122,6 +123,7 @@ pub(crate) fn spawn_blob_capture_thread(
         // Content hash of the last blob actually applied; identical re-captures are skipped.
         let mut last_applied_hash: Option<u64> = None;
 
+        let mut unique_misses: HashMap<String, u8> = HashMap::new();
         let mut inv = monitor::init_monitor_startup_state(
             &deps.shared_quantities, &deps.shared_mods, inventory_state_cache_path,
         );
@@ -150,6 +152,7 @@ pub(crate) fn spawn_blob_capture_thread(
                 is_full_pass: true,
                 player_name: app.state::<AppState>().local_player_name
                     .lock().ok().and_then(|g| g.clone()),
+                companions: inv.current_companions.clone(),
             });
         }
 
@@ -226,7 +229,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     continue;
                 }
 
-                last_applied_hash = process_blob(&blob, &deps, &conn, &catalog, &mut inv, now)
+                last_applied_hash = process_blob(&blob, &deps, &conn, &catalog, &mut inv, &mut unique_misses, now)
                     .then_some(blob.content_hash);
             }
 
@@ -287,6 +290,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     is_full_pass: false,
                     player_name: app.state::<AppState>().local_player_name
                         .lock().ok().and_then(|g| g.clone()),
+                    companions: inv.current_companions.clone(),
                 });
                 if !game_running { last_not_running_emit = Some(std::time::Instant::now()); }
             }
@@ -388,12 +392,13 @@ fn process_blob(
     conn: &rusqlite::Connection,
     catalog: &MonitorCatalog,
     inv: &mut MonitorStartupState,
+    unique_misses: &mut HashMap<String, u8>,
     now: i64,
 ) -> bool {
     let BlobCaptureDeps {
         app, inventory_state_cache_path, mastery_progress, shared_quantities,
         shared_unique, shared_mods, shared_crafting, debug_cat_enabled,
-        unmatched_paths_dir, ..
+        unmatched_paths_dir, blob_log_enabled, blob_log_dir, ..
     } = deps;
     let MonitorCatalog {
         path_to_name, path_to_ducat, path_to_vaulted, path_to_tradable,
@@ -420,6 +425,11 @@ fn process_blob(
     if !persist_complete_inventory(blob, &inv.unique_quantities, &sc, inventory_state_cache_path) {
         mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).discard_blob();
         return false;
+    }
+    inv.current_companions = sc.companions.clone();
+    if blob_log_enabled.load(Ordering::Relaxed) {
+        let ts = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%SZ").to_string();
+        companions::write_companion_debug_log(&blob.companions, blob_log_dir, &ts);
     }
     if blob.mastery_xp.is_none() {
         warn!("XPInfo is not an array; inventory applied, equipment progress left as it was");
@@ -448,14 +458,18 @@ fn process_blob(
     };
 
     inv.known = sc.stackable_quantities();
-    inv.unique_quantities = sc.unique_quantities();
-    inv.current_socketed_shards = sc.items.iter()
+    let previous_unique = std::mem::replace(&mut inv.unique_quantities, sc.unique_quantities());
+    let previous_shards = std::mem::replace(&mut inv.current_socketed_shards, sc.items.iter()
         .filter(|(_, item)| !item.archon_shards.is_empty())
         .map(|(path, item)| (path.clone(), item.archon_shards.clone()))
-        .collect();
-    inv.current_forma_counts = sc.items.iter()
+        .collect());
+    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.items.iter()
         .filter_map(|(path, item)| item.forma_count.map(|count| (path.clone(), count)))
-        .collect();
+        .collect());
+    for path in carry_missed_uniques(&mut inv.unique_quantities, previous_unique, unique_misses) {
+        if let Some(shards) = previous_shards.get(&path) { inv.current_socketed_shards.insert(path.clone(), shards.clone()); }
+        if let Some(&forma) = previous_forma.get(&path) { inv.current_forma_counts.insert(path, forma); }
+    }
 
     // Mods — full replacement
     inv.known_mods.clear();
@@ -661,6 +675,7 @@ fn process_blob(
         is_full_pass:     true,
         player_name: app.state::<AppState>().local_player_name
             .lock().ok().and_then(|g| g.clone()),
+        companions: inv.current_companions.clone(),
     });
 
     let detail = format!(
@@ -686,6 +701,66 @@ fn process_blob(
         }
     }
     true
+}
+
+/// Consecutive accepted blobs that must omit a unique item before it counts as gone.
+const UNIQUE_MISS_LIMIT: u8 = 2;
+
+/// The blob is stitched from many memory regions, so one accepted capture can
+/// drop a unique item that is still owned. Without this grace period the
+/// item vanishes for a cycle and ownership-based filters flicker.
+fn carry_missed_uniques(
+    current: &mut HashMap<String, i64>,
+    previous: HashMap<String, i64>,
+    misses: &mut HashMap<String, u8>,
+) -> Vec<String> {
+    misses.retain(|path, _| !current.contains_key(path));
+    let mut carried = Vec::new();
+    for (path, amount) in previous {
+        if current.contains_key(&path) { continue; }
+        let missed = misses.entry(path.clone()).or_insert(0);
+        *missed += 1;
+        if *missed >= UNIQUE_MISS_LIMIT {
+            misses.remove(&path);
+            continue;
+        }
+        current.insert(path.clone(), amount);
+        carried.push(path);
+    }
+    carried
+}
+
+#[cfg(test)]
+mod unique_miss_tests {
+    use super::carry_missed_uniques;
+    use std::collections::HashMap;
+
+    fn owned(paths: &[&str]) -> HashMap<String, i64> {
+        paths.iter().map(|p| (p.to_string(), 1)).collect()
+    }
+
+    #[test]
+    fn a_single_miss_is_carried_and_a_second_evicts() {
+        let mut misses = HashMap::new();
+        let mut current = owned(&[]);
+        assert_eq!(carry_missed_uniques(&mut current, owned(&["/Lotus/Weapons/Braton"]), &mut misses), ["/Lotus/Weapons/Braton"]);
+        assert_eq!(current, owned(&["/Lotus/Weapons/Braton"]));
+
+        let mut current = owned(&[]);
+        assert!(carry_missed_uniques(&mut current, owned(&["/Lotus/Weapons/Braton"]), &mut misses).is_empty());
+        assert!(current.is_empty());
+        assert!(misses.is_empty());
+    }
+
+    #[test]
+    fn a_sighting_resets_the_miss_count() {
+        let mut misses = HashMap::new();
+        carry_missed_uniques(&mut owned(&[]), owned(&["/Lotus/Weapons/Braton"]), &mut misses);
+        carry_missed_uniques(&mut owned(&["/Lotus/Weapons/Braton"]), owned(&["/Lotus/Weapons/Braton"]), &mut misses);
+        let mut current = owned(&[]);
+        carry_missed_uniques(&mut current, owned(&["/Lotus/Weapons/Braton"]), &mut misses);
+        assert_eq!(current, owned(&["/Lotus/Weapons/Braton"]));
+    }
 }
 
 #[cfg(test)]

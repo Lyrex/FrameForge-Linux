@@ -1,5 +1,3 @@
-import "./Report.css";
-
 /// The small filled line chart the reports share. Points are evenly spaced
 /// in order; the y range is the data's own, so the line always fills the box.
 export default function Sparkline({ values, empty }: { values: number[]; empty: string }) {
@@ -9,7 +7,7 @@ export default function Sparkline({ values, empty }: { values: number[]; empty: 
   const cH = H - pt - pb;
 
   if (values.length === 0) {
-    return <div className="report-chart-empty">{empty}</div>;
+    return <div className="flex h-15 items-center justify-center rounded-4 bg-black/10 text-11 italic text-muted">{empty}</div>;
   }
 
   const min = Math.min(...values);
@@ -22,12 +20,12 @@ export default function Sparkline({ values, empty }: { values: number[]; empty: 
 
   if (values.length === 1) {
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="report-chart-svg" preserveAspectRatio="none">
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-15 w-full rounded-4 bg-black/15" preserveAspectRatio="none">
         <line
           x1={pl} y1={H / 2} x2={pl + cW} y2={H / 2}
-          stroke="var(--accent)" strokeWidth="1" strokeOpacity="0.4" strokeDasharray="4 3"
+          stroke="var(--color-accent)" strokeWidth="1" strokeOpacity="0.4" strokeDasharray="4 3"
         />
-        <circle cx={xi(0)} cy={H / 2} r="3" fill="var(--accent)" />
+        <circle cx={xi(0)} cy={H / 2} r="3" fill="var(--color-accent)" />
       </svg>
     );
   }
@@ -36,12 +34,12 @@ export default function Sparkline({ values, empty }: { values: number[]; empty: 
   const fillPts = `${pl},${pt + cH} ${linePts} ${pl + cW},${pt + cH}`;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="report-chart-svg" preserveAspectRatio="none">
-      <polygon points={fillPts} fill="var(--accent)" fillOpacity="0.12" />
+    <svg viewBox={`0 0 ${W} ${H}`} className="block h-15 w-full rounded-4 bg-black/15" preserveAspectRatio="none">
+      <polygon points={fillPts} fill="var(--color-accent)" fillOpacity="0.12" />
       <polyline
         points={linePts}
         fill="none"
-        stroke="var(--accent)"
+        stroke="var(--color-accent)"
         strokeWidth="1.5"
         strokeLinejoin="round"
         strokeLinecap="round"

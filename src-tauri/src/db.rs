@@ -142,8 +142,10 @@ fn migrate(conn: &Connection) -> Result<()> {
         ))?;
     }
 
+    // One transaction, so a failed index leaves no table behind at version 4.
     if version < 5 {
-        conn.execute_batch(
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS arbitration_runs (
                 uid                TEXT    PRIMARY KEY,
                 started_at         TEXT,
@@ -169,7 +171,8 @@ fn migrate(conn: &Connection) -> Result<()> {
             CREATE INDEX IF NOT EXISTS arbitration_runs_started
                 ON arbitration_runs(started_at);",
         )?;
-        conn.pragma_update(None, "user_version", 5)?;
+        tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
     }
 
     // A deleted run keeps its row: startup backfill re-reads the same log and
@@ -392,6 +395,11 @@ pub fn get_trades(conn: &Connection) -> Result<Vec<Trade>> {
     Ok(rows)
 }
 
+pub fn update_trade_platinum(conn: &Connection, id: i64, platinum: i64) -> Result<()> {
+    conn.execute("UPDATE trades SET platinum = ?1 WHERE id = ?2", params![platinum, id])?;
+    Ok(())
+}
+
 pub fn add_quantity_change(
     conn: &Connection,
     unique_name: &str,
@@ -593,6 +601,13 @@ pub struct ArbitrationRecorder {
 const MAX_PENDING_RUNS: usize = 256;
 
 impl ArbitrationRecorder {
+    /// A replaced log belongs to a new launch, but queued writes still belong
+    /// to history and must survive the parser reset.
+    pub fn restart(&mut self) {
+        self.parser = ArbitrationParser::new();
+        self.partial.clear();
+    }
+
     /// Reads runs out of the text. A run still in progress is not parsed out:
     /// it has no end and no final counts yet.
     ///
@@ -1173,6 +1188,85 @@ mod arbitration_storage_tests {
             watch(&conn, DEFENSE, chunk_len);
             assert_eq!(stored(&conn), whole, "chunk length {chunk_len}");
         }
+    }
+
+    #[test]
+    fn pending_writes_survive_log_replacement() {
+        let conn = db("replacement-retry");
+        let mut recorder = ArbitrationRecorder::default();
+        recorder.parse(DEFENSE.to_string());
+        conn.execute_batch("ALTER TABLE arbitration_runs RENAME TO arbitration_runs_hidden;")
+            .expect("table hides");
+        assert!(recorder.store(&conn).is_err());
+        recorder.parse("100.000 Script [Info]: ThemedSquadOverlay.lua: Mission name: Arbitration: Casta (Ceres)\npartial".into());
+        recorder.restart();
+        assert!(recorder.parse(String::new()).is_empty());
+        assert_eq!(recorder.parse(SURVIVAL.to_string()).len(), 1);
+        conn.execute_batch("ALTER TABLE arbitration_runs_hidden RENAME TO arbitration_runs;")
+            .expect("table restores");
+        assert_eq!(recorder.store(&conn).expect("queued runs retry"), 2);
+        assert_eq!(stored(&conn).len(), 2);
+    }
+
+    #[test]
+    fn fresh_schema_has_soft_deletion_and_started_index() {
+        let conn = db("schema");
+        let deleted: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('arbitration_runs') WHERE name = 'deleted' AND dflt_value = '0'",
+            [], |r| r.get(0),
+        ).expect("columns read");
+        assert_eq!(deleted, 1);
+        let indexes: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_index_list('arbitration_runs') WHERE name = 'arbitration_runs_started'",
+            [], |r| r.get(0),
+        ).expect("indexes read");
+        assert_eq!(indexes, 1);
+    }
+
+    #[test]
+    fn failed_v5_migration_rolls_back_schema_and_version() {
+        let conn = db("migration-failure");
+        conn.execute_batch(
+            "DROP TABLE arbitration_runs;
+             CREATE TABLE arbitration_runs_started (id INTEGER);
+             PRAGMA user_version = 4;",
+        )
+        .expect("index-name conflict prepares");
+        assert!(migrate(&conn).is_err());
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .expect("version reads"),
+            4
+        );
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'arbitration_runs'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("schema reads");
+        assert_eq!(tables, 0);
+        conn.execute_batch("DROP TABLE arbitration_runs_started;")
+            .expect("conflict removes");
+        migrate(&conn).expect("migration retries");
+        assert_eq!(watch(&conn, DEFENSE, 97), 1);
+    }
+
+    #[test]
+    fn two_headerless_runs_on_one_node_at_one_offset_store_once() {
+        let conn = db("uid-collision");
+        let mut first = completed_run();
+        first.started_at = None;
+        first.run_start_sec = 100.0;
+        let mut second = first.clone();
+        second.run_end_sec = Some(200.0);
+
+        assert!(store_arbitration_run(&conn, &first).expect("the first run stores"));
+        assert!(
+            !store_arbitration_run(&conn, &second).expect("a collision is not an error"),
+            "the colliding run is dropped rather than stored twice"
+        );
+        assert_eq!(stored(&conn).len(), 1);
     }
 }
 

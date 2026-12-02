@@ -1,15 +1,13 @@
 use std::collections::HashMap;
-use tracing::warn;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager, State};
+use tauri::State;
 use crate::app_state::AppState;
 use crate::catalogue::fix_category;
 use crate::db::QuantityChange;
 use crate::inventory_state::{load_inventory_state_cache, inventory_path_aliases};
 use crate::mastery_rules;
-use crate::platform::{Platform, ProcessAccess};
-use crate::{events, memory_scanner};
+use crate::memory_scanner;
 
 // ─── Live monitor ─────────────────────────────────────────────────────────────
 
@@ -53,6 +51,8 @@ pub struct InventoryUpdate {
     pub is_full_pass: bool,
     /// Local Warframe account name ("Logged in NAME" from EE.log). None until detected.
     pub player_name: Option<String>,
+    /// Owned Kubrows/Kavats for the Companions tab.
+    pub companions: Vec<crate::companions::ResolvedCompanion>,
 }
 
 pub(crate) fn now_hms() -> String {
@@ -88,8 +88,8 @@ pub(crate) fn set_relic_pick_enabled(state: State<AppState>, enabled: bool) {
 
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
-pub(crate) fn set_mem_trigger_enabled(state: State<AppState>, enabled: bool) {
-    state.mem_trigger_enabled.store(enabled, Ordering::SeqCst);
+pub(crate) fn set_overlays_enabled(state: State<AppState>, enabled: bool) {
+    state.overlays_enabled.store(enabled, Ordering::SeqCst);
 }
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -262,6 +262,7 @@ pub(crate) struct MonitorStartupState {
     pub current_socketed_shards: HashMap<String, Vec<memory_scanner::ArchonShard>>,
     pub current_forma_counts: HashMap<String, u32>,
     pub last_snapshot_date: String,
+    pub current_companions: Vec<crate::companions::ResolvedCompanion>,
 }
 
 pub(crate) fn init_monitor_startup_state(
@@ -328,213 +329,13 @@ pub(crate) fn init_monitor_startup_state(
     let current_forma_counts: HashMap<String, u32> = startup_cache.items.iter()
         .filter_map(|(k, v)| v.forma_count.map(|n| (k.clone(), n)))
         .collect();
+    let current_companions = startup_cache.companions.clone();
 
     MonitorStartupState {
         known, unique_quantities, known_mods, prev_mods,
         current_mastery_rank, current_mastery_data, current_owned_levels,
         current_recipes, current_consumed_suits, current_socketed_shards,
-        current_forma_counts, last_snapshot_date,
-    }
-}
-
-/// Start the memory-based relic reward trigger alongside the EE.log watcher.
-pub(crate) fn start_memory_trigger(app: tauri::AppHandle) {
-    // ── Memory trigger thread ────────────────────────────────────────────────
-    // Parallel to the EE.log watcher. When mem_trigger_enabled is true this thread
-    // polls Warframe's heap memory every second, searching for the same trigger
-    // strings EE.log uses. Because the EE.log ring buffer is written before the
-    // file is flushed to disk, memory detection can fire the overlay pre-creation
-    // event (relic-trigger) earlier than EE.log polling would.
-    //
-    // What it does:
-    //  • Scans small committed heap regions (≤ 2 MB) in address range
-    //    0x0001_0000_0000–0x0000_7FF0_0000_0000 for the OPEN trigger string.
-    //    Live ring-buffer entries end with \r so we can distinguish them from
-    //    the static .rodata copy (which ends with \n\0).
-    //  • On open detected → emits relic-trigger + appends timing to session log.
-    //  • Auto-resets after 90 s (reward screen max duration).
-    //  • Close is still handled by the EE.log watcher (no change there).
-    //
-    // OCR itself is always started by the EE.log watcher; this thread only races
-    // for the overlay pre-creation event. Toggle on/off from Settings.
-    {
-        let mt_app   = app;
-        std::thread::spawn(move || {
-            // Inner helper: scan heap for a byte pattern. Two-phase design:
-            //
-            // Phase 1 — FULL scan (cached_bare = None):
-            //   Walk all committed readable regions from 4 GB to 512 TB.
-            //   ~30 s but only happens ONCE per game session (first run).
-            //   Records the address of the bare string (static .rodata copy)
-            //   so phase 2 can narrow the search window.
-            //
-            // Phase 2 — NARROW scan (cached_bare = Some(addr)):
-            //   Walk only ±128 MB around the known static-string address,
-            //   skipping read-only regions (.rodata where the static copy lives).
-            //   Covers only the writable DLL data sections — typically < 10 ms.
-            //
-            // Returns (live_found, diag, updated_bare_addr).
-            #[cfg(target_os = "windows")]
-            fn scan_heap_for_trigger(pid: u32, pat: &[u8], cached_bare: Option<u64>) -> (bool, String, Option<u64>) {
-                use windows_sys::Win32::{
-                    Foundation::CloseHandle,
-                    System::{
-                        Diagnostics::Debug::ReadProcessMemory,
-                        Memory::{
-                            VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT,
-                            PAGE_GUARD, PAGE_NOACCESS,
-                            PAGE_READWRITE, PAGE_EXECUTE_READWRITE,
-                            PAGE_WRITECOPY, PAGE_EXECUTE_WRITECOPY,
-                        },
-                        Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ},
-                    },
-                };
-                const FULL_MIN: u64   = 0x0000_0001_0000_0000; // 4 GB
-                const FULL_MAX: u64   = 0x0000_8000_0000_0000; // 512 TB (covers DLL image range)
-                const NARROW_R: u64   = 128 * 1024 * 1024;     // ±128 MB around bare_hit
-                const REGION_MAX: usize = 32 * 1024 * 1024;    // skip regions > 32 MB
-                // Any writable protection (heap/stack/data). Excludes PAGE_READONLY (.rodata).
-                const WRITABLE: u32 = PAGE_READWRITE | PAGE_EXECUTE_READWRITE
-                                    | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY;
-
-                let bare_pat = &pat[..pat.len().saturating_sub(1)];
-
-                let (scan_min, scan_max, rw_only) = match cached_bare {
-                    Some(ba) => (ba.saturating_sub(NARROW_R), ba.saturating_add(NARROW_R), true),
-                    None     => (FULL_MIN, FULL_MAX, false),
-                };
-
-                let mut found        = false;
-                let mut regions_read = 0u32;
-                let mut bare_hit: Option<u64> = None;
-                let t = std::time::Instant::now();
-                unsafe {
-                    let proc = OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid);
-                    if proc == 0 {
-                        return (false, format!("OpenProcess failed pid={}", pid), cached_bare);
-                    }
-                    let mut addr = scan_min;
-                    loop {
-                        if addr >= scan_max { break; }
-                        let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
-                        let ret = VirtualQueryEx(proc, addr as *const _,
-                            &mut mbi, std::mem::size_of::<MEMORY_BASIC_INFORMATION>());
-                        if ret == 0 { break; }
-                        let base = mbi.BaseAddress as u64;
-                        let size = mbi.RegionSize;
-                        addr = base.saturating_add(size as u64);
-                        if base < scan_min || base >= scan_max { continue; }
-                        if mbi.State != MEM_COMMIT { continue; }
-                        if mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS) != 0 { continue; }
-                        // Narrow mode: skip read-only sections (.rodata has the static copy).
-                        if rw_only && mbi.Protect & WRITABLE == 0 { continue; }
-                        if size > REGION_MAX { continue; }
-                        let mut buf = vec![0u8; size];
-                        let mut n = 0usize;
-                        let ok = ReadProcessMemory(proc, base as *const _,
-                            buf.as_mut_ptr() as *mut _, buf.len(), &mut n);
-                        if ok == 0 || n == 0 { continue; }
-                        buf.truncate(n);
-                        regions_read += 1;
-                        if bare_hit.is_none() {
-                            if let Some(off) = buf.windows(bare_pat.len()).position(|w| w == bare_pat) {
-                                bare_hit = Some(base + off as u64);
-                            }
-                        }
-                        if buf.windows(pat.len()).any(|w| w == pat) {
-                            found = true;
-                            break;
-                        }
-                    }
-                    CloseHandle(proc);
-                }
-                let mode = if cached_bare.is_some() { "narrow" } else { "full" };
-                let diag = format!(
-                    "{} scan in {}ms: {} regions, bare={}, live={}",
-                    mode, t.elapsed().as_millis(), regions_read,
-                    bare_hit.map_or("none".to_string(), |a| format!("{:#x}", a)),
-                    found
-                );
-                // Full mode: return the newly discovered bare_hit.
-                // Narrow mode: preserve the cached address (skipped .rodata so bare_hit is None).
-                (found, diag, if cached_bare.is_none() { bare_hit } else { cached_bare })
-            }
-
-            #[cfg(not(target_os = "windows"))]
-            fn scan_heap_for_trigger(_pid: u32, _pat: &[u8], cached_bare: Option<u64>) -> (bool, String, Option<u64>) {
-                (false, "non-windows".to_string(), cached_bare)
-            }
-
-            let session_log = mt_app.state::<AppState>().overlay_log.clone();
-            let mut was_open  = false;
-            let mut open_at: Option<std::time::Instant> = None;
-            // Include \r so we only match live EE.log ring-buffer entries
-            // (Windows line ending: \r\n). The static .rodata copy ends with \n\0.
-            const OPEN_PAT: &[u8] = b"VoidProjections: GetVoidProjectionRewards\r";
-            // 200 ms is fine in narrow mode (each scan < 10 ms).
-            // The first scan (full mode, ~30 s) will block here once per game session.
-            const POLL_MS: u64 = 200;
-            // Auto-reset after 90 s regardless (reward screen max duration).
-            const AUTO_RESET_SECS: u64 = 90;
-
-            // Two-phase scan state. Reset when the game PID changes (ASLR re-randomizes).
-            let mut cached_bare: Option<u64> = None;
-            let mut last_pid: u32 = 0;
-
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(POLL_MS));
-
-                let state = mt_app.state::<AppState>();
-                if !state.monitor_active.load(Ordering::SeqCst) { break; }
-                if !state.mem_trigger_enabled.load(Ordering::SeqCst) {
-                    was_open  = false;
-                    open_at   = None;
-                    continue;
-                }
-
-                // Auto-reset open state after the max reward window duration.
-                if was_open {
-                    if open_at.is_some_and(|t| t.elapsed().as_secs() >= AUTO_RESET_SECS) {
-                        was_open = false;
-                        open_at  = None;
-                    } else {
-                        continue;
-                    }
-                }
-
-                let pid = match Platform::find_warframe_pid() {
-                    Some(p) => p,
-                    None    => { was_open = false; open_at = None; cached_bare = None; last_pid = 0; continue; }
-                };
-                // Game restart → ASLR changed all addresses; start over with a full scan.
-                if pid != last_pid {
-                    cached_bare = None;
-                    last_pid = pid;
-                }
-
-                let (found, diag, new_bare) = scan_heap_for_trigger(pid, OPEN_PAT, cached_bare);
-                // Promote bare_hit from a full scan; preserve across narrow scans.
-                if cached_bare.is_none() { cached_bare = new_bare; }
-
-                let ts = now_hms();
-                let _ = std::fs::OpenOptions::new().append(true).open(&session_log)
-                    .and_then(|mut f| {
-                        use std::io::Write;
-                        writeln!(f, "[MEM SCAN] @ {} — {}", ts, diag)
-                    });
-                if found {
-                    was_open = true;
-                    open_at  = Some(std::time::Instant::now());
-                    let _ = std::fs::OpenOptions::new().append(true).open(&session_log)
-                        .and_then(|mut f| {
-                            use std::io::Write;
-                            writeln!(f, "[MEM TRIGGER] Open detected @ {}", ts)
-                        });
-                    let _ = mt_app.emit(events::FF_STATUS, "🔍 [MEM] Relic reward screen detected");
-                    let _ = mt_app.emit(events::RELIC_TRIGGER, ());
-                }
-            }
-        });
+        current_forma_counts, last_snapshot_date, current_companions,
     }
 }
 

@@ -26,3 +26,18 @@ export const INGREDIENT_STATE_MARKS: Partial<Record<IngredientState, string>> = 
   master_first: "★",
   building: "◷",
 };
+
+// Foundry's component colours: gold when the part itself is in hand, light blue
+// when its blueprint is, so the two screens never read inverted side by side.
+const INGREDIENT_RINGS: Record<IngredientState, string> = {
+  owned: "[--ring:var(--color-ducat)]",
+  partial: "[--ring:var(--color-warning)]",
+  missing: "[--ring:var(--color-danger)]",
+  buildable: "[--ring:var(--color-blueprint)]",
+  blocked: "[--ring:var(--color-blueprint)]",
+  blueprint_missing: "[--ring:var(--color-danger)]",
+  master_first: "[--ring:var(--color-ducat)]",
+  building: "[--ring:var(--color-blueprint)]",
+};
+/** Sets `--ring`, the colour an ingredient's disc and its recipe state label draw in. */
+export const ingredientRing = (state: IngredientState) => INGREDIENT_RINGS[state];

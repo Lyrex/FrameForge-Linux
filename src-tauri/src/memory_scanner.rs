@@ -125,6 +125,10 @@ pub struct BlobInventory {
     pub consumed_suits:  Vec<String>,
     /// All owned riven mods (veiled and revealed).
     pub rivens:          Vec<BlobRivenEntry>,
+    /// True Kubrows and Kavats (not Infested Vulpaphyla/Predasite) with their raw
+    /// appearance Details, extracted from the KubrowPets array.
+    #[serde(default)]
+    pub companions:      Vec<BlobCompanionEntry>,
     /// Top-level JSON keys present in the blob — used to detect front-truncated captures.
     #[serde(default)]
     pub sections:        Vec<String>,
@@ -216,6 +220,29 @@ pub struct BlobPendingRecipe {
     pub completion_ms: i64,
 }
 
+/// One owned Kubrow or Kavat (true companions only — Infested Vulpaphyla/Predasite,
+/// which share the same `KubrowPets` blob array under `/Lotus/Types/Friendly/Pets/
+/// CreaturePets/...`, are filtered out at parse time and never produce an entry here).
+///
+/// `details` is kept as the raw, unmodified `Details` sub-object. The real field
+/// names for appearance traits (size, body type, colors, pattern, eyes, head/tail
+/// for Kavats, gender) are NOT confirmed anywhere — no sample blob or API response
+/// with a live companion has been captured yet, and no public documentation of this
+/// nested schema exists. Only `Details.Name` (the player-given nickname) is
+/// verified real. Resolution into display fields happens downstream in
+/// `companions.rs` against a best-guess candidate key list, so a wrong guess can be
+/// corrected there without touching this parser. Keeping the raw value here also
+/// lets a debug capture dump exactly what DE actually sends.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlobCompanionEntry {
+    /// Breed path, e.g. /Lotus/Types/Game/KubrowPet/AdventurerKubrowPetPowerSuit.
+    pub item_type: String,
+    /// Player-given nickname (Details.Name) — verified real field.
+    pub pet_name:  Option<String>,
+    /// Raw Details object, unresolved.
+    pub details:   serde_json::Value,
+}
+
 // ─── Public helpers ──────────────────────────────────────────────────────────
 
 // ─── Raw memory format probe ──────────────────────────────────────────────────
@@ -261,6 +288,58 @@ fn find_blob_end(raw: &[u8]) -> Option<usize> {
         }
     }
     best
+}
+
+/// Cross-checks `find_blob_end`'s literal-marker result by independently
+/// walking forward from `buf`'s start (always the JSON `{`, by construction —
+/// every caller passes a buffer already sliced to the true object start) and
+/// counting brace/bracket depth, string- and escape-aware, until it returns
+/// to zero.
+///
+/// This never changes what gets parsed — the literal marker stays the sole
+/// source of truth for where a blob is cut. It only logs a warning on
+/// disagreement, so a future DE blob restructuring that moves the literal end
+/// markers (`HWIDProtectEnabled`/`DeathSquadable`) shows up in logs
+/// immediately instead of silently truncating or corrupting a scan.
+fn verify_blob_end_by_brace_count(buf: &[u8], literal_end: usize, scan_id: usize) {
+    let mut depth: i32 = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, &b) in buf.iter().enumerate() {
+        if escaped { escaped = false; continue; }
+        if in_string {
+            match b {
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    let brace_end = i + 1;
+                    if brace_end != literal_end {
+                        warn!(
+                            target: "frameforge::blob_parse",
+                            scan_id, literal_end, brace_count_end = brace_end,
+                            "blob end mismatch: literal marker vs brace-count validator"
+                        );
+                    }
+                    return;
+                }
+            }
+            _ => {}
+        }
+    }
+    warn!(
+        target: "frameforge::blob_parse",
+        scan_id, literal_end,
+        "brace-count validator never closed — buffer may be malformed"
+    );
 }
 
 const START_MARKER: &[u8] = b"\"SubscribedToEmails\"";
@@ -479,6 +558,7 @@ pub fn parse_full_account_blob(raw: &[u8]) -> Option<BlobInventory> {
         "OperatorAmps", "MechSuits", "Hoverboards",
     ];
     let mut unique_items = Vec::new();
+    let mut companions: Vec<BlobCompanionEntry> = Vec::new();
     for &sec in UNIQUE_SECS {
         if let Some(arr) = json[sec].as_array() {
             for e in arr {
@@ -495,13 +575,27 @@ pub fn parse_full_account_blob(raw: &[u8]) -> Option<BlobInventory> {
                 let modular_parts = e["ModularParts"].as_array()
                     .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
                     .unwrap_or_default();
+                let pet_name = e["Details"]["Name"].as_str().map(String::from);
+                // True Kubrows/Kavats only — Infested Vulpaphyla/Predasite live in the
+                // same KubrowPets array under /Lotus/Types/Friendly/Pets/CreaturePets/
+                // and get their own tab later, not this one.
+                if sec == "KubrowPets"
+                    && (it.starts_with("/Lotus/Types/Game/KubrowPet/")
+                        || it.starts_with("/Lotus/Types/Game/CatbrowPet/"))
+                {
+                    companions.push(BlobCompanionEntry {
+                        item_type: it.to_string(),
+                        pet_name:  pet_name.clone(),
+                        details:   e["Details"].clone(),
+                    });
+                }
                 unique_items.push(BlobUniqueEntry {
                     item_type:     it.to_string(),
                     section:       sec.to_string(),
                     polarized:     e["Polarized"].as_u64().unwrap_or(0) as u32,
                     xp:            e["XP"].as_i64().unwrap_or(0),
                     item_name:     e["ItemName"].as_str().map(String::from),
-                    pet_name:      e["Details"]["Name"].as_str().map(String::from),
+                    pet_name,
                     focus_lens:    e["FocusLens"].as_str().map(String::from),
                     archon_shards,
                     modular_parts,
@@ -705,7 +799,7 @@ pub fn parse_full_account_blob(raw: &[u8]) -> Option<BlobInventory> {
         credits, endo, platinum, free_platinum, mastery_level,
         unique_items, stackable_items, mods,
         flavour_items, weapon_skins, mastery_xp, player_skills, missions, affiliations, pending_recipes, consumed_suits,
-        rivens, sections, content_hash: 0,
+        rivens, companions, sections, content_hash: 0,
     };
     inv.content_hash = inv.compute_content_hash();
     Some(inv)
@@ -1160,14 +1254,14 @@ pub(crate) fn stitch_blobs(
             let exceeds_limit = chunk.len() > remaining;
             scan.data.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
             scan.latch.search(&scan.data);
-            let complete = scan.latch.blob_end(&scan.data).is_some();
-            if !complete {
+            let Some(end_pos) = scan.latch.blob_end(&scan.data) else {
                 if exceeds_limit {
                     warn!(scan_id = scan.id, max_mb = MAX_SCAN / 1024 / 1024, "scan exceeded size limit without end — dropped");
                     return false; // drop oversized scan
                 }
                 return true; // keep waiting for end
-            }
+            };
+            verify_blob_end_by_brace_count(&scan.data, end_pos, scan.id);
             match parse_full_account_blob(&scan.data) {
                 Some(inv) => {
                     info!(
@@ -1305,7 +1399,8 @@ pub(crate) fn stitch_blobs(
             );
             let seed = combined[json_open..].to_vec();
 
-            if find_blob_end(&seed).is_some() {
+            if let Some(end_pos) = find_blob_end(&seed) {
+                verify_blob_end_by_brace_count(&seed, end_pos, id);
                 match parse_full_account_blob(&seed) {
                     Some(inv) => {
                         info!(

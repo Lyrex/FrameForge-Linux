@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { TAURI_EVENTS } from "../constants/tauri";
 import { fmtMs } from "../TimerHelper";
 import {
   completed, filterRuns, summarize, MISSION_TYPES,
@@ -10,7 +9,7 @@ import {
 import Sparkline from "../shared/Sparkline";
 import { TierBadge } from "./TierSelect";
 import { fmtClock, type ClockFormat } from "../lib/clockFormat";
-import "../shared/Report.css";
+import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 
 const RANGES: { label: string; value: number | "all" }[] = [
   { label: "7d", value: 7 }, { label: "30d", value: 30 }, { label: "90d", value: 90 }, { label: "All", value: "all" },
@@ -32,16 +31,16 @@ const endLabel: Record<Exclude<RunRecord["end_reason"], "mission_end">, string> 
 function BreakdownTable({ label, rows, name }: { label: string; rows: Breakdown[]; name: (key: string) => string }) {
   if (rows.length === 0) return null;
   return (
-    <div className="arb-breakdown">
-      <div className="report-stat-label">{label}</div>
-      <div className="arb-table">
-        <div className="arb-table-head"><span>{label}</span><span>Runs</span><span>Vitus</span><span>Vitus/min</span></div>
+    <div className="flex flex-col gap-1">
+      <div className="text-10 uppercase tracking-0.04 text-muted">{label}</div>
+      <div className="overflow-hidden rounded-6 border border-border/40 bg-white/3">
+        <div className="grid grid-cols-[1fr_120px_70px_80px] gap-2 border-b border-b-border/40 bg-white/4 px-2.5 py-1.25 text-10 font-bold uppercase tracking-0.04 text-muted [&>span:not(:first-child)]:text-right"><span>{label}</span><span>Runs</span><span>Vitus</span><span>Vitus/min</span></div>
         {rows.map(r => (
-          <div className="arb-table-row" key={r.key}>
-            <span className="arb-table-name">{name(r.key)}</span>
-            <span className="arb-table-num">{r.runs}{r.completed < r.runs && <span className="arb-muted"> ({r.runs - r.completed} incomplete)</span>}</span>
-            <span className="arb-table-num">{Math.round(r.vitus)}</span>
-            <span className="arb-table-num">{fmtRate(r.perMinute)}</span>
+          <div className="grid grid-cols-[1fr_120px_70px_80px] gap-2 border-b border-b-border/20 px-2.5 py-1.25 text-12 last:border-b-0 hover:bg-white/4" key={r.key}>
+            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-foreground">{name(r.key)}</span>
+            <span className="text-right text-muted tabular-nums">{r.runs}{r.completed < r.runs && <span className="text-11 text-muted"> ({r.runs - r.completed} incomplete)</span>}</span>
+            <span className="text-right text-muted tabular-nums">{Math.round(r.vitus)}</span>
+            <span className="text-right text-muted tabular-nums">{fmtRate(r.perMinute)}</span>
           </div>
         ))}
       </div>
@@ -49,7 +48,6 @@ function BreakdownTable({ label, rows, name }: { label: string; rows: Breakdown[
   );
 }
 
-// ── Run history tab ────────────────────────────────────────────────────────────
 
 export default function ArbitrationHistory({ clockFormat }: { clockFormat: ClockFormat }) {
   const [runs, setRuns] = useState<RunRecord[] | null>(null);
@@ -66,7 +64,7 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
   }, []);
 
   const load = useCallback(() =>
-    invoke<RunRecord[]>("get_arbitration_runs")
+    invoke<RunRecord[]>(TAURI_COMMANDS.GET_ARBITRATION_RUNS)
       .then(r => { setRuns(r); setError(null); })
       .catch(e => setError(String(e))), []);
 
@@ -85,27 +83,25 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
     setFilters(f => ({ ...f, ...patch }));
   };
 
-  // The list is reloaded rather than edited in place: the backend's answer
-  // is the only thing that says whether the run is gone.
   const remove = async (uid: string) => {
     setConfirmUid(null);
     try {
-      await invoke("delete_arbitration_run", { uid });
+      await invoke(TAURI_COMMANDS.DELETE_ARBITRATION_RUN, { uid });
+      await load();
     } catch (e) {
       setError(String(e));
     }
-    await load();
   };
 
-  if (error && !runs) return <div className="timer-error">{error}</div>;
-  if (!runs) return <div className="timer-loading">Loading run history…</div>;
+  if (error && !runs) return <div className="flex items-center gap-2 px-4 py-2 text-12 text-danger">{error}</div>;
+  if (!runs) return <div className="px-4 py-3 text-center text-12 text-muted">Loading run history…</div>;
   if (runs.length === 0) {
     return (
-      <div className="report-empty">
-        {error && <div className="timer-error">{error}</div>}
-        <div className="report-empty-icon">🏛️</div>
-        <div className="report-empty-title">No arbitration runs recorded yet</div>
-        <div className="report-empty-desc">
+      <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-10 text-center">
+        {error && <div className="flex items-center gap-2 px-4 py-2 text-12 text-danger">{error}</div>}
+        <div className="text-48">🏛️</div>
+        <div className="text-16 font-semibold text-foreground">No arbitration runs recorded yet</div>
+        <div className="text-13 leading-1.6 text-muted">
           Runs are recorded from the game's log while FrameForge is open,
           <br />
           and runs from the current log are picked up on startup.
@@ -115,65 +111,65 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
   }
 
   return (
-    <div className="arb-history">
-      {error && <div className="timer-error">{error}</div>}
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-3">
+      {error && <div className="flex items-center gap-2 px-4 py-2 text-12 text-danger">{error}</div>}
 
-      <div className="arb-filters">
-        <div className="report-tf-btns">
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <div className="flex [&>button.active+button]:border-l-border/50">
           {RANGES.map(r => (
-            <button key={r.label} className={`report-tf-btn${filters.days === r.value ? " active" : ""}`}
+            <button key={r.label} className={`cursor-pointer border border-border/50 border-r-0 bg-transparent px-1.5 py-0.5 text-10 leading-1.4 text-muted transition-[background,color,border-color] duration-100 first:rounded-l-3 last:mr-1 last:rounded-r-3 last:border-r hover:bg-white/6 hover:text-foreground ${filters.days === r.value ? "active border-accent! border-r! bg-accent/15 text-accent" : ""}`}
               onClick={() => setFilter({ days: r.value })}>{r.label}</button>
           ))}
         </div>
-        <div className="report-tf-btns">
+        <div className="flex [&>button.active+button]:border-l-border/50">
           {(["all", ...MISSION_TYPES] as (MissionType | "all")[]).map(t => (
-            <button key={t} className={`report-tf-btn${filters.missionType === t ? " active" : ""}`}
+            <button key={t} className={`cursor-pointer border border-border/50 border-r-0 bg-transparent px-1.5 py-0.5 text-10 leading-1.4 text-muted transition-[background,color,border-color] duration-100 first:rounded-l-3 last:mr-1 last:rounded-r-3 last:border-r hover:bg-white/6 hover:text-foreground ${filters.missionType === t ? "active border-accent! border-r! bg-accent/15 text-accent" : ""}`}
               onClick={() => setFilter({ missionType: t })}>{cap(t)}</button>
           ))}
         </div>
-        <span className="arb-muted arb-filter-count">{shown.length} of {runs.length} runs</span>
+        <span className="ml-auto text-11 text-muted">{shown.length} of {runs.length} runs</span>
       </div>
 
-      <div className="report-card">
-        <div className="report-stat-label">Vitus per minute, run by run</div>
+      <div className="flex cursor-default flex-col gap-2 rounded-8 border border-border bg-surface px-3.5 py-3 transition-[border-color,opacity] duration-100">
+        <div className="text-10 uppercase tracking-0.04 text-muted">Vitus per minute, run by run</div>
         <Sparkline values={summary.rate} empty="No completed runs in this range" />
-        <div className="report-card-stats">
-          <div className="report-stat"><span className="report-stat-label">Runs</span><span className="report-stat-value">{summary.runs}</span></div>
-          <div className="report-stat"><span className="report-stat-label">Incomplete</span><span className="report-stat-value">{summary.incomplete}</span></div>
-          <div className="report-stat"><span className="report-stat-label">Playtime (all runs)</span><span className="report-stat-value">{fmtMs(summary.playtimeSec * 1000)}</span></div>
-          <div className="report-stat"><span className="report-stat-label">Kills</span><span className="report-stat-value">{summary.kills.toLocaleString()}</span></div>
-          <div className="report-stat"><span className="report-stat-label">Vitus (est.)</span><span className="report-stat-value">{Math.round(summary.vitus)}</span></div>
-          <div className="report-stat"><span className="report-stat-label">Vitus/min</span><span className="report-stat-value">{fmtRate(summary.perMinute)}</span></div>
+        <div className="flex gap-4">
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Runs</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.runs}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Incomplete</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.incomplete}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Playtime (all runs)</span><span className="text-14 font-bold tabular-nums text-foreground">{fmtMs(summary.playtimeSec * 1000)}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Kills</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.kills.toLocaleString()}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Vitus (est.)</span><span className="text-14 font-bold tabular-nums text-foreground">{Math.round(summary.vitus)}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Vitus/min</span><span className="text-14 font-bold tabular-nums text-foreground">{fmtRate(summary.perMinute)}</span></div>
         </div>
       </div>
 
       <BreakdownTable label="Node" rows={summary.byNode} name={k => k} />
       <BreakdownTable label="Mission type" rows={summary.byMissionType} name={cap} />
 
-      <div className="report-stat-label">Runs</div>
-      <div className="arb-runs">
+      <div className="text-10 uppercase tracking-0.04 text-muted">Runs</div>
+      <div className="flex flex-col gap-0.5">
         {shown.map(run => (
-          <div className={`arb-run${completed(run) ? "" : " arb-run-incomplete"}`} key={run.uid}>
-            <span className="arb-run-when">{fmtDate(run.started_at, clockFormat)}</span>
-            <span className="arb-run-main">
-              <span className="timer-name"><TierBadge tier={run.tier} />{run.node}</span>
-              <span className="arb-muted">
+          <div className={`flex items-center gap-2.5 rounded-5 border border-border/30 border-l-3 bg-white/3 px-2.5 py-1.5 text-12 hover:bg-white/6 ${completed(run) ? "border-l-success" : "border-l-danger"}`} key={run.uid}>
+            <span className="min-w-27.5 shrink-0 text-11 tabular-nums text-muted">{fmtDate(run.started_at, clockFormat)}</span>
+            <span className="flex min-w-0 flex-1 flex-col gap-px">
+              <span className={`min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-12 ${completed(run) ? "text-foreground" : "text-muted"}`}><TierBadge tier={run.tier} />{run.node}</span>
+              <span className="text-11 text-muted">
                 {cap(run.mission_type)}
-                {!completed(run) && <span className="arb-run-flag"> · {endLabel[run.end_reason as keyof typeof endLabel]}</span>}
+                {!completed(run) && <span className="text-danger"> · {endLabel[run.end_reason as keyof typeof endLabel]}</span>}
               </span>
             </span>
-            <span className="arb-run-num">{fmtMs(run.duration_sec * 1000)}</span>
-            <span className="arb-run-num">{run.waves > 0 ? `${run.waves} waves` : `${run.rotations} rotations`}</span>
-            <span className="arb-run-num">{run.kills} kills</span>
-            <span className="arb-run-num">{fmtRate(run.vitus_per_minute)}/min</span>
+            <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{fmtMs(run.duration_sec * 1000)}</span>
+            <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{run.waves > 0 ? `${run.waves} waves` : `${run.rotations} rotations`}</span>
+            <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{run.kills} kills</span>
+            <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{fmtRate(run.vitus_per_minute)}/min</span>
             {confirmUid === run.uid ? (
-              <span className="report-confirm-row">
-                <span className="report-confirm-msg">Delete run?</span>
-                <button className="report-confirm-yes" onClick={() => void remove(run.uid)}>Delete</button>
-                <button className="report-confirm-no" onClick={() => setConfirmUid(null)}>Cancel</button>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <span className="whitespace-nowrap text-11 text-danger">Delete run?</span>
+                <button className="cursor-pointer rounded-3 border border-danger bg-danger/20 px-2 py-0.5 text-11 font-semibold text-danger transition-colors duration-100 hover:bg-danger/35" onClick={() => void remove(run.uid)}>Delete</button>
+                <button className="cursor-pointer rounded-3 border border-border/60 bg-white/6 px-2 py-0.5 text-11 text-muted transition-colors duration-100 hover:bg-white/12 hover:text-foreground" onClick={() => setConfirmUid(null)}>Cancel</button>
               </span>
             ) : (
-              <button className="report-remove-btn" title="Delete run" onClick={() => setConfirmUid(run.uid)}>×</button>
+              <button className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-16 leading-none text-muted transition-colors duration-100 hover:text-danger" title="Delete run" onClick={() => setConfirmUid(run.uid)}>×</button>
             )}
           </div>
         ))}

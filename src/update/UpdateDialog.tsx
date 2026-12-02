@@ -5,6 +5,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useModal } from "../shared/useModal";
+import { PrimaryButton, SecondaryButton } from "../shared/ui/ActionButton";
 import type { UpdateAvailable } from "./updater";
 import { advance, errorText, noProgress, type DownloadProgress } from "./updateFlow";
 
@@ -14,6 +15,11 @@ interface Props {
 }
 
 type Phase = "prompt" | "installing" | "installed" | "failed";
+
+const OVERLAY = "fixed inset-0 z-200 flex size-auto max-h-none max-w-none items-center justify-center bg-black/60 text-inherit backdrop:bg-transparent";
+const PANEL = "flex w-130 max-w-[calc(100vw-32px)] max-h-[calc(100vh-32px)] flex-col gap-3 rounded-10 border border-border bg-surface px-5 py-4.5 outline-none";
+const RELEASE_NOTES = "overflow-auto min-h-0 [overflow-wrap:anywhere] rounded-6 border border-border bg-black/25 px-3 py-2.5 text-12 leading-1.5 text-foreground [&>:first-child]:mt-0 [&>:last-child]:mb-0 [&_h1,&_h2,&_h3]:mt-3 [&_h1,&_h2,&_h3]:mb-1 [&_h1,&_h2,&_h3]:text-12 [&_h1,&_h2,&_h3]:font-bold [&_p]:my-1.5 [&_ul,&_ol]:my-1 [&_ul,&_ol]:pl-4.5 [&_ul]:list-disc [&_ol]:list-decimal [&_li]:my-0.5 [&_a]:text-accent [&_a]:no-underline hover:[&_a]:underline [&_pre]:whitespace-pre-wrap [&_code]:rounded-3 [&_code]:bg-white/6 [&_code]:px-1 [&_code]:py-px [&_code]:text-11";
+const NOTE = "text-12 text-muted";
 
 export default function UpdateDialog({ update, onDismiss }: Props) {
   const [phase, setPhase] = useState<Phase>("prompt");
@@ -27,7 +33,7 @@ export default function UpdateDialog({ update, onDismiss }: Props) {
   // Rendered once: every download chunk re-renders the dialog, and the
   // Markdown component parses on each render.
   const notes = useMemo(() => update.notes && (
-    <div className="release-notes">
+    <div className={RELEASE_NOTES}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -64,21 +70,21 @@ export default function UpdateDialog({ update, onDismiss }: Props) {
   }
 
   return (
-    <dialog className="ff-modal-overlay" {...modal}>
-      <div className="ff-modal" onClick={e => e.stopPropagation()}>
-        <div className="riven-modal-title">
+    <dialog className={OVERLAY} {...modal}>
+      <div className={PANEL} onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 text-14 font-bold text-foreground">
           FrameForge {update.version} is available
         </div>
 
-        <div style={{ fontSize: 12, color: "var(--muted)" }}>
+        <div className={NOTE}>
           You are running {update.currentVersion}.
         </div>
 
         {notes}
 
         {phase === "installing" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+          <div className="flex flex-col gap-1 [&_progress]:h-1.5 [&_progress]:w-full [&_progress]:accent-accent">
+            <div className={NOTE}>
               {progress.finished ? "Installing…" : "Downloading…"}
             </div>
             {progress.total !== null && !progress.finished
@@ -88,33 +94,33 @@ export default function UpdateDialog({ update, onDismiss }: Props) {
         )}
 
         {phase === "installed" && (
-          <div style={{ fontSize: 12, color: "var(--green)" }}>
+          <div className="text-12 text-success">
             Installed. FrameForge runs the new version once it restarts.
           </div>
         )}
 
         {phase === "failed" && (
-          <div style={{ fontSize: 12, color: "#f0c040" }}>
+          <div className="text-12 text-warning">
             Update failed: {error}. The installed version is unchanged.
           </div>
         )}
 
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <div className="flex justify-end gap-2">
           {phase === "installed" ? (
             <>
-              <button className="btn-secondary" onClick={onDismiss}>Restart later</button>
-              <button className="riven-modal-submit" onClick={() => invoke("restart_app")}>
+              <SecondaryButton onClick={onDismiss}>Restart later</SecondaryButton>
+              <PrimaryButton onClick={() => invoke("restart_app")}>
                 Restart now
-              </button>
+              </PrimaryButton>
             </>
           ) : (
             <>
-              <button className="btn-secondary" onClick={onDismiss} disabled={!dismissable}>
+              <SecondaryButton onClick={onDismiss} disabled={!dismissable}>
                 Later
-              </button>
-              <button className="riven-modal-submit" onClick={install} disabled={phase === "installing"}>
+              </SecondaryButton>
+              <PrimaryButton onClick={install} disabled={phase === "installing"}>
                 {phase === "failed" ? "Try again" : "Install now"}
-              </button>
+              </PrimaryButton>
             </>
           )}
         </div>

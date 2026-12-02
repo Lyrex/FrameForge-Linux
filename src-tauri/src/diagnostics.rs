@@ -29,6 +29,12 @@ pub(crate) fn set_auto_capture_enabled(enabled: bool, state: State<'_, AppState>
     state.auto_capture_enabled.store(enabled, Ordering::SeqCst);
 }
 
+/// Enable or disable the WFM trade-whisper debug log. Off by default —
+/// high-volume traders can generate a lot of entries.
+#[tauri::command]
+pub(crate) fn set_wfm_whisper_log(enabled: bool, state: State<'_, AppState>) {
+    state.wfm_whisper_log_enabled.store(enabled, Ordering::SeqCst);
+}
 
 /// Returns "started" or "stopped" so the frontend can update button state.
 #[tauri::command]
@@ -119,6 +125,16 @@ pub(crate) fn get_riven_session_log(state: State<'_, AppState>) -> String {
 pub(crate) fn get_overlay_session_log(state: State<'_, AppState>) -> String {
     let path = state.overlay_log.clone();
     std::fs::read_to_string(&path).unwrap_or_else(|_| "(no session log yet — trigger a Void Fissure first)".into())
+}
+
+/// Read the WFM trade-whisper debug log: every EE.log line matched as a
+/// possible trade whisper, with the raw text and what the parser made of it
+/// (sender, item, price, direction, incoming/outgoing) — added to diagnose
+/// sent-vs-received misclassification reports from a real session.
+#[tauri::command]
+pub(crate) fn get_wfm_whisper_debug_log() -> String {
+    std::fs::read_to_string(crate::log_watcher::wfm_whisper_debug_log_path())
+        .unwrap_or_else(|_| "(no WFM trade whispers logged yet — make sure the WFM Whisper Log toggle is On, then send or receive a trade message on warframe.market)".into())
 }
 
 /// Frontend tracing — App.tsx and Overlay.tsx call this to write diagnostic

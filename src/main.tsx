@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { mark } from "./startupMark";
 import App from "./App";
+import "./styles/tailwind.css";
 
 mark(`webview script running ${window.location.hash || "main"}`);
 

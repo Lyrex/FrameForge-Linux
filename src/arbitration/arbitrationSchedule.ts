@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { TAURI_COMMANDS } from "../constants/tauri.ts";
 import type { Schedule } from "./arbitrationAlerts";
 
 // One poll per window, shared by the browser and the alert loop. The backend
@@ -62,7 +63,7 @@ function fetchOnce(days: number): Promise<void> {
     return inFlight.then(() => fetchOnce(days));
   }
   inFlightDays = days;
-  inFlight = invoke<Schedule>("fetch_arbitration_schedule", { horizonDays: days })
+  inFlight = invoke<Schedule>(TAURI_COMMANDS.FETCH_ARBITRATION_SCHEDULE, { horizonDays: days })
     .then(s => { failures = 0; clearRetry(); fetchedForDays = days; publish({ schedule: s, error: "" }); })
     // The last good schedule is published alongside the error rather than
     // cleared: its entries stay valid for days, so the alert loop keeps

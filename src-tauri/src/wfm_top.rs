@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use tauri::{AppHandle, Emitter, Manager, State};
 use crate::app_state::AppState;
 use crate::cache;
@@ -28,6 +30,40 @@ fn arcane_candidates(state: &AppState) -> Result<Vec<ArcaneCandidate>, String> {
         .collect())
 }
 
+/// Catalogue display name (lower-cased) → image file, for the items that have one.
+fn image_index(state: &AppState) -> HashMap<String, String> {
+    match state.wfcd_items.lock() {
+        Ok(items) => items.iter()
+            .filter_map(|i| Some((i.name.to_lowercase(), i.image_name.clone()?)))
+            .collect(),
+        Err(e) => {
+            tracing::warn!("WFM top-items image lookup could not read the catalog: {e}");
+            HashMap::new()
+        }
+    }
+}
+
+/// Prime sets are not catalogue entries of their own, so a set's picture is its
+/// parent item's — "Citrine Prime Set" → "Citrine Prime". That's the same
+/// catalogue entry the market's set cards use, so the file is already covered
+/// by the image cache prewarm and served from the local image server.
+fn backfill_images(items: &mut [WfmTopItem], index: &HashMap<String, String>) {
+    for item in items.iter_mut() {
+        if item.image_name.is_some() { continue; }
+        let lower = item.name.to_lowercase();
+        let Some(base) = lower.strip_suffix(" set") else { continue };
+        item.image_name = index.get(base).cloned();
+    }
+}
+
+/// A cache written before the image lookup existed still serves the old rows.
+/// They are filled in on load so they do not wait out the TTL.
+fn load_disk_cache(state: &AppState) -> Option<cache::Cached<Vec<WfmTopItem>>> {
+    let mut cached = cache::load::<Vec<WfmTopItem>>(WFM_TOP_CACHE).filter(|c| !c.data.is_empty())?;
+    backfill_images(&mut cached.data, &image_index(state));
+    Some(cached)
+}
+
 fn spawn_wfm_top_scan(app: AppHandle, slot: WfmScanSlot, arcane_candidates: Vec<ArcaneCandidate>, refreshing: bool) {
     let wfm = app.state::<AppState>().wfm.clone();
     std::thread::spawn(move || {
@@ -52,7 +88,7 @@ pub(crate) async fn get_wfm_top_items(app: AppHandle, state: State<'_, AppState>
     // Disk cache — survives app restarts. An empty list is a scan that found
     // nothing, which is never worth serving.
     let now_secs = cache::now_unix();
-    let disk = cache::load::<Vec<WfmTopItem>>(WFM_TOP_CACHE).filter(|c| !c.data.is_empty());
+    let disk = load_disk_cache(&state);
     if let Some(cached) = &disk {
         if now_secs.saturating_sub(cached.retrieved_at_unix) < WFM_TOP_TTL.as_secs() {
             state.wfm.set_top_items(cached.data.clone());
@@ -119,9 +155,8 @@ pub(crate) fn refresh_wfm_top(app: &tauri::AppHandle, force: bool) -> Result<(),
         // A restart empties the in-memory copy while the disk one is still
         // good; adopting it is what keeps a launch from scanning.
         let now_secs = cache::now_unix();
-        if let Some(cached) = cache::load::<Vec<WfmTopItem>>(WFM_TOP_CACHE)
-            .filter(|c| !c.data.is_empty()
-                && now_secs.saturating_sub(c.retrieved_at_unix) < WFM_TOP_TTL.as_secs())
+        if let Some(cached) = load_disk_cache(&state)
+            .filter(|c| now_secs.saturating_sub(c.retrieved_at_unix) < WFM_TOP_TTL.as_secs())
         {
             state.wfm.set_top_items(cached.data);
         }
@@ -180,6 +215,7 @@ fn scan_wfm_top_items(wfm: &Wfm, arcane_candidates: &[ArcaneCandidate], app: &Ap
 
     out.sort_by_key(|e| std::cmp::Reverse(e.total_value_7d));
     out.truncate(10);
+    backfill_images(&mut out, &image_index(&app.state::<AppState>()));
     out
 }
 
@@ -207,4 +243,34 @@ fn finish_wfm_top_scan(wfm: &Wfm, results: Vec<WfmTopItem>, app: &AppHandle) {
     });
     wfm.set_top_items(results.clone());
     let _ = app.emit(events::WFM_TOP_UPDATED, results);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn top_item(name: &str, image_name: Option<&str>) -> WfmTopItem {
+        WfmTopItem {
+            name: name.into(),
+            url_name: String::new(),
+            image_name: image_name.map(Into::into),
+            unit_price: 0,
+            daily_volume: 0.0,
+            total_value_7d: 0,
+        }
+    }
+
+    #[test]
+    fn a_prime_set_borrows_its_parent_items_image() {
+        let index = HashMap::from([("citrine prime".to_string(), "citrine-prime.png".to_string())]);
+        let mut items = vec![
+            top_item("Citrine Prime Set", None),
+            top_item("Arcane Energize", Some("arcane.png")),
+            top_item("Unknown Prime Set", None),
+        ];
+        backfill_images(&mut items, &index);
+        assert_eq!(items[0].image_name.as_deref(), Some("citrine-prime.png"));
+        assert_eq!(items[1].image_name.as_deref(), Some("arcane.png"));
+        assert_eq!(items[2].image_name, None);
+    }
 }
