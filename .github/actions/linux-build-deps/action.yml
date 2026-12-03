@@ -24,3 +24,11 @@ runs:
           libtesseract-dev \
           libleptonica-dev \
           libxcb1-dev
+
+    # The runner ships several LLVM versions. bindgen, used by leptonica-sys,
+    # loads the newest libclang but takes builtin headers from the `clang` on
+    # PATH. When the two differ, the `atomic_int` that leptonica's header pulls
+    # from `<stdatomic.h>` stays undefined, so point libclang at the version
+    # `clang` resolves to.
+    - shell: bash
+      run: echo "LIBCLANG_PATH=$(clang -print-resource-dir | sed 's#/clang/[0-9]*$##')" >> "$GITHUB_ENV"
