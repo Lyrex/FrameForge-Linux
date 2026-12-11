@@ -120,6 +120,7 @@ pub(crate) struct MonitorCatalog {
 
 pub(crate) fn build_monitor_catalog(
     wfcd_items: &[crate::wfcd::WfcdItem],
+    extra_names: &HashMap<String, String>,
     corrections: &HashMap<String, crate::app_state::CorrectionEntry>,
     relic_drops: &HashMap<String, Vec<String>>,
 ) -> MonitorCatalog {
@@ -155,6 +156,9 @@ pub(crate) fn build_monitor_catalog(
         if let Some(name) = path_to_name.get(*primary).cloned() {
             path_to_name.insert(alt.to_string(), name);
         }
+    }
+    for (path, name) in extra_names {
+        path_to_name.entry(path.clone()).or_insert_with(|| name.clone());
     }
     let path_to_ducat: HashMap<String, u32> = wfcd_items.iter()
         .filter_map(|i| i.ducats.map(|d| (i.unique_name.clone(), d)))

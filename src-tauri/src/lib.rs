@@ -91,7 +91,8 @@ async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
     let catalog = {
         let items = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let relic_drops = state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        monitor::build_monitor_catalog(&items, &state.corrections, &relic_drops)
+        let extra_names = state.extra_names.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        monitor::build_monitor_catalog(&items, &extra_names, &state.corrections, &relic_drops)
     };
 
     // Channel for the blob capture thread to deliver a parsed BlobInventory to the monitor loop.
@@ -236,6 +237,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         initial_relic_rewards,
         initial_blueprint_names,
         initial_syndicate_catalog,
+        initial_extra_names,
     ) = match cached_catalogue {
         Some(c) => (
             patch_catalogue_items(c.items),
@@ -245,9 +247,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             c.relic_rewards,
             c.blueprint_names,
             c.syndicate_catalog,
+            c.extra_names,
         ),
         None => (
             wfcd::fallback_items(),
+            HashMap::new(),
             HashMap::new(),
             HashMap::new(),
             HashMap::new(),
@@ -315,6 +319,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             relic_rewards: Mutex::new(initial_relic_rewards),
             blueprint_to_result: Mutex::new(initial_blueprint_names),
             weapon_dispositions: Mutex::new(initial_weapon_dispositions),
+            extra_names: Mutex::new(Arc::new(initial_extra_names)),
             current_quantities: Arc::new(Mutex::new(initial_quantities)),
             unique_quantities: Arc::new(Mutex::new(initial_unique)),
             current_mods: Arc::new(Mutex::new(initial_mods)),
