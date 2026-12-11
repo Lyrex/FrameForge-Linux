@@ -137,8 +137,18 @@ pub(crate) struct InventoryStateCache {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) rivens: Vec<memory_scanner::BlobRivenEntry>,
     /// Owned Kubrows/Kavats, resolved for the Companions tab.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "skip_unreadable_companions")]
     pub(crate) companions: Vec<crate::companions::ResolvedCompanion>,
+}
+
+/// A companion written in an older shape (v4.8.1 stored traits as plain
+/// strings) would otherwise fail the whole cache load, and the next write
+/// would save over the cached inventory. The next scan resolves companions again.
+fn skip_unreadable_companions<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<crate::companions::ResolvedCompanion>, D::Error> {
+    let raw: Vec<serde_json::Value> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(raw.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
 
 impl InventoryStateCache {
@@ -496,6 +506,20 @@ mod inventory_quantity_tests {
     const COSMETIC: &str = "/Lotus/Powersuits/Operator/VahdCuirass";
 
     const KUVA: &str = "/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Karak/KuvaKarak";
+
+    /// v4.8.1 wrote companion traits as plain strings and color swatches
+    /// without a `path`.
+    #[test]
+    fn cache_with_old_companion_shape_keeps_its_items() {
+        let cache: InventoryStateCache = serde_json::from_str(
+            r##"{"items":{"/Lotus/Powersuits/Ninja/Ninja":{"unique_name":"/Lotus/Powersuits/Ninja/Ninja","amount":1}},
+                "companions":[{"item_type":"/Lotus/Types/Game/CatbrowPet/MirrorCatbrowPetPowerSuit","species":"kavat",
+                "breed_name":"Adarza Kavat","pet_name":"Remba","body_type":"Catbrow Pet Regular Body Type","size":"1",
+                "colors":[{"name":"Dragonlily Pink","hex":"#faebec"}],"is_puppy":false}]}"##,
+        ).expect("cache written by v4.8.1 still loads");
+        assert_eq!(cache.items.len(), 1);
+        assert!(cache.companions.is_empty());
+    }
 
     /// XP values observed on an MR30 account. A cache written before caps
     /// reached the persist path holds rank 30 and no cap for every one of
