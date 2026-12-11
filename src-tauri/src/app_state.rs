@@ -100,6 +100,8 @@ pub struct AppState {
     pub blueprint_to_result: Mutex<HashMap<String, (String, Option<u32>)>>,
     /// weapon unique_name → riven disposition (omegaAttenuation). Populated from All.json.
     pub weapon_dispositions: Mutex<HashMap<String, f32>>,
+    /// unique_name → display name for what DE's data names but `wfcd_items` lacks.
+    pub extra_names: Mutex<Arc<HashMap<String, String>>>,
     /// Last-known quantities from memory scans. Shared with monitor thread.
     pub current_quantities: Arc<Mutex<HashMap<String, i64>>>,
     /// Stable unique items (weapons/warframes) seen in 2+ consecutive scans.
