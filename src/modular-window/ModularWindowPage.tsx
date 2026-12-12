@@ -73,6 +73,13 @@ export default function ModularWindowPage() {
   }, []);
 
   useEffect(() => {
+    const unlisten = listen(TAURI_EVENTS.CATALOGUE_UPDATED, () => {
+      invoke<CatalogItem[]>(TAURI_COMMANDS.GET_ALL_ITEMS).then(setCatalog).catch(() => {});
+    });
+    return () => { unlisten.then(fn => fn()); };
+  }, []);
+
+  useEffect(() => {
     const unlisten = listen<InventoryUpdate>(TAURI_EVENTS.INVENTORY_UPDATE, e => {
       setQuantities(e.payload.quantities);
     });
