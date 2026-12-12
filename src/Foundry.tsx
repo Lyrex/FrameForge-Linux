@@ -52,8 +52,8 @@ function isLichWeapon(item: CatalogItem): boolean {
 
 const LEVELABLE_CATS = new Set(["Warframes", "Primary", "Secondary", "Melee", "Companions", "Archwing", "Operator Weapons"]);
 
-/** Effective max rank for an item. WFCD only sets maxLevelCap for items above 30;
- *  levelable-category items without it default to 30. Non-levelable items return null. */
+/** Effective max rank for an item. Masterable items carry their cap. Levelable-category
+ *  items without one default to 30. Non-levelable items return null. */
 function effectiveMaxCap(item: CatalogItem): number | null {
   if (item.max_level_cap != null && item.max_level_cap > 0) return item.max_level_cap;
   return LEVELABLE_CATS.has(item.category) ? 30 : null;

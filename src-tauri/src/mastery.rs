@@ -185,7 +185,7 @@ pub(crate) enum RouteKind {
 
 impl RouteKind {
     /// A route of this kind hands over the item's own blueprint, and the
-    /// parts still have to drop.
+    /// parts still have to drop unless a research lab lists them.
     fn supplies_blueprint(&self) -> bool {
         matches!(self, Self::MarketCredits { .. } | Self::Research { .. } | Self::Baro | Self::Nightwave | Self::Quest { .. })
     }
@@ -675,10 +675,12 @@ fn mastered_sources(overview: &MasteryOverview) -> HashSet<&str> {
 
 /// Picks the copy with the highest level cap, since it needs the fewest
 /// Forma, and among equal caps the highest level, since it has the least
-/// left to earn. Returns the level and the cap.
+/// left to earn. Returns the level and the cap. A cache written before
+/// Forma was recorded per copy can hold a level past the cap its Forma
+/// count gives. The cap is then raised to that level.
 fn levelled_copy(levels: &[u32], forma: &[u32], rank_cap: u32) -> Option<(u32, u32)> {
     levels.iter().enumerate()
-        .map(|(i, &level)| (level, mastery_rules::level_cap(forma.get(i).copied().unwrap_or(0), rank_cap)))
+        .map(|(i, &level)| (level, mastery_rules::level_cap(forma.get(i).copied().unwrap_or(0), rank_cap).max(level)))
         .max_by_key(|&(level, cap)| (cap, level))
 }
 
@@ -1211,7 +1213,11 @@ fn unlocated<'a>(o: &'a Opportunity, plan: &'a CraftPlan) -> impl Iterator<Item 
     let located: HashSet<&str> = o.relic.iter().flat_map(|r| &r.parts).map(|p| p.unique_name.as_str())
         .chain(o.drop.iter().flat_map(|r| &r.parts).map(|p| p.unique_name.as_str()))
         .collect();
-    plan.shortages().filter(move |r| !located.contains(r.unique_name.as_str()))
+    // Research hands out every part blueprint its lab lists, so those need
+    // no drop source.
+    let lab = match &o.source.route { Some(RouteKind::Research { lab }) => Some(lab.as_str()), _ => None };
+    let researched = move |r: &Requirement| lab.is_some() && research_lab(r.name.strip_suffix(" Blueprint").unwrap_or(&r.name)) == lab;
+    plan.shortages().filter(move |r| !located.contains(r.unique_name.as_str()) && !researched(r))
 }
 
 /// A Baro row needs the item itself, or every shortage no table locates.
@@ -1976,6 +1982,43 @@ mod tests {
         assert_eq!(overview.opportunities.iter().position(|o| o.stage == Stage::Unsourced), Some(overview.opportunities.len() - unsourced.len()), "the stage sorts last");
     }
 
+    #[test]
+    fn a_lab_locates_the_component_blueprints_it_researches() {
+        const DORRCLAVE: &str = "/Lotus/Weapons/Tenno/Melee/Dorrclave/Dorrclave";
+        const DAGATH: &str = "/Lotus/Powersuits/Dagath/Dagath";
+        let component = |unique_name: &str, name: &str| RecipeComponent {
+            unique_name: unique_name.into(), name: name.into(), count: 1, result_count: 1, components: vec![], credits: Some(1_000), reusable: false,
+        };
+        let mut items = catalog();
+        items.extend([
+            item("Dorrclave", DORRCLAVE, "Melee", "Melee", "Melee", Some(true)),
+            item("Dagath", DAGATH, "Warframe", "Suits", "Warframes", Some(true)),
+        ]);
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [
+            (DORRCLAVE.into(), vec![
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveBlueprint", "Dorrclave Blueprint"),
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveBladeBlueprint", "Dorrclave Blade Blueprint"),
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveHiltBlueprint", "Dorrclave Hilt"),
+            ]),
+            // Fieldron comes from the Energy Lab, so Dagath's Hollow leaves it unlocated.
+            (DAGATH.into(), vec![
+                component("/Lotus/Types/Recipes/WarframeRecipes/DagathBlueprint", "Dagath Blueprint"),
+                component("/Lotus/Types/Recipes/WarframeRecipes/DagathChassisBlueprint", "Dagath Chassis Blueprint"),
+                component("/Lotus/Types/Items/Research/EnergyComponent", "Fieldron"),
+            ]),
+        ].into();
+        let (owned, levels, offers) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
+        let overview = with_suggestions(&items, &corrections(), &progress, &HashSet::new(), &observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)));
+        let row = |name: &str| {
+            let o = overview.opportunities.iter().find(|o| o.source.name == name).expect("listed");
+            (o.action, o.source.route.clone(), o.blockers.clone())
+        };
+        let hollow = Some(RouteKind::Research { lab: "Dagath's Hollow".into() });
+        assert_eq!(row("Dorrclave"), (Action::Farm, hollow.clone(), vec![]));
+        assert_eq!(row("Dagath"), (Action::Farm, hollow, vec![Blocker::DropSourcesUnknown]));
+    }
+
     /// The curated table names what no dataset carries. Baro rows follow
     /// the worldstate through four states, with nothing fetched, away, here
     /// with the row's needs priced by what is short, and here without them.
@@ -2305,6 +2348,18 @@ mod tests {
         let plan = overview.opportunities[1].craft.as_ref().expect("Forma is a requirement of levelling");
         assert_eq!((plan.requirements[0].from_stock, plan.requirements[0].short), (2, 0));
         assert!(plan.craftable_now());
+    }
+
+    #[test]
+    fn a_copy_levelled_past_its_forma_cap_counts_forma_from_its_level() {
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![35])].into();
+        let (recipes, offers) = (HashMap::new(), HashMap::new());
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 245_000)]);
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(),
+            &observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)));
+        let kuva = overview.opportunities.iter().find(|o| o.source.unique_name == KUVA).expect("Kuva Karak is levelled");
+        assert_eq!(kuva.forma.as_ref().map(|f| (f.level_cap, f.forma)), Some((35, 3)));
     }
 
     /// Voidrig and the Kuva Karak both need five Forma from a stock of five,
