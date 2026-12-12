@@ -711,6 +711,7 @@ fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem])
 #[tracing::instrument(level = "info", skip_all)]
 fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     let count = result.items.len();
+    let recipes = mastery_recipe::normalize_recipes(result.recipes);
     let deduped = patch_catalogue_items(result.items);
 
     // Write mod_max_rank into inventory_state_cache.json for every mod/arcane so it is
@@ -736,8 +737,8 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     });
 
     *state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()) = deduped;
-    *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&result.recipes));
-    *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.recipes);
+    *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&recipes));
+    *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(recipes);
     *state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_drops;
     *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(patch_drop_locations(result.drop_locations));
     *state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_rewards;

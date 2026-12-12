@@ -772,11 +772,11 @@ impl<'a> Rows<'a> {
 fn settle<'a>(o: &mut Opportunity, rows: &'a Rows<'a>, ledger: &mut Ledger<'a>, observed: &Observed<'a>) {
     if o.action == Action::Level && o.craft.is_none() {
         if let Some(forma) = rows.forma.get(o.source.unique_name.as_str()) {
-            o.craft = Some(ledger.plan_ingredients(&o.source.unique_name, forma));
+            o.craft = Some(ledger.plan_ingredients(forma));
         }
     }
     if o.action == Action::Farm && o.craft.is_none() {
-        let mut plan = ledger.plan(&o.source.unique_name, &observed.recipes[&o.source.unique_name]);
+        let mut plan = ledger.plan(&observed.recipes[&o.source.unique_name]);
         // A built replacement still leaves the owned copy's mastery at risk.
         // Levelling never grants the ledger permission to consume that copy.
         plan.level_first = plan.requirements.iter().filter(|r| r.needed > r.from_stock)
@@ -849,7 +849,7 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     let mut crafting: Vec<usize> = (0..opportunities.len()).filter(|&i| opportunities[i].action == Action::Farm).collect();
     let standalone: HashMap<String, u8> = crafting.iter().map(|&i| {
         let path = &opportunities[i].source.unique_name;
-        let plan = ledger.clone().plan(path, &observed.recipes[path]);
+        let plan = ledger.clone().plan(&observed.recipes[path]);
         let rank = if plan.craftable_now() { 0 }
             else if plan.buildable() { 1 }
             else if plan.shortages().any(|r| observed.relics.is_part(&r.unique_name)) { 3 }
@@ -1154,7 +1154,7 @@ fn purchase(o: &Opportunity, observed: &Observed) -> Option<Purchase> {
     // catalogue lists for it.
     let recipe = if o.action == Action::Acquire { None } else { observed.recipes.get(&source.unique_name) };
     let requirements = o.craft.as_ref().map(|plan| plan.requirements.as_slice()).unwrap_or_default();
-    let parts: Vec<PartListing> = recipe.map(|components| purchasable(&source.unique_name, components, &tradeable)).unwrap_or_default()
+    let parts: Vec<PartListing> = recipe.map(|components| purchasable(components, &tradeable)).unwrap_or_default()
         .into_iter()
         .map(|part| PartListing {
             listing: listing(to_wfm_slug(&part.name), part.name, observed.quotes),
