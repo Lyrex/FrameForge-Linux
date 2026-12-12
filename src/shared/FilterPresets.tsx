@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
+import { Fragment, useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { FOUNDRY_FILTERS_DEFAULT, INVENTORY_FILTERS_DEFAULT, MARKET_FILTERS_DEFAULT, RELIC_FILTERS_DEFAULT } from "../constants/filters";
 import type { FilterPreset, FilterPresetFiltersByModule, FilterPresetModule, FilterPresetSettings } from "../types/filterPresets";
 import type { FoundryFilters, InventoryFilters, MarketFilters, RelicFilters } from "../types/filters";
+import { moveBy } from "../utils";
 import { FilterChip } from "./ui/FilterControls";
 
 type ModulePreset<M extends FilterPresetModule> = Extract<FilterPreset, { module: M }>;
@@ -278,7 +279,20 @@ export default function FilterPresets<M extends FilterPresetModule>({ module, fi
     setDeleteId(null);
   };
 
-  const startPresetDrag = (event: ReactPointerEvent<HTMLSpanElement>, preset: ModulePreset<M>) => {
+  const movePresetByKey = (event: ReactKeyboardEvent<HTMLElement>, preset: ModulePreset<M>) => {
+    if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown") || dragRef.current) return;
+    event.preventDefault();
+    const savedIds = unpinnedPresets.map(candidate => candidate.id);
+    const pinnedIds = pinnedPresets.map(candidate => candidate.id);
+    const moved = moveBy(preset.pinned ? pinnedIds : savedIds, preset.id, event.key === "ArrowUp" ? -1 : 1);
+    if (!moved) return;
+    commitPresetOrder(preset.pinned ? savedIds : moved, preset.pinned ? moved : savedIds);
+    // Reordering can re-insert the row's DOM node, which drops focus.
+    const focused = event.target as HTMLElement;
+    requestAnimationFrame(() => focused.focus());
+  };
+
+  const startPresetDrag = (event: ReactPointerEvent<HTMLButtonElement>, preset: ModulePreset<M>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     const activeDrag = {
@@ -300,12 +314,13 @@ export default function FilterPresets<M extends FilterPresetModule>({ module, fi
   const renderPresetRow = (preset: ModulePreset<M>) => <div
     className="flex items-center gap-1 p-0.75"
     key={preset.id}
+    onKeyDown={event => movePresetByKey(event, preset)}
     ref={element => {
       if (element) presetRowRefs.current.set(preset.id, element);
       else presetRowRefs.current.delete(preset.id);
     }}
   >
-    <span className="inline-block w-3 touch-none select-none whitespace-pre-wrap font-mono text-13/[9px] font-bold tracking-[-2px] text-muted cursor-grab active:cursor-grabbing" onPointerDown={event => startPresetDrag(event, preset)} aria-hidden="true">::</span>
+    <button type="button" className="inline-block w-3 touch-none select-none whitespace-pre-wrap font-mono text-13/[9px] font-bold tracking-[-2px] text-muted cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1" onPointerDown={event => startPresetDrag(event, preset)} aria-label={`Move ${preset.name}`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="Drag, or Alt+↑/↓, to reorder">::</button>
     {editingId === preset.id ? <form className="flex min-w-0 flex-1 items-center gap-1" onPointerDown={stopDrag} onSubmit={event => { event.preventDefault(); saveName(); }}>
       <input className="min-w-0 flex-1 rounded-xl border border-accent bg-background px-1.25 py-0.75 text-foreground [font:inherit] focus:outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1" ref={inputRef} value={name} onChange={event => setName(event.target.value)} aria-label="Preset name" />
       <button className={POPUP_ICON_CLASS} type="submit" disabled={!name.trim()} aria-label="Save preset name" title="Save">✓</button>
