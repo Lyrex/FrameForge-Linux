@@ -358,6 +358,14 @@ pub(crate) fn handle_riven_events(
     }
 }
 
+/// The era to open the picker with: the detected one, or `"ALL"` when OCR read none.
+fn era_or_all(detected: Option<String>) -> (String, bool) {
+    match detected {
+        Some(era) => (era, false),
+        None => ("ALL".to_string(), true),
+    }
+}
+
 /// Detect the relic-pick screen trigger and its dismiss from freshly-read EE.log text.
 /// `last_relic_pick_trigger` is the caller's cooldown state, carried across calls.
 pub(crate) fn handle_relic_pick_events(
@@ -386,9 +394,18 @@ pub(crate) fn handle_relic_pick_events(
                     || !state.relic_pick_overlay_enabled.load(Ordering::SeqCst) {
                     return;
                 }
-                let era = crate::ocr::detect_fissure_era();
-                info!("relic-pick: OCR result = {:?}", era);
-                if let Some(era) = era {
+                let detected = crate::ocr::detect_fissure_era();
+                info!("relic-pick: OCR result = {:?}", detected);
+                let (era, fell_back) = era_or_all(detected);
+                if fell_back {
+                    info!("relic-pick: era not read, opening with all eras");
+                    let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+                    let _ = append_to_file(
+                        &state.overlay_log,
+                        &format!("[RELIC PICK] era not read, opened with all eras — {}\n", ts),
+                    );
+                }
+                {
                     let payload = build_relic_pick_payload(&era, &app_clone);
                     let state = app_clone.state::<AppState>();
                     if !state.overlays_enabled.load(Ordering::SeqCst)
@@ -1915,5 +1932,20 @@ mod riven_close_tests {
     fn does_nothing_without_an_open_session() {
         let mut fire = None;
         assert!(!take_riven_hudvis_close(LINE, &mut fire));
+    }
+}
+
+#[cfg(test)]
+mod era_fallback_tests {
+    use super::era_or_all;
+
+    #[test]
+    fn unread_era_opens_all() {
+        assert_eq!(era_or_all(None), ("ALL".to_string(), true));
+    }
+
+    #[test]
+    fn detected_era_is_kept() {
+        assert_eq!(era_or_all(Some("MESO".into())), ("MESO".to_string(), false));
     }
 }
