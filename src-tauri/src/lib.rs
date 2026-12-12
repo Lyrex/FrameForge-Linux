@@ -302,7 +302,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut context = tauri::generate_context!();
     if let Some(root) = paths::root() {
-        // On Linux and Windows every webview, the frontend's included, stores its data here.
+        // Every webview, the frontend's included, stores its data here.
         context.config_mut().app.app_directories_override =
             Some(tauri::utils::config::AppDirectoriesOverride::Directories(
                 tauri::utils::config::AppDirectoryOverrides {

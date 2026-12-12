@@ -856,9 +856,9 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     // Recipes draw on one ledger in display order, which is why every recipe
     // row sits in the Craft stage whatever its final action, except a farm
     // whose shortages a relic or drop route locates, which is further from
-    // done and so lands in Acquire. A standalone pass finds which targets are craftable on their
-    // own, so those plan first and keep their ingredients instead of losing
-    // them to a target short anyway.
+    // done and so lands in Acquire. A standalone pass finds which targets are
+    // craftable on their own, so those plan first and keep their ingredients
+    // instead of losing them to a target short anyway.
     let mut crafting: Vec<usize> = (0..opportunities.len()).filter(|&i| opportunities[i].action == Action::Farm).collect();
     let standalone: HashMap<String, u8> = crafting.iter().map(|&i| {
         let path = &opportunities[i].source.unique_name;
