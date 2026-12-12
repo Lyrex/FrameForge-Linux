@@ -116,7 +116,7 @@ export default function App() {
 
   // ── Custom hooks ──────────────────────────────────────────────────────────
   const settings = useSettings();
-  const inv = useInventoryData();
+  const inv = useInventoryData(settings.warframeApiEnabled);
   const modular = useModularWindow();
   const timerPreferences = useTimerPreferences();
   const arbitrationPreferences = useArbitrationPreferences();
@@ -124,6 +124,8 @@ export default function App() {
   const {
     memoryScannerEnabled, setMemoryScannerEnabled,
     blobLogEnabled, setBlobLogEnabled,
+    warframeApiEnabled, setWarframeApiEnabled,
+    apiLogEnabled, setApiLogEnabled,
     wfmWhisperLogEnabled, setWfmWhisperLogEnabled,
     autoDiagEnabled, setAutoDiagEnabled,
     overlaysEnabled, setOverlaysEnabled,
@@ -172,7 +174,8 @@ export default function App() {
     inventoryReady, lastInventoryScanAt, changeLog, changeLogArrivalToken,
     lastChanged, monitoring, warframeRunning, itemCount, recipeCount,
     fetching, fetchMsg, imgCacheDir, itemsRefreshKey,
-    handleFetch,
+    apiQuantities, apiModCopies, wfConnected,
+    handleFetch, clearApiInventory,
     setQuantities,
     setScannerMods, setMasteryData, setArchonShards,
     setFormaData, setChangeLog, setLastChanged,
@@ -265,7 +268,7 @@ export default function App() {
     wfmLoggedInRef.current = loggedIn;
   }, []);
 
-  settingsRef.current = { overlaysEnabled, arbitrationFavorites: arbFavorites, arbitrationLeadMins: arbLeadMins, arbitrationOverlayEnabled: arbOverlayEnabled, arbitrationTierFilter: arbTierFilter, arbitrationAlertTiers: arbAlertTiers, arbitrationScheduleDays: arbScheduleDays, overlayEnabled, overlayPriority, overlayOffsets, rivenEnabled, textScale, colorblindMode, clockFormat, memoryScannerEnabled, blobLogEnabled, wfmWhisperLogEnabled, autoDiagEnabled, tracked, favorites, timerFavorites, fissureWatches, fissureNotifications, modularWidth, modularSectionOrder, modularPopout, wfmInvisibleOnStart, wfmInvisibleOnClose, wfmAutoInvisible, wfmAutoInvisibleMins, wfmRecordSales, relicPickEnabled, relicPickPriority, relicPickRefinement, relicPickLines, foundryPageSize, masteryExclude, filterPresets };
+  settingsRef.current = { overlaysEnabled, arbitrationFavorites: arbFavorites, arbitrationLeadMins: arbLeadMins, arbitrationOverlayEnabled: arbOverlayEnabled, arbitrationTierFilter: arbTierFilter, arbitrationAlertTiers: arbAlertTiers, arbitrationScheduleDays: arbScheduleDays, overlayEnabled, overlayPriority, overlayOffsets, rivenEnabled, textScale, colorblindMode, clockFormat, memoryScannerEnabled, blobLogEnabled, warframeApiEnabled, apiLogEnabled, wfmWhisperLogEnabled, autoDiagEnabled, tracked, favorites, timerFavorites, fissureWatches, fissureNotifications, modularWidth, modularSectionOrder, modularPopout, wfmInvisibleOnStart, wfmInvisibleOnClose, wfmAutoInvisible, wfmAutoInvisibleMins, wfmRecordSales, relicPickEnabled, relicPickPriority, relicPickRefinement, relicPickLines, foundryPageSize, masteryExclude, filterPresets };
 
   // ── WFM auto-login at app start ───────────────────────────────────────────
   // Restores the session into Rust's AppState so the Trading tab is instantly
@@ -392,6 +395,7 @@ export default function App() {
 
     const allPaths = new Set([
       ...Object.keys(quantities),
+      ...(warframeApiEnabled ? Object.keys(apiQuantities) : []),
       ...Object.keys(masteryData),
       ...Object.keys(archonShards),
       ...Object.keys(scannerMods),
@@ -402,7 +406,7 @@ export default function App() {
     for (const path of allPaths) {
       const cat = pathToCatalog.get(path);
       const name = cat?.name ?? path;
-      let qty = quantities[path] ?? 0;
+      let qty = quantities[path] ?? (warframeApiEnabled && !(path in scannerMods) ? apiQuantities[path] ?? 0 : 0);
       if (scannerMods[path]) qty = Math.max(qty, scannerMods[path].total);
       if (subsummedWarframes.has(path)) qty = 0;
 
@@ -426,7 +430,7 @@ export default function App() {
       if (path !== name) inv[path] = entry; // path alias so existing unique_name lookups still work
     }
     return inv;
-  }, [catalog, quantities, masteryData, ownedLevels, archonShards, formaData, subsummedWarframes, scannerMods]);
+  }, [catalog, quantities, masteryData, ownedLevels, archonShards, formaData, subsummedWarframes, scannerMods, warframeApiEnabled, apiQuantities]);
 
   const modCopiesMap = useMemo(() => {
     const map: Record<string, ModCopy[]> = {};
@@ -435,8 +439,15 @@ export default function App() {
         .map(([rankStr, count]) => ({ uniqueName: path, rank: parseInt(rankStr), count }))
         .sort((a, b) => b.rank - a.rank);
     }
+    if (warframeApiEnabled) {
+      for (const c of apiModCopies) {
+        if (c.uniqueName in scannerMods) continue;
+        (map[c.uniqueName] ??= []).push(c);
+      }
+      for (const copies of Object.values(map)) copies.sort((a, b) => b.rank - a.rank);
+    }
     return map;
-  }, [scannerMods]);
+  }, [scannerMods, warframeApiEnabled, apiModCopies]);
 
   const inventorySynced = Object.keys(quantities).length > 0;
 
@@ -623,6 +634,9 @@ export default function App() {
               : poking              ? "Checking…"
               : "No Game";
 
+            const apiState: "online"|"offline" = wfConnected ? "online" : "offline";
+            const apiDetail = wfConnected ? "Connected" : warframeRunning ? "Connecting…" : "No Game";
+
             // WFM chip
             const wfmState: "online"|"offline" = wfmLoggedIn ? "online" : "offline";
             const wfmDetail = wfmLoggedIn ? "Online" : "Not logged in";
@@ -643,6 +657,15 @@ export default function App() {
                     : undefined
                   }
                 />
+                {warframeApiEnabled && (
+                  <ConnectionStatusChip
+                    label="API"
+                    state={apiState}
+                    detail={apiDetail}
+                    title={wfConnected ? "Warframe API connected — refreshes every 5 minutes" : "Waiting for session credentials from the running game — retries every minute"}
+                    onClick={() => setShowSettings(true)}
+                  />
+                )}
                 <ConnectionStatusChip
                   label="WFM"
                   state={wfmState}
@@ -670,7 +693,7 @@ export default function App() {
         </div>
       </header>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} {...{ settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange: setFissureNotifications, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, blobLogEnabled, setBlobLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled }} onUpdateFound={u => { setUpdateAvailable(u); setShowUpdateDialog(true); }} />}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} {...{ settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange: setFissureNotifications, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, clearApiInventory, blobLogEnabled, setBlobLogEnabled, warframeApiEnabled, setWarframeApiEnabled, apiLogEnabled, setApiLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled }} onUpdateFound={u => { setUpdateAvailable(u); setShowUpdateDialog(true); }} />}
       {showUpdateDialog && updateAvailable && (
         <UpdateDialog update={updateAvailable} onDismiss={() => setShowUpdateDialog(false)} />
       )}

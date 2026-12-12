@@ -23,6 +23,16 @@ pub(crate) fn set_blob_log(enabled: bool, state: State<'_, AppState>) {
     state.blob_log_enabled.store(enabled, Ordering::SeqCst);
 }
 
+#[tauri::command]
+pub(crate) fn set_api_log(enabled: bool, state: State<'_, AppState>) {
+    state.api_log_enabled.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub(crate) fn set_companion_api_enabled(enabled: bool, state: State<'_, AppState>) {
+    state.companion_api_enabled.store(enabled, Ordering::SeqCst);
+}
+
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn set_auto_capture_enabled(enabled: bool, state: State<'_, AppState>) {
@@ -103,6 +113,7 @@ pub(crate) fn clear_cache(state: State<AppState>) -> Result<(), String> {
     // Delete cache and hint files so nothing reloads on next start
     let _ = std::fs::remove_file(&state.inventory_state_cache_path);
     let _ = std::fs::remove_file(state.inventory_state_cache_path.with_file_name("section_baseline.json"));
+    let _ = std::fs::remove_file(crate::companion_api::api_inventory_path(&state));
     let _ = std::fs::remove_file(state.log_path.with_file_name("inventory_hints.json"));
     let _ = std::fs::remove_file(state.log_path.with_file_name("mod_hints.json"));
 
@@ -195,6 +206,7 @@ pub(crate) fn clear_diag_folder(state: State<AppState>) -> u64 {
 pub(crate) fn open_debug_folder(state: State<AppState>, which: String) -> Result<(), String> {
     let path: std::path::PathBuf = match which.as_str() {
         "blobs"           => state.blob_log_dir.clone(),
+        "api_logs"        => state.api_log_dir.clone(),
         "raw_scan"        => state.raw_scan_path.parent().ok_or("no parent")?.to_path_buf(),
         "probe"           => state.memory_probe_path.parent().ok_or("no parent")?.to_path_buf(),
         "diag"            => state.auto_capture_dir.clone(),
@@ -209,7 +221,7 @@ pub(crate) fn open_debug_folder(state: State<AppState>, which: String) -> Result
 }
 
 /// Clear debug data for a specific category.
-/// `which`: "blobs" | "raw_scan" | "probe" | "unmatched_paths" | "manual_capture"
+/// `which`: "blobs" | "api_logs" | "raw_scan" | "probe" | "unmatched_paths" | "manual_capture"
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn clear_debug_data(state: State<AppState>, which: String) -> Result<(), String> {
@@ -222,6 +234,7 @@ pub(crate) fn clear_debug_data(state: State<AppState>, which: String) -> Result<
     };
     match which.as_str() {
         "blobs"           => clear_dir(&state.blob_log_dir),
+        "api_logs"        => clear_dir(&state.api_log_dir),
         "raw_scan"        => { let _ = std::fs::remove_file(&state.raw_scan_path); }
         "probe"           => { let _ = std::fs::remove_file(&state.memory_probe_path); }
         "unmatched_paths" => clear_dir(&state.unmatched_paths_dir),
@@ -240,12 +253,13 @@ pub(crate) fn clear_debug_data(state: State<AppState>, which: String) -> Result<
 }
 
 /// Return the byte size of a debug folder or file.
-/// `which`: "blobs" | "raw_scan" | "probe" | "diag" | "manual_capture" | "unmatched_paths"
+/// `which`: "blobs" | "api_logs" | "raw_scan" | "probe" | "diag" | "manual_capture" | "unmatched_paths"
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn get_debug_data_size(state: State<AppState>, which: String) -> u64 {
     match which.as_str() {
         "blobs"           => dir_size_bytes(&state.blob_log_dir),
+        "api_logs"        => dir_size_bytes(&state.api_log_dir),
         "raw_scan"        => std::fs::metadata(&state.raw_scan_path).map(|m| m.len()).unwrap_or(0),
         "probe"           => std::fs::metadata(&state.memory_probe_path).map(|m| m.len()).unwrap_or(0),
         "diag"            => dir_size_bytes(&state.auto_capture_dir),

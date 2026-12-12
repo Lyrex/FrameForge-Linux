@@ -35,4 +35,4 @@ The tolerance FrameForge relies on is informal and can change. Staying
 strictly read-only is the strongest position available under it, and the
 one part of the risk posture entirely under our control. The residual
 risk that remains — use of the official API, which DE can detect
-server-side — is handled separately in ADR-9.
+server-side — is handled separately in ADR-14.

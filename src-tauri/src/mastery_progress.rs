@@ -214,6 +214,30 @@ impl MasteryProgress {
         self.last_confirmed = None;
     }
 
+    /// `apply_blob` replaces `affinity` wholesale on each live scan, so a rank
+    /// raised here lasts only until the next scan.
+    pub(crate) fn apply_api_ranks(&mut self, ranks: &HashMap<String, u32>, now: i64) -> bool {
+        if ranks.is_empty() { return false; }
+        let mut changed = false;
+        for (path, &rank) in ranks {
+            let affinity = rank_to_affinity(rank, path);
+            let entry = self.record.affinity.entry(path.clone()).or_insert(0);
+            if affinity > *entry {
+                *entry = affinity;
+                changed = true;
+            }
+        }
+        // A report confirms `equipment` like a live scan does, even when every
+        // item is already at its cap. Without that, an account whose scan never
+        // catches the blob would show every absent item as Unknown instead of
+        // rank 0.
+        if self.record.equipment.state != ProvenanceState::Confirmed { changed = true; }
+        if !changed { return false; }
+        self.record.equipment = Provenance { state: ProvenanceState::Confirmed, observed_at: Some(now) };
+        self.save();
+        true
+    }
+
     const REOBSERVE_SAVE_INTERVAL: i64 = 300;
 
     pub(crate) fn reobserve(&mut self, now: i64) -> bool {
@@ -363,6 +387,45 @@ mod tests {
         assert!(!progress.apply_blob(None, None, None, None, 3_000), "XPInfo not an array confirms nothing");
         let record = progress.record();
         assert_eq!((record.affinity.clone(), record.equipment.observed_at), (second, Some(2_000)));
+    }
+
+    #[test]
+    fn api_ranks_confirm_equipment_without_overriding_a_fresher_scan() {
+        let (_dir, _path, mut progress) = fresh("api-ranks");
+        assert!(!progress.apply_api_ranks(&HashMap::new(), 500), "empty map changes nothing");
+        assert_eq!(progress.record().equipment, Provenance::default());
+
+        assert!(progress.apply_api_ranks(&[(BRATON.to_string(), 12)].into(), 500));
+        let a = progress.record();
+        assert_eq!(a.equipment, Provenance { state: ProvenanceState::Confirmed, observed_at: Some(500) }, "an API report confirms equipment like a live scan");
+        assert_eq!(xp_to_rank(a.affinity[BRATON], BRATON), 12);
+
+        let scanned_braton = rank_to_affinity(20, BRATON);
+        progress.apply_blob(Some(&affinity(&[(BRATON, scanned_braton)])), None, None, None, 1_000);
+        assert_eq!(progress.record().equipment.state, ProvenanceState::Confirmed);
+
+        assert!(!progress.apply_api_ranks(&[(BRATON.to_string(), 15)].into(), 1_500), "a lower API rank than the live scan already confirmed changes nothing");
+        assert_eq!(progress.record().affinity[BRATON], scanned_braton);
+
+        assert!(progress.apply_api_ranks(&[(KUVA.to_string(), 40)].into(), 1_500), "the API still gap-fills an item the scan never mentioned");
+        let a = progress.record();
+        assert_eq!(xp_to_rank(a.affinity[KUVA], KUVA), 40);
+        assert_eq!(a.equipment, Provenance { state: ProvenanceState::Confirmed, observed_at: Some(1_500) }, "gap-fill re-confirms with its own timestamp");
+
+        progress.apply_blob(Some(&affinity(&[(BRATON, scanned_braton)])), None, None, None, 2_000);
+        assert!(!progress.record().affinity.contains_key(KUVA), "the next scan still wholesale-replaces affinity, same as any other confirmed field");
+    }
+
+    #[test]
+    fn api_ranks_confirm_equipment_even_when_already_at_cap() {
+        let (_dir, _path, mut progress) = fresh("api-ranks-at-cap");
+        progress.record.affinity.insert(BRATON.to_string(), rank_to_affinity(30, BRATON));
+        assert_eq!(progress.record().equipment.state, ProvenanceState::Unknown);
+
+        assert!(progress.apply_api_ranks(&[(BRATON.to_string(), 30)].into(), 500), "a report that only confirms an already-maxed rank must still promote equipment");
+        assert_eq!(progress.record().equipment, Provenance { state: ProvenanceState::Confirmed, observed_at: Some(500) });
+
+        assert!(!progress.apply_api_ranks(&[(BRATON.to_string(), 30)].into(), 1_000), "once already confirmed, an unchanged report has nothing left to persist");
     }
 
     #[test]

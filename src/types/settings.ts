@@ -59,7 +59,7 @@ export interface SettingsSnapshot {
   overlayEnabled: boolean; overlayPriority: RelicOverlayPriority; overlayOffsets: OverlayOffsets;
   rivenEnabled: boolean; textScale: number; colorblindMode: boolean;
   clockFormat: ClockFormat; memoryScannerEnabled: boolean;
-  blobLogEnabled: boolean; wfmWhisperLogEnabled: boolean; autoDiagEnabled: boolean; tracked: string[];
+  blobLogEnabled: boolean; warframeApiEnabled: boolean; apiLogEnabled: boolean; wfmWhisperLogEnabled: boolean; autoDiagEnabled: boolean; tracked: string[];
   favorites: string[]; timerFavorites: string[]; fissureWatches: FissureWatch[]; fissureNotifications: boolean;
   modularWidth: number; modularSectionOrder: string[]; modularPopout: boolean; wfmInvisibleOnStart: boolean;
   wfmInvisibleOnClose: boolean; wfmAutoInvisible: boolean; wfmAutoInvisibleMins: number; wfmRecordSales: boolean;

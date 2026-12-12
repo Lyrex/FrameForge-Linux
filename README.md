@@ -131,11 +131,10 @@ Tabbed sidebar layout: **General** (Foundry page size, Mastery exclusions for Fo
 
 ## EULA Transparency
 
-One feature touches a EULA grey area and is **off by default** with an explicit opt-in warning:
+Two features touch a EULA grey area and are **off by default** with an explicit opt-in warning:
 
 - **Memory Scanner** — reads the game process through `/proc` for live inventory. Read-only, the same kind of access Overwolf uses.
-
-FrameForge never contacts the official Warframe account or inventory API. Account state comes from the running game only, so console and cross-platform players are out of scope.
+- **Warframe API** — fetches your inventory from DE's servers with the session token the running game holds, filling in items the memory scanner has not seen. DE can see these requests and has not sanctioned them. Your password is never read or sent, and there is no console login, so console and cross-platform players are out of scope.
 
 Everything else (Foundry, Market, Relics, Timers, Statistics) runs on public data only.
 

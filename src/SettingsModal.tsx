@@ -64,6 +64,8 @@ export interface SettingsModalProps {
   setQuantities: Setter<QuantityMap>; setScannerMods: Setter<ScannerMods>; setMasteryData: Setter<Record<string, number>>; setArchonShards: Setter<ArchonShards>; setFormaData: Setter<QuantityMap>;
   setChangeLog: Setter<ChangeLogEntry[]>; setLastChanged: Setter<Record<string, number>>; setItemsRefreshKey: Setter<number>;
   blobLogEnabled: boolean; setBlobLogEnabled: Setter<boolean>;
+  clearApiInventory: () => void;
+  warframeApiEnabled: boolean; setWarframeApiEnabled: Setter<boolean>; apiLogEnabled: boolean; setApiLogEnabled: Setter<boolean>;
   wfmWhisperLogEnabled: boolean; setWfmWhisperLogEnabled: Setter<boolean>;
   setShowInventoryBatchPreview: Setter<boolean>; autoDiagEnabled: boolean; setAutoDiagEnabled: Setter<boolean>;
   appVersion: string;
@@ -97,13 +99,14 @@ function RefreshAllButton() {
 }
 
 export default function SettingsModal(props: SettingsModalProps) {
-  const { settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, blobLogEnabled, setBlobLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled, onUpdateFound } = props;
+  const { settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, clearApiInventory, blobLogEnabled, setBlobLogEnabled, warframeApiEnabled, setWarframeApiEnabled, apiLogEnabled, setApiLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled, onUpdateFound } = props;
   const [clearMsg, setClearMsg] = useState("");
   const [notifyTestResult, setNotifyTestResult] = useState("");
   const [overlayLogCopied, setOverlayLogCopied] = useState(false);
   const [diagCapturing, setDiagCapturing] = useState(false);
   const [diagPath, setDiagPath] = useState<string | null>(null);
   const [memoryProbing, setMemoryProbing] = useState(false);
+  const [apiUrlScanning, setApiUrlScanning] = useState(false);
   const [rawScanning, setRawScanning] = useState(false);
   const [relicPickOcrTesting, setRelicPickOcrTesting] = useState(false);
   const [relicPickOcrResult, setRelicPickOcrResult] = useState<string | null>(null);
@@ -112,6 +115,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   const [eeLogTail, setEeLogTail] = useState<string | null>(null);
   const [debugCatEnabled, setDebugCatEnabled] = useState(false);
   const [blobLogSize, setBlobLogSize] = useState(0);
+  const [apiLogSize, setApiLogSize] = useState(0);
   const [rawScanSize, setRawScanSize] = useState(0);
   const [probeSize, setProbeSize] = useState(0);
   const [unmatchedPathsSize, setUnmatchedPathsSize] = useState(0);
@@ -119,6 +123,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   // The sizes only label the Clear buttons, so a failed read keeps the last value.
   const reloadDebugSizes = () => {
     invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "blobs"           }).then(setBlobLogSize).catch(() => {});
+    invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "api_logs"        }).then(setApiLogSize).catch(() => {});
     invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "raw_scan"        }).then(setRawScanSize).catch(() => {});
     invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "probe"           }).then(setProbeSize).catch(() => {});
     invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "unmatched_paths" }).then(setUnmatchedPathsSize).catch(() => {});
@@ -303,6 +308,31 @@ export default function SettingsModal(props: SettingsModalProps) {
                         onClick={() => setMemoryScannerEnabled(v => !v)}
                     >
                       {memoryScannerEnabled ? "On" : "Off"}
+                    </SecondaryButton>
+                  </div>
+                </div>
+
+                {/* Warframe API */}
+                <div className={`${SECTION_CLASS}${warframeApiEnabled ? " border-ducat/30" : ""}`}>
+                  <div className={`${SECTION_TITLE_CLASS} flex items-center gap-2`}>
+                    Warframe API
+                    <span className="rounded-3 border border-ducat/35 bg-ducat/15 px-1.5 py-px text-10 font-bold text-ducat">
+                      AT YOUR OWN RISK
+                    </span>
+                  </div>
+                  <div className="mb-2 text-11 leading-normal text-muted">
+                    Reads the session token the running game holds and fetches your inventory from DE's servers, filling in items the memory scanner has not seen. Unlike the memory scanner, DE can see these requests server-side and has not sanctioned them. Your password is never read or sent.
+                  </div>
+                  <div className={ROW_CLASS}>
+                    <div>
+                      <span className={ROW_LABEL_CLASS}>Enable</span>
+                      <span className={ROW_DESC_CLASS}>Polls every 5 minutes while Warframe is running</span>
+                    </div>
+                    <SecondaryButton
+                      className={`${TOGGLE_BUTTON_CLASS}${warframeApiEnabled ? " border-ducat! bg-ducat/15! text-ducat!" : ""}`}
+                        onClick={() => setWarframeApiEnabled(v => !v)}
+                    >
+                      {warframeApiEnabled ? "On" : "Off"}
                     </SecondaryButton>
                   </div>
                 </div>
@@ -808,6 +838,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                           setFormaData({});
                           setChangeLog([]);
                           setLastChanged({});
+                          clearApiInventory();
                           setItemsRefreshKey(k => k + 1);
                           setClearMsg("Cache cleared.");
                         } catch (e) { setClearMsg("Error: " + e); }
@@ -862,6 +893,22 @@ export default function SettingsModal(props: SettingsModalProps) {
                       disabled={blobLogSize === 0}
                       onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "blobs" }).then(() => setBlobLogSize(0)).catch(notifyFailure("Could not clear the data"))}
                     >{blobLogSize > 0 ? "Clear (" + formatBytes(blobLogSize) + ")" : "Clear"}</SecondaryButton>
+
+                    {/* API Responses */}
+                    <div className={ROW_INFO_CLASS + disabledClass(!warframeApiEnabled, true)}>
+                      <span className={ROW_LABEL_CLASS}>API Responses</span>
+                      <span className={ROW_DESC_CLASS}>Saves each raw Warframe API response as JSON.</span>
+                    </div>
+                    <SecondaryButton className={disabledClass(!warframeApiEnabled, true)}
+                      onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "api_logs" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                    <SecondaryButton
+                      className={toggleButtonClass(apiLogEnabled) + disabledClass(!warframeApiEnabled, true)}
+                        onClick={() => setApiLogEnabled(v => !v)}>{apiLogEnabled ? "On" : "Off"}</SecondaryButton>
+                    <SecondaryButton
+                      className={clearButtonClass(apiLogSize > 0) + disabledClass(!warframeApiEnabled, true)}
+                      disabled={apiLogSize === 0}
+                      onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "api_logs" }).then(() => setApiLogSize(0)).catch(notifyFailure("Could not clear the data"))}
+                    >{apiLogSize > 0 ? "Clear (" + formatBytes(apiLogSize) + ")" : "Clear"}</SecondaryButton>
 
                     {/* WFM Whisper Log */}
                     <div className={ROW_INFO_CLASS}>
@@ -983,6 +1030,21 @@ export default function SettingsModal(props: SettingsModalProps) {
                       disabled={probeSize === 0}
                       onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "probe" }).then(() => setProbeSize(0)).catch(notifyFailure("Could not clear the data"))}
                     >{probeSize > 0 ? "Clear (" + formatBytes(probeSize) + ")" : "Clear"}</SecondaryButton>
+
+                    {/* API URL Probe */}
+                    <div className={ROW_INFO_CLASS + disabledClass(!warframeApiEnabled, true)}>
+                      <span className={ROW_LABEL_CLASS}>API URL Probe</span>
+                      <span className={ROW_DESC_CLASS}>Lists the API endpoints and parameters found in Warframe's memory.</span>
+                    </div>
+                    <div />{/* Go To Folder placeholder */}
+                    <SecondaryButton className={disabledClass(!warframeApiEnabled, true)} disabled={apiUrlScanning} onClick={() => {
+                      setApiUrlScanning(true);
+                      invoke<string[]>(TAURI_COMMANDS.SCAN_WARFRAME_API_URLS)
+                        .then(found => alert(found.length > 0 ? found.join("\n") : "No API strings found."))
+                        .catch(e => alert("Probe failed: " + String(e)))
+                        .finally(() => setApiUrlScanning(false));
+                    }}>{apiUrlScanning ? "Running…" : "Run"}</SecondaryButton>
+                    <div />{/* Clear placeholder */}
 
                     {/* Raw Memory Record */}
                     <div className={ROW_INFO_CLASS}>

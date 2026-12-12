@@ -30,6 +30,8 @@ interface UseSettingsReturn {
   // Settings state
   memoryScannerEnabled: boolean;
   blobLogEnabled: boolean;
+  warframeApiEnabled: boolean;
+  apiLogEnabled: boolean;
   wfmWhisperLogEnabled: boolean;
   autoDiagEnabled: boolean;
   overlaysEnabled: boolean;
@@ -56,6 +58,8 @@ interface UseSettingsReturn {
   // Setters
   setMemoryScannerEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setBlobLogEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+  setWarframeApiEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+  setApiLogEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setWfmWhisperLogEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setAutoDiagEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setOverlaysEnabled: React.Dispatch<React.SetStateAction<boolean>>;
@@ -97,6 +101,8 @@ export function useSettings(): UseSettingsReturn {
   // ── Settings state ──────────────────────────────────────────────────────────
   const [memoryScannerEnabled, setMemoryScannerEnabled] = useState(false);
   const [blobLogEnabled, setBlobLogEnabled] = useState(false);
+  const [warframeApiEnabled, setWarframeApiEnabled] = useState(false);
+  const [apiLogEnabled, setApiLogEnabled] = useState(false);
   const [wfmWhisperLogEnabled, setWfmWhisperLogEnabled] = useState(false);
   const [autoDiagEnabled, setAutoDiagEnabled] = useState(false);
   const [overlaysEnabled, setOverlaysEnabled] = useState<boolean>(
@@ -177,6 +183,10 @@ export function useSettings(): UseSettingsReturn {
         const s = JSON.parse(json) as SettingsFile;
         if (typeof s.memoryScannerEnabled === "boolean") setMemoryScannerEnabled(s.memoryScannerEnabled);
         if (typeof s.blobLogEnabled === "boolean") setBlobLogEnabled(s.blobLogEnabled);
+        // This reads a new key, so a `companionApiEnabled` value left by a past
+        // version cannot opt anyone back in.
+        if (typeof s.warframeApiEnabled === "boolean") setWarframeApiEnabled(s.warframeApiEnabled);
+        if (typeof s.apiLogEnabled === "boolean") setApiLogEnabled(s.apiLogEnabled);
         if (typeof s.wfmWhisperLogEnabled === "boolean") setWfmWhisperLogEnabled(s.wfmWhisperLogEnabled);
         if (typeof s.autoDiagEnabled === "boolean") {
           setAutoDiagEnabled(s.autoDiagEnabled);
@@ -263,6 +273,14 @@ export function useSettings(): UseSettingsReturn {
   }, [blobLogEnabled]); // eslint-disable-line
 
   useEffect(() => {
+    invoke(TAURI_COMMANDS.SET_COMPANION_API_ENABLED, { enabled: warframeApiEnabled }).catch(notifyFailure("Could not change the Warframe API setting"));
+  }, [warframeApiEnabled]);
+
+  useEffect(() => {
+    invoke(TAURI_COMMANDS.SET_API_LOG, { enabled: apiLogEnabled }).catch(notifyFailure("Could not change the API log setting"));
+  }, [apiLogEnabled]);
+
+  useEffect(() => {
     invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(notifyFailure("Could not change the auto-capture setting"));
   }, [autoDiagEnabled]);
 
@@ -275,6 +293,8 @@ export function useSettings(): UseSettingsReturn {
     // Settings state
     memoryScannerEnabled,
     blobLogEnabled,
+    warframeApiEnabled,
+    apiLogEnabled,
     wfmWhisperLogEnabled,
     autoDiagEnabled,
     overlaysEnabled,
@@ -301,6 +321,8 @@ export function useSettings(): UseSettingsReturn {
     // Setters
     setMemoryScannerEnabled,
     setBlobLogEnabled,
+    setWarframeApiEnabled,
+    setApiLogEnabled,
     setWfmWhisperLogEnabled,
     setAutoDiagEnabled,
     setOverlaysEnabled,

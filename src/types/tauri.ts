@@ -1,4 +1,6 @@
-import type { WfmRivenAttribute } from "./market";
+import type { QuantityMap } from "./items";
+import type { ModCopy } from "./inventory";
+import type { BlobRivenEntry, WfmRivenAttribute } from "./market";
 import type { RivenStat } from "./rivens";
 import type { SettingsSnapshot } from "./settings";
 
@@ -135,6 +137,14 @@ export interface BlobStatusPayload {
   detail: string;
 }
 
+export type WarframeCredentials = [accountId: string, nonce: string, steamId: string];
+
+export interface ApiInventory {
+  quantities: QuantityMap;
+  modCopies: ModCopy[];
+  consumedSuits: string[];
+  rivens: BlobRivenEntry[];
+}
 export type WarframeWindowRect = [x: number, y: number, width: number, height: number];
 export type WfmCredentials = [email: string, token: string];
 export type WfmSession = [username: string, status: string];

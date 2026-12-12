@@ -121,6 +121,10 @@ pub struct AppState {
     /// When true, save a timestamped inventory blob to blobs/ on each full scan pass.
     pub blob_log_enabled: Arc<AtomicBool>,
     pub blob_log_dir: PathBuf,
+    pub api_log_enabled: Arc<AtomicBool>,
+    pub api_log_dir: PathBuf,
+    /// Checked in the API commands too, so they refuse even when invoked directly.
+    pub companion_api_enabled: Arc<AtomicBool>,
     /// When true, log every suspected WFM trade whisper (raw EE.log line +
     /// parsed result) to the whisper debug log. Off by default — high-volume
     /// traders generate a lot of these.
