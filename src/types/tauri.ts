@@ -138,7 +138,6 @@ export interface BlobStatusPayload {
   detail: string;
 }
 
-export type WarframeCredentials = [accountId: string, nonce: string, steamId: string];
 export type WarframeWindowRect = [x: number, y: number, width: number, height: number];
 export type WfmCredentials = [email: string, token: string];
 export type WfmSession = [username: string, status: string];
