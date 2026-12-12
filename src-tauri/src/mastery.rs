@@ -810,7 +810,7 @@ fn settle<'a>(o: &mut Opportunity, rows: &'a Rows<'a>, ledger: &mut Ledger<'a>, 
         Action::Level | Action::Claim => Stage::LevelClaim,
         Action::Acquire if o.source.route.is_none() => Stage::Unsourced,
         Action::Acquire => Stage::Acquire,
-        _ if o.craft.is_some() && o.relic.is_none() => Stage::Craft,
+        _ if o.craft.is_some() && o.relic.is_none() && o.drop.is_none() => Stage::Craft,
         _ => Stage::Acquire,
     };
     o.baro = baro(o, observed);
@@ -835,9 +835,9 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     }
 
     // Recipes draw on one ledger in display order, which is why every recipe
-    // row sits in the Craft stage whatever its final action, except a relic
-    // farm, which is the furthest from done and so draws last and lands in
-    // Acquire. A standalone pass finds which targets are craftable on their
+    // row sits in the Craft stage whatever its final action, except a farm
+    // whose shortages a relic or drop route locates, which is further from
+    // done and so lands in Acquire. A standalone pass finds which targets are craftable on their
     // own, so those plan first and keep their ingredients instead of losing
     // them to a target short anyway.
     let mut crafting: Vec<usize> = (0..opportunities.len()).filter(|&i| opportunities[i].action == Action::Farm).collect();
@@ -864,8 +864,8 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     for o in opportunities.iter_mut().filter(|o| o.craft.is_none()) {
         settle(o, &rows, &mut ledger, observed);
     }
-    // Ledger order only shows in the Craft stage. Relic farms drew last, and
-    // in Acquire they sort by mastery like every other row.
+    // Ledger order only shows in the Craft stage. Located farms
+    // sort by mastery in Acquire like every other row.
     let craft_order = |a: &Opportunity, b: &Opportunity| if a.stage == Stage::Craft { rank(a).cmp(&rank(b)) } else { std::cmp::Ordering::Equal };
     opportunities.sort_by(|a, b| a.stage.cmp(&b.stage).then_with(|| craft_order(a, b)).then_with(|| by_mastery_then_name(a, b)));
     opportunities
@@ -2086,14 +2086,14 @@ mod tests {
         assert_eq!((routed(&dera), dera.craft.is_some(), dera.source.route.clone()), ((Action::Acquire, Stage::Acquire, Access::Unknown, vec![Blocker::BaroVisitUnknown], None), true, Some(RouteKind::Baro)));
         let strun = row(&overview, "Strun");
         assert_eq!((routed(&strun), strun.source.route.clone()), ((Action::Acquire, Stage::Acquire, Access::Available, vec![], None), Some(RouteKind::MarketCredits { credits: 25_000, blueprint: false })));
-        // The quest hands over the main blueprint, and nothing locates the chassis blueprint.
+        // The quest hands over the main blueprint; a drop table locates one other part and nothing locates the chassis blueprint.
         let thornbak = row(&overview, "Thornbak");
-        assert_eq!((routed(&thornbak), thornbak.source.route.clone()), ((Action::Farm, Stage::Craft, Access::Unknown, vec![Blocker::DropSourcesUnknown], None), Some(RouteKind::Quest { quest: Some("The Teacher".into()) })));
+        assert_eq!((routed(&thornbak), thornbak.source.route.clone()), ((Action::Farm, Stage::Acquire, Access::Unknown, vec![Blocker::DropSourcesUnknown], None), Some(RouteKind::Quest { quest: Some("The Teacher".into()) })));
         // The cred store sells the parts too, so nothing is unlocated.
         let sledge = row(&overview, "Wolf Sledge");
         assert_eq!((routed(&sledge), sledge.craft.is_some(), sledge.source.route.clone()), ((Action::Acquire, Stage::Acquire, Access::Available, vec![], None), true, Some(RouteKind::Nightwave)));
         let viciss = row(&overview, "Dual Viciss");
-        assert_eq!((viciss.action, viciss.stage, viciss.source.route.clone()), (Action::Buy, Stage::Craft, Some(RouteKind::Vendor { syndicate: Some("The Hex".into()), rank: Some(5) })));
+        assert_eq!((viciss.action, viciss.stage, viciss.source.route.clone()), (Action::Buy, Stage::Acquire, Some(RouteKind::Vendor { syndicate: Some("The Hex".into()), rank: Some(5) })));
         assert_eq!(viciss.vendors, [VendorOffer { syndicate: "The Hex".into(), tier: String::new(), blueprint: true, rank: Some(5), standing: None }]);
         assert_eq!((viciss.access, viciss.blockers), (Access::Unknown, vec![Blocker::StandingUnknown]));
         let hex = |title: i32| -> HashMap<String, BlobAffiliation> { [("HexSyndicate".to_string(), BlobAffiliation { standing: 0, title })].into() };
@@ -2811,12 +2811,10 @@ mod tests {
         let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(), &observed_stock);
         let row = |name: &str| overview.opportunities.iter().find(|o| o.source.name == name).expect("listed");
         let braton = row("Braton");
-        assert_eq!((braton.action, braton.access, braton.blockers.clone()), (Action::Farm, Access::Unknown, vec![Blocker::DropSourcesUnknown]));
+        assert_eq!((braton.action, braton.stage, braton.access, braton.blockers.clone()), (Action::Farm, Stage::Craft, Access::Unknown, vec![Blocker::DropSourcesUnknown]));
         assert_eq!((braton.drop.is_none(), braton.source.route.clone()), (true, Some(RouteKind::Craft)));
-        // A located drop leaves the row in the Craft stage, since only a relic
-        // farm moves to Acquire.
         let sirius = row("Sirius & Orion");
-        assert_eq!((sirius.action, sirius.stage, sirius.access, sirius.blockers.clone()), (Action::Farm, Stage::Craft, Access::Available, vec![]));
+        assert_eq!((sirius.action, sirius.stage, sirius.access, sirius.blockers.clone()), (Action::Farm, Stage::Acquire, Access::Available, vec![]));
         assert_eq!(sirius.source.route, Some(RouteKind::Drop));
         let route = sirius.drop.as_ref().expect("the blueprint has drop locations");
         assert_eq!(route.parts.iter().map(|p| (p.unique_name.as_str(), p.name.as_str(), p.short)).collect::<Vec<_>>(), [(SIRIUS_BP, "Blueprint", 1)]);

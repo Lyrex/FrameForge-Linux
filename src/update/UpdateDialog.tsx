@@ -4,7 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { PrimaryButton, SecondaryButton } from "../shared/ui/ActionButton";
 import type { UpdateAvailable } from "./updater";
 import { advance, errorText, noProgress, type DownloadProgress } from "./updateFlow";
@@ -16,7 +16,7 @@ interface Props {
 
 type Phase = "prompt" | "installing" | "installed" | "failed";
 
-const OVERLAY = "fixed inset-0 z-200 flex size-auto max-h-none max-w-none items-center justify-center bg-black/60 text-inherit backdrop:bg-transparent";
+const OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/60`;
 const PANEL = "flex w-130 max-w-[calc(100vw-32px)] max-h-[calc(100vh-32px)] flex-col gap-3 rounded-10 border border-border bg-surface px-5 py-4.5 outline-none";
 const RELEASE_NOTES = "overflow-auto min-h-0 [overflow-wrap:anywhere] rounded-6 border border-border bg-black/25 px-3 py-2.5 text-12 leading-1.5 text-foreground [&>:first-child]:mt-0 [&>:last-child]:mb-0 [&_h1,&_h2,&_h3]:mt-3 [&_h1,&_h2,&_h3]:mb-1 [&_h1,&_h2,&_h3]:text-12 [&_h1,&_h2,&_h3]:font-bold [&_p]:my-1.5 [&_ul,&_ol]:my-1 [&_ul,&_ol]:pl-4.5 [&_ul]:list-disc [&_ol]:list-decimal [&_li]:my-0.5 [&_a]:text-accent [&_a]:no-underline hover:[&_a]:underline [&_pre]:whitespace-pre-wrap [&_code]:rounded-3 [&_code]:bg-white/6 [&_code]:px-1 [&_code]:py-px [&_code]:text-11";
 const NOTE = "text-12 text-muted";
