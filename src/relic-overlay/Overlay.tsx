@@ -368,7 +368,7 @@ export default function Overlay() {
     let pendingEvent: RelicRewardsPayload | null = null;
     let dataReady = false;
 
-    const processPayload = (paths: string[], positions: number[]) => {
+    const processPayload = (paths: string[], positions: number[], counts: number[] = []) => {
       const session = sessionRef.current;
       invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] processPayload(${paths.length} items)` }).catch(() => {});
       const key = paths.join(",");
@@ -398,11 +398,13 @@ export default function Overlay() {
         }
         const lk   = path.replace("/Lotus/StoreItems/", "/Lotus/");
         const meta = byUnique[lk] ?? byUnique[path];
+        const name = meta?.name ?? path.split("/").pop() ?? path;
+        const count = counts[i] ?? 1;
         return {
           unique_name: path + "-" + i,
           raw_unique: lk,
           slot_x: positions[i] ?? 0.5,
-          name:      meta?.name    ?? path.split("/").pop() ?? path,
+          name:      count > 1 ? `${count} X ${name}` : name,
           category:  meta?.category,
           vaulted:   meta?.vaulted,
           ducats:    meta?.ducats,
@@ -591,7 +593,7 @@ export default function Overlay() {
           } catch (err) {
             invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] get_items_by_paths failed: ${err}` }).catch(() => {});
           }
-          processPayload(payload.items, payload.positions);
+          processPayload(payload.items, payload.positions, payload.counts);
         } else {
           invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] buffering event (dataReady=false)" }).catch(() => {});
           pendingEvent = payload;
@@ -610,7 +612,7 @@ export default function Overlay() {
         if (pending && pending.items.length > 0) {
           if (sourceRef.current !== "live") startSource("live");
           if (dataReady) {
-            processPayload(pending.items, pending.positions);
+            processPayload(pending.items, pending.positions, pending.counts);
           } else {
             pendingEvent = pending;
           }
@@ -649,7 +651,7 @@ export default function Overlay() {
         } catch (err) {
           invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] pending: get_items_by_paths failed: ${err}` }).catch(() => {});
         }
-        processPayload(ev.items, ev.positions);
+        processPayload(ev.items, ev.positions, ev.counts);
       }
     });
 
