@@ -6,14 +6,15 @@ import { CREDITS_PATH, FORMA_PATH, INGREDIENT_STATE_LABELS, STOCK_STATES } from 
  * Credits are not a requirement line on the wire, because a credit shortfall only blocks the craft
  * and never sends the player farming, so their state comes from the plan's cost and shortfall.
  * A zero cost shows nothing, since levelling costs nothing. An unknown cost reads missing with no
- * counts, because a partial sum would pass for the price.
+ * counts, because a partial sum would pass for the price. A known cost before a scan reads missing
+ * with nothing short, a pair no read balance produces, so `availableText` prints the balance as unknown.
  */
 export function ingredients(plan: CraftPlan): Requirement[] {
   if (plan.credits === 0) return plan.requirements;
   const needed = plan.credits ?? 0;
   const short = plan.credits == null ? 0 : plan.credits_short;
   const from_stock = needed - short;
-  const state = plan.credits == null ? "missing" : short === 0 ? "owned" : from_stock > 0 ? "partial" : "missing";
+  const state = plan.credits == null || plan.credit_balance == null ? "missing" : short === 0 ? "owned" : from_stock > 0 ? "partial" : "missing";
   return [{ unique_name: CREDITS_PATH, name: "Credits", image_name: null, category: null, needed, owned: plan.credit_balance ?? from_stock, from_stock, short, state }, ...plan.requirements];
 }
 
@@ -29,8 +30,10 @@ export function iconLines(plan: CraftPlan): Requirement[] {
 
 /** Returns null for an unknown credit cost, since a partial sum would pass for the price. */
 export function availableText(line: Requirement): string | null {
-  if (line.unique_name === CREDITS_PATH && line.needed === 0) return null;
-  const owned = line.reusable && line.owned > 0 ? "∞" : formatCount(line.owned);
+  const credits = line.unique_name === CREDITS_PATH;
+  if (credits && line.needed === 0) return null;
+  const owned = credits && line.state === "missing" && line.short === 0 ? "unknown"
+    : line.reusable && line.owned > 0 ? "∞" : formatCount(line.owned);
   return `Available: ${owned} / ${formatCount(line.needed)}`;
 }
 
