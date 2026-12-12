@@ -116,10 +116,6 @@ async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
         blob_tx,
     }, catalog);
 
-    let debug_path = state.roots.state.join("frameforge_reward_debug.txt");
-    let last_found_path = state.roots.state.join("frameforge_last_reward.txt");
-    monitor::start_legacy_reward_worker(state.monitor_active.clone(), debug_path, last_found_path);
-
     Ok(())
 }
 
