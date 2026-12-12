@@ -208,241 +208,153 @@ pub fn normalise(s: &str) -> String {
 
 // ─── Rarity bar detection ─────────────────────────────────────────────────────
 
-/// Rarity-bar colour/brightness heuristic, shared by the full-width band
-/// scan in `find_rarity_bars` and the narrow fixed-window probe in
-/// `probe_card_count`.
-///
-/// Rarity colours (BGRA). Permissive — Warframe's UI
-/// background is very dark (avg_brightness often 30–40), so bar pixels can
-/// be quite dim. The diamond/arrow icon at each card's centre is near-white.
-///   Orange/bronze : R dominant over B
-///   Silver/teal   : B/G dominant, cool cast
-///   Gold/rare     : warm, R > G > B
-///   Diamond icon  : near-white, brightest point in the bar
-#[inline]
-fn is_bar_pixel(b: u32, g: u32, r: u32) -> bool {
-    let lum = (r + g + b) / 3;
-    if lum < 25 { return false; }
-    let is_orange = r > 80  && r > b + 20;
-    let is_teal   = b > 65  && g > 50  && b > r + 8;
-    let is_gold   = r > 100 && g > 80  && b < r.saturating_sub(10);
-    // Near-white only — card artwork at 1440p has mid-lum coloured pixels that
-    // trigger the old r/g/b>70 check and create false bar peaks.
-    let max_ch = r.max(g).max(b);
-    let min_ch = r.min(g).min(b);
-    let is_bright = lum > 160 && max_ch - min_ch < 50;
-    is_orange || is_teal || is_gold || is_bright
-}
-
-// In the full 48% capture (no crops), bar position varies with UI scale:
-//   • Large window / small UI (e.g. 1440p native): bars at ~65–70% of cap_h
-//   • Smaller window / larger UI: bars at ~88–93% of cap_h
-// Starting at 55% skips the card artwork (weapon/helmet icons) while
-// catching both configurations. Upper bound stays at 0.97 to cover all cases.
-const BAR_BAND_Y_LO_FRAC: f32 = 0.55;
+// At UI scale 100 the bars sit at 55% of the capture on 1080p and 4K alike.
+// The margin either side is for UI scales without a recorded frame.
+const BAR_BAND_Y_LO_FRAC: f32 = 0.45;
 const BAR_BAND_Y_HI_FRAC: f32 = 0.97;
 
-/// Direct card-count check: does the *outermost* card's known x-position for
-/// an N-card layout show a real rarity bar? Checked descending from 4 to 1 —
-/// a layout's outer slot only lights up when that many cards are actually
-/// present, so the first hit is the true count.
-fn probe_card_count(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<usize> {
-    const HALF_WIDTH: f32 = 0.03;
-    let y_lo = (pix_h as f32 * BAR_BAND_Y_LO_FRAC) as u32;
-    let y_hi = (pix_h as f32 * BAR_BAND_Y_HI_FRAC) as u32;
-    if y_hi <= y_lo { return None; }
-    let band_height = (y_hi - y_lo) as f32;
+// A bar is a coloured band about 0.006 of the capture height thick, edged by a
+// dark outline above and below. This is the distance from the band's middle
+// row to the outline (7 rows at 4K, 3 at 1080p).
+const BAR_OUTLINE_FRAC: f32 = 0.0038;
 
-    for n in (1..=4usize).rev() {
-        let center = hardcoded_card_centers(n)[0];
-        let x_lo = ((center - HALF_WIDTH) * pix_w as f32).max(0.0) as u32;
-        let x_hi = ((center + HALF_WIDTH) * pix_w as f32).min(pix_w as f32 - 1.0) as u32;
-        if x_hi <= x_lo { continue; }
+// How much brighter the band must be than its outline. Every value tried from
+// 6 to 16 counts the labelled corpus right. From 18 up, the dim outer end of a
+// bronze bar starts to drop out.
+const BAR_CONTRAST: i32 = 12;
 
-        let mut col_score = vec![0u32; (x_hi - x_lo) as usize];
-        for y in y_lo..y_hi {
-            for (xi, x) in (x_lo..x_hi).enumerate() {
-                let i = ((y * pix_w + x) * 4) as usize;
-                if i + 2 < pixels.len()
-                    && is_bar_pixel(pixels[i] as u32, pixels[i+1] as u32, pixels[i+2] as u32)
-                {
-                    col_score[xi] += 1;
-                }
-            }
-        }
-        let max_col = col_score.iter().max().copied().unwrap_or(0);
-        // A real bar lights most of the probe column's height, not a stray pixel.
-        if max_col as f32 >= band_height * 0.4 {
-            return Some(n);
-        }
-    }
-    None
+fn lum_at(pixels: &[u8], pix_w: u32, x: u32, y: u32) -> i32 {
+    let i = ((y * pix_w + x) * 4) as usize;
+    pixels.get(i..i + 3).map_or(0, |p| (p[0] as i32 + p[1] as i32 + p[2] as i32) / 3)
 }
 
-/// Scan the captured image for the coloured rarity bars below each reward card.
-/// Returns (card_x_centers, bar_y_frac) where centers are fractions of image width.
-///
-/// Uses column aggregation: for each X column, count how many rows in the search
-/// band have bar-coloured pixels. Columns that are consistently orange or teal
-/// across many rows score high. This is far more robust than row-by-row detection
-/// because it tolerates thin bars, color gradients, and single-row noise.
-/// Returns `(Some((centers, bar_y_frac)), diagnostic_string)`.
-/// `centers` are fractions of image width — the diamond icon X per card.
-/// The diagnostic string is always populated for session log inclusion.
-pub fn find_rarity_bars(pixels: &[u8], pix_w: u32, pix_h: u32) -> (Option<(Vec<f32>, f32)>, String) {
-    let x_lo = (pix_w as f32 * 0.05) as u32;
-    let x_hi = (pix_w as f32 * 0.95) as u32;
-    let y_lo = (pix_h as f32 * BAR_BAND_Y_LO_FRAC) as u32;
-    let y_hi = (pix_h as f32 * BAR_BAND_Y_HI_FRAC) as u32;
+/// Marks the columns of row `y` where a band at least `d` rows thick is
+/// brighter than the outline `d` rows above and below. Text strokes are too
+/// thin to pass, and out-of-focus scenery has no outline whatever its colour.
+fn bar_stripe(pixels: &[u8], pix_w: u32, y: u32, d: u32) -> Vec<bool> {
+    let half = (d / 2).max(1);
+    (0..pix_w)
+        .map(|x| {
+            let lum = |y| lum_at(pixels, pix_w, x, y);
+            let band = lum(y - half).min(lum(y)).min(lum(y + half));
+            let outline = |c: u32| (c - 1..=c + 1).map(lum).min().unwrap_or(0);
+            band >= outline(y - d).max(outline(y + d)) + BAR_CONTRAST
+        })
+        .collect()
+}
 
-    let scan_w = (x_hi - x_lo) as usize;
-
-    // ── Step 1: Column projection ────────────────────────────────────────────
-    //
-    // For each X column sum how many rows in the search band contain a
-    // bar-coloured pixel.  Accumulating vertically makes this robust to:
-    //   • Thin bars    — even a 1-px-tall bar contributes to every column it covers
-    //   • Small icons  — the rarity diamond is only ~20-30 px wide but several
-    //                    rows tall; rows accumulate into a clear column peak
-    //   • Colour noise — one mis-classified pixel doesn't ruin a whole column
-    //
-    // The previous per-row scan required ≥25 % of scan width (~430 px) lit in a
-    // SINGLE row.  With only the small diamond icons present (~4 × 25 px = 100 px)
-    // NO row ever reached that threshold → "0 coloured rows" in the log.
-    let mut col_score = vec![0u32; scan_w];
-    for y in y_lo..y_hi {
-        for (xi, x) in (x_lo..x_hi).enumerate() {
-            let i = ((y * pix_w + x) * 4) as usize;
-            if i + 2 < pixels.len()
-                && is_bar_pixel(pixels[i] as u32, pixels[i+1] as u32, pixels[i+2] as u32)
-            {
-                col_score[xi] += 1;
-            }
-        }
-    }
-
-    let max_col = col_score.iter().max().copied().unwrap_or(0);
-    if max_col < 2 {
-        return (None, format!(
-            "no bars — column projection: max_col={} (need ≥2; y={:.0}–{:.0}%)",
-            max_col,
-            y_lo as f32 / pix_h as f32 * 100.0,
-            y_hi as f32 / pix_h as f32 * 100.0,
-        ));
-    }
-
-    // ── Step 2: Threshold + gap bridging + segment counting ──────────────────
-    //
-    // A column is "lit" when its score ≥ max_col/4.
-    // Relative threshold handles both full-width bars (many columns, lower peak)
-    // and icon-only bars (few columns but a taller, sharper peak).
-    let col_threshold = (max_col / 4).max(2);
-    let mut lit: Vec<bool> = col_score.iter().map(|&s| s >= col_threshold).collect();
-
-    // Bridge tiny dark notches within one arrow (≤1 % of scan width).
-    // Inter-card gaps are ~10 % of scan width and will NOT be bridged.
-    let bridge = (scan_w / 100).max(3);
-    {
-        let mut xi = 0;
-        while xi < scan_w {
-            if !lit[xi] {
-                let gap_start = xi;
-                while xi < scan_w && !lit[xi] { xi += 1; }
-                let gap_len = xi - gap_start;
-                if gap_len <= bridge && gap_start > 0 && xi < scan_w {
-                    lit[gap_start..xi].fill(true);
-                }
-            } else {
-                xi += 1;
-            }
-        }
-    }
-
-    // Each continuous lit segment = one rarity bar = one reward card.
-    // The rarity indicator is a small downward-pointing arrow (~30 px wide at 1080p).
-    // min_band = 0.7% of scan width — passes arrows of ~10 px and above.
-    let min_band = (scan_w / 150).max(6);
-    let mut bands: Vec<(usize, usize)> = Vec::new();
-    let mut in_band = false;
-    let mut band_start = 0usize;
-    for (xi, &is_lit) in lit.iter().enumerate().take(scan_w) {
-        match (is_lit, in_band) {
-            (true,  false) => { band_start = xi; in_band = true; }
-            (false, true)  => {
-                if xi - band_start >= min_band { bands.push((band_start, xi)); }
-                in_band = false;
-            }
+fn lit_runs(mask: &[bool]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (x, &lit) in mask.iter().chain([&false]).enumerate() {
+        match (lit, start) {
+            (true, None) => start = Some(x),
+            (false, Some(s)) => { runs.push((s, x)); start = None; }
             _ => {}
         }
     }
-    if in_band && scan_w - band_start >= min_band { bands.push((band_start, scan_w)); }
+    runs
+}
 
-    // Discard bands much narrower than the widest one. The `is_bright`
-    // brightness heuristic in `is_bar_pixel` also fires on bright HUD text
-    // (e.g. a stray UI label near the reward row), which can show up as a
-    // thin extra band alongside the real rarity bars and push the count
-    // past the real card count or break `bar_centers_are_valid`'s gap check.
-    if let Some(max_width) = bands.iter().map(|(s, e)| e - s).max() {
-        bands.retain(|(s, e)| (e - s) as f32 >= max_width as f32 * 0.35);
-    }
+/// Finds the row through the middle of the rarity bars and returns it with its
+/// `bar_stripe` mask. Only runs of 2% of the width count toward a row's score,
+/// so text and specks lose to the bars, which are about 12% each.
+fn find_bar_row(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<(u32, Vec<bool>)> {
+    if pixels.len() < (pix_w * pix_h * 4) as usize { return None; }
+    let d = ((pix_h as f32 * BAR_OUTLINE_FRAC).round() as u32).max(2);
+    let y_lo = ((pix_h as f32 * BAR_BAND_Y_LO_FRAC) as u32).max(d + 1);
+    let y_hi = ((pix_h as f32 * BAR_BAND_Y_HI_FRAC) as u32).min(pix_h.saturating_sub(d + 1));
+    let min_run = (pix_w / 50) as usize;
+    (y_lo..y_hi)
+        .map(|y| {
+            let mask = bar_stripe(pixels, pix_w, y, d);
+            let covered: usize = lit_runs(&mask).iter()
+                .map(|(s, e)| e - s)
+                .filter(|&len| len >= min_run)
+                .sum();
+            (covered, y, mask)
+        })
+        .filter(|(covered, _, _)| *covered > 0)
+        .max_by_key(|(covered, _, _)| *covered)
+        .map(|(_, y, mask)| (y, mask))
+}
 
-    let lit_count = lit.iter().filter(|&&b| b).count();
-    if bands.is_empty() {
+/// Direct card-count check on the bar row: is the *outermost* card's known
+/// x-position for an N-card layout inside a bar? Checked from 4 cards down. A
+/// layout's outer slot only lights up when that many cards are actually
+/// present, so the first hit is the true count.
+fn probe_card_count(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<usize> {
+    const HALF_WIDTH: f32 = 0.03;
+    let (_, mask) = find_bar_row(pixels, pix_w, pix_h)?;
+    (1..=4usize).rev().find(|&n| {
+        let center = hardcoded_card_centers(n)[0];
+        let lo = ((center - HALF_WIDTH) * pix_w as f32).max(0.0) as usize;
+        let hi = (((center + HALF_WIDTH) * pix_w as f32) as usize).min(mask.len());
+        // Requiring 60% of the window allows for the diamond's break at the
+        // slot centre, and the next layout's outer slot covers less than half.
+        lo < hi && mask[lo..hi].iter().filter(|&&lit| lit).count() * 10 >= (hi - lo) * 6
+    })
+}
+
+/// Locates the coloured rarity bars below the reward cards.
+/// Returns `(Some((centers, bar_y_frac)), diagnostic_string)`, where `centers`
+/// are card centres as fractions of image width and `bar_y_frac` is the bar
+/// row as a fraction of image height. The diagnostic string is always
+/// populated for session log inclusion.
+pub fn find_rarity_bars(pixels: &[u8], pix_w: u32, pix_h: u32) -> (Option<(Vec<f32>, f32)>, String) {
+    let Some((y, mask)) = find_bar_row(pixels, pix_w, pix_h) else {
         return (None, format!(
-            "no bars — {} lit columns (threshold={}/{}), no segment ≥{}px (bridge={}px)",
-            lit_count, col_threshold, max_col, min_band, bridge
+            "no bars — no outlined bar row in y={:.0}–{:.0}%",
+            BAR_BAND_Y_LO_FRAC * 100.0, BAR_BAND_Y_HI_FRAC * 100.0,
         ));
-    }
-    if bands.len() > 4 {
-        return (None, format!(
-            "no bars — {} segments after bridging (expected 1–4); max_col={}, threshold={}",
-            bands.len(), max_col, col_threshold
-        ));
-    }
+    };
 
-    // ── Step 3: Bar Y position (for icon classifier) ─────────────────────────
-    //
-    // Restrict the row scan to lit X columns only, then find the row with the
-    // most bar pixels.  classify_card_icon uses bar_y to locate the icon region
-    // above the rarity bar for each card.
-    let lit_xs: Vec<u32> = (0..scan_w as u32)
-        .filter(|&xi| lit[xi as usize])
-        .map(|xi| x_lo + xi)
-        .collect();
-
-    let mut best_row_y = (y_lo + y_hi) / 2; // fallback: geometric centre
-    let mut best_row_cnt = 0u32;
-    for y in y_lo..y_hi {
-        let mut cnt = 0u32;
-        for &x in &lit_xs {
-            let i = ((y * pix_w + x) * 4) as usize;
-            if i + 2 < pixels.len()
-                && is_bar_pixel(pixels[i] as u32, pixels[i+1] as u32, pixels[i+2] as u32)
-            {
-                cnt += 1;
-            }
+    // Each bar is broken by its diamond, and a dim stretch of a bronze bar can
+    // break it again, by up to about 1.2% of the width. Runs further apart
+    // than that do not belong to the same row of cards.
+    let min_piece = (pix_w as usize / 1000).max(2);
+    let max_break = pix_w as usize * 15 / 1000;
+    let mut groups: Vec<(usize, usize, usize)> = Vec::new(); // start, end, lit
+    for (s, e) in lit_runs(&mask).into_iter().filter(|(s, e)| e - s >= min_piece) {
+        match groups.last_mut() {
+            Some(g) if s - g.1 <= max_break => { g.1 = e; g.2 += e - s; }
+            _ => groups.push((s, e, e - s)),
         }
-        if cnt > best_row_cnt { best_row_cnt = cnt; best_row_y = y; }
     }
+    let Some(&(x0, x1, _)) = groups.iter().max_by_key(|g| g.2) else {
+        return (None, format!("no bars — bar row y={:.3} has no runs", y as f32 / pix_h as f32));
+    };
 
-    // ── Step 4: Card X center — peak column within each band ─────────────────
-    //
-    // The diamond/arrow icon sits at the exact centre of each card.
-    // The column with the highest accumulated score within each band is the
-    // most reliably lit X → use it as the card center.
-    let centers: Vec<f32> = bands.iter().map(|(s, e)| {
-        let best_xi = (*s..*e)
-            .max_by_key(|&xi| col_score[xi])
-            .unwrap_or((s + e) / 2);
-        (x_lo as f32 + best_xi as f32) / pix_w as f32
-    }).collect();
+    // Cards are equal-width and abut, and each bar is broken by its diamond at
+    // the card centre. The count is the largest N whose N equal slices of the
+    // span all have a break at their centre, because the gap between two bars
+    // is about as narrow as a diamond and splitting on gaps cannot tell them
+    // apart. A wrong N puts some slice centre on solid bar. Cutting a 2-card
+    // row in four, for example, puts its quarter centres there.
+    let tol = ((pix_w as f32 * 0.004).round() as usize).max(2);
+    let unlit_near = |c: usize| {
+        let lo = c.saturating_sub(tol).max(x0);
+        let hi = (c + tol + 1).min(x1);
+        mask[lo..hi].iter().any(|&lit| !lit)
+    };
+    let span = (x1 - x0) as f32;
+    let Some(centers) = (1..=4usize).rev().find_map(|n| {
+        let centers: Vec<f32> = (0..n).map(|k| x0 as f32 + (k as f32 + 0.5) * span / n as f32).collect();
+        centers.iter().all(|&c| unlit_near(c as usize)).then_some(centers)
+    }) else {
+        return (None, format!(
+            "no bars — bar row y={:.3}, span x={:.3}–{:.3} has no diamond at any slice centre",
+            y as f32 / pix_h as f32, x0 as f32 / pix_w as f32, x1 as f32 / pix_w as f32,
+        ));
+    };
+    let centers: Vec<f32> = centers.iter().map(|c| c / pix_w as f32).collect();
 
-    let bar_y = best_row_y as f32 / pix_h as f32;
+    let bar_y = y as f32 / pix_h as f32;
     let diag = format!(
-        "{} bars — centers x=[{}], bar_y={:.2} ({:.0}%), max_col={}px, threshold={}px, lit={}px",
-        bands.len(),
+        "{} bars — centers x=[{}], bar_y={:.3} ({:.0}%), span x={:.3}–{:.3}",
+        centers.len(),
         centers.iter().map(|x| format!("{:.3}", x)).collect::<Vec<_>>().join(", "),
-        bar_y, bar_y * 100.0, max_col, col_threshold, lit_count,
+        bar_y, bar_y * 100.0, x0 as f32 / pix_w as f32, x1 as f32 / pix_w as f32,
     );
     (Some((centers, bar_y)), diag)
 }
@@ -1619,6 +1531,25 @@ mod corpus_tests {
     /// entry, and fixing a bug without deleting its entry is also a failure.
     const KNOWN_MISSES: &[(&str, &str)] = &[];
 
+    /// Loads a full-window screenshot as the live capture hands it to the
+    /// pipeline: BGRA for the top 80% of the game window. Bar detection reads
+    /// absolute proportions, so a full-height frame would not exercise the real
+    /// geometry. Returns the pixels, width, capture height and window height.
+    fn reward_capture(path: &std::path::Path) -> (Vec<u8>, u32, u32, u32) {
+        let image = match tauri::image::Image::from_path(path) {
+            Ok(i) => i,
+            Err(e) => panic!("corpus image {} does not decode: {e}", path.display()),
+        };
+        let (width, full_h) = (image.width(), image.height());
+        let mut bgra = image.rgba().to_vec();
+        for px in bgra.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
+        bgra.truncate((width * cap_h * 4) as usize);
+        (bgra, width, cap_h, full_h)
+    }
+
     /// End-to-end reward extraction against the labelled corpus.
     ///
     /// The corpus is not vendored: it is megabytes of real reward screens that
@@ -1662,26 +1593,23 @@ mod corpus_tests {
 
         let scratch = tempfile::tempdir().expect("system temp dir is writable");
         let mut misses: Vec<(String, String)> = Vec::new();
+        let mut bar_misses: Vec<String> = Vec::new();
         for (file, spec) in images {
-            let image = match tauri::image::Image::from_path(dir.join(file)) {
-                Ok(i) => i,
-                Err(e) => panic!("corpus image {file} does not decode: {e}"),
-            };
-            let (width, full_h) = (image.width(), image.height());
-
-            // Match what the live capture hands the pipeline: BGRA for the top
-            // 80% of the game window. Bar detection reads absolute proportions,
-            // so a full-height frame would not exercise the real geometry.
-            let mut bgra = image.rgba().to_vec();
-            for px in bgra.as_chunks_mut::<4>().0 {
-                px.swap(0, 2);
-            }
-            let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
-            bgra.truncate((width * cap_h * 4) as usize);
+            let (bgra, width, cap_h, full_h) = reward_capture(&dir.join(file));
 
             // The squad size is what the live path gets from EE.log; the corpus
             // has no player names to filter out.
             let hint_squad = spec["reward_count"].as_u64().map(|n| n as usize);
+
+            // Every corpus screen shows one card per reward.
+            let (bars, bar_diag) = find_rarity_bars(&bgra, width, cap_h);
+            let bar_count = bars.map(|(centers, _)| centers.len());
+            let probed = probe_card_count(&bgra, width, cap_h);
+            if bar_count != hint_squad || probed != hint_squad {
+                bar_misses.push(format!(
+                    "{file}: {hint_squad:?} cards, probe says {probed:?}, bars: {bar_diag}"
+                ));
+            }
             let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &bgra, pix_w: width, pix_h: cap_h, game_h: full_h,
                 catalog: &catalog, capture_info: file, hint_squad_size: hint_squad.map(crate::log_watcher::SquadHint::handshake), player_names: &[],
@@ -1719,6 +1647,34 @@ mod corpus_tests {
             "corpus results moved; see the per-image detail above. \
              Known misses and their causes: {KNOWN_MISSES:?}"
         );
+        assert!(bar_misses.is_empty(), "rarity bars miscount cards:\n{}", bar_misses.join("\n"));
+    }
+
+    /// A two-card 4K reward screen at UI scale 100. Text below the cards and
+    /// scenery either side share the bar rows, and the gap between the two
+    /// bars is about as narrow as a diamond.
+    #[test]
+    fn rarity_bars_are_found_at_4k_ui_scale_100() {
+        let frame = "20261004T213801Z/frames/585000057.png";
+        let Some(dir) =
+            crate::test_corpus::find("FRAMEFORGE_CORPUS", "FrameForge-workspace/corpus", frame)
+        else {
+            return;
+        };
+        let (bgra, width, cap_h, _) = reward_capture(&dir.join(frame));
+
+        let (bars, diag) = find_rarity_bars(&bgra, width, cap_h);
+        let (centers, bar_y) = bars.unwrap_or_else(|| panic!("no bars: {diag}"));
+        // Card centres measured on the frame.
+        assert_eq!(centers.len(), 2, "{diag}");
+        assert_eq!(probe_card_count(&bgra, width, cap_h), Some(2));
+        for (got, want) in centers.iter().zip([0.435, 0.56]) {
+            assert!((got - want).abs() < 0.02, "{diag}");
+        }
+        // The bar's coloured band is rows 951 to 960 of the 1728-row capture. The
+        // card frame's bottom edge at 0.533 is a bright line of its own and
+        // must not be taken for the bar.
+        assert!((bar_y - 0.553).abs() < 0.005, "{diag}");
     }
 }
 
