@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ItemMarketPopup from "./ItemMarketPopup";
 import { usePlatformCapabilities } from "../lib/platform";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { fmt } from "../utils";
 import { useClickOutside } from "../shared/useClickOutside";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
@@ -126,7 +126,7 @@ const WFM_SM_DEL      = `${WFM_SM_BASE} bg-white/6 border-border/50 text-muted h
 const WFM_SM_SAVE     = `${WFM_SM_BASE} bg-white/6 border-[var(--color-success)] text-success hover:bg-white/12 hover:text-foreground`;
 const WFM_SM_INVITE   = `${WFM_SM_BASE} bg-white/6 border-[var(--color-accent)] text-accent hover:bg-white/12 hover:text-foreground`;
 const WFM_SM_REVERT   = `${WFM_SM_BASE} bg-white/6 !border-confirm/45 !text-success hover:bg-white/12 hover:!bg-confirm/12 disabled:opacity-50 disabled:cursor-default`;
-const WFM_AE_OVERLAY  = "fixed inset-0 size-auto max-h-none max-w-none bg-black/60 flex items-center justify-center z-1000 text-inherit backdrop:bg-transparent";
+const WFM_AE_OVERLAY  = `${MODAL_OVERLAY} z-1000 bg-black/60`;
 const WFM_AE_CARD     = "bg-transparent border border-border rounded-8 w-75 max-w-[95vw] flex flex-col overflow-hidden";
 const WFM_AE_HEADER   = "flex items-center gap-2 px-3.5 py-3 border-b border-border";
 const WFM_AE_TITLE    = "text-14 font-semibold text-foreground";

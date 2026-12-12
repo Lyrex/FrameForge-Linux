@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, memo, type Dispatch,
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "../ItemImg";
 import { PlatIcon, DucatIcon } from "../shared/icons";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { listen } from "@tauri-apps/api/event";
 import { HelpTip } from "../shared/HelpTip";
 import FilterPresets from "../shared/FilterPresets";
@@ -137,7 +137,7 @@ const RIV_STAT      = "text-11 rounded-3 px-1.5 py-0.25";
 const RIV_BUFF      = "bg-riven-buff/18 text-success";
 const RIV_CURSE     = "bg-danger/14 text-danger";
 const RIV_SELL      = "bg-accent/12 border border-accent/35 text-accent text-10 font-semibold py-0.5 px-2 rounded-3 cursor-pointer transition-[background] duration-100 whitespace-nowrap hover:bg-accent/25";
-const RIV_OVERLAY   = "fixed inset-0 size-auto max-h-none max-w-none bg-black/60 flex items-center justify-center z-200 text-inherit backdrop:bg-transparent";
+const RIV_OVERLAY   = `${MODAL_OVERLAY} z-200 bg-black/60`;
 const RIV_MODAL     = "bg-surface border border-border rounded-10 px-5 py-4.5 w-90 max-w-[calc(100vw_-_32px)] flex flex-col gap-3";
 const RIV_M_TITLE   = "text-14 font-bold text-foreground flex items-center gap-2";
 const RIV_M_CLOSE   = "bg-transparent border-0 text-muted text-16 cursor-pointer ml-auto px-0.5 transition-[color] duration-100 hover:text-foreground";
