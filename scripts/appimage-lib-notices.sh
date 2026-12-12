@@ -14,6 +14,7 @@ if [ $# -ne 1 ] || [ ! -d "$1/usr/lib" ]; then
 fi
 lib=${1%/}/usr/lib
 
+multiarch=$(uname -m)-linux-gnu
 declare -A libs_of
 failed=0
 
@@ -21,12 +22,16 @@ failed=0
 # already cover.
 while IFS= read -r -d '' so; do
   rel=${so#"$lib"/}
-  # linuxdeploy flattens the host's multiarch directory away, so the bundled
-  # path only matches the end of the host path. dpkg-query prints
-  # "pkg[:arch][, pkg...]: /path" per match, and its diversion lines name no
-  # owner.
+  # linuxdeploy copies libraries out of the host's library directories and
+  # their plugin subdirectories, sometimes flattening them into usr/lib, so the
+  # bundled path only matches the end of the host path. Copies elsewhere, such
+  # as private ones under /opt or another architecture's, are not the source.
+  # dpkg-query prints "pkg[:arch][, pkg...]: /path" per match, and its
+  # diversion lines name no owner.
   owners=$(dpkg-query -S "*/$rel" 2> /dev/null | grep -v '^diversion ' |
-    sed 's/: \/.*//' | tr -s ', ' '\n' | sort -u) || true
+    awk -F': ' -v ma="/$multiarch/" \
+      '$2 ~ /^(\/usr)?\/lib\// && ($2 !~ /-linux-gnu/ || index($2, ma)) { print $1 }' |
+    tr -s ', ' '\n' | sort -u) || true
   if [ -z "$owners" ]; then
     echo "no installed package owns $rel" >&2
     failed=1
