@@ -1,0 +1,379 @@
+[
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/FollieBlueprint",
+        "locations": [
+            {
+                "location": "Venus/Vesper Relay (Follie's Hunt), Rotation A",
+                "chance": 5
+            },
+            {
+                "location": "Venus/Vesper Relay (Extra) (Follie's Hunt), Rotation A",
+                "chance": 6
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisBlueprint",
+        "locations": [
+            {
+                "location": "Venus/Vesper Relay (Follie's Hunt), Rotation A",
+                "chance": 5
+            },
+            {
+                "location": "Venus/Vesper Relay (Extra) (Follie's Hunt), Rotation A",
+                "chance": 6
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/FollieHelmetBlueprint",
+        "locations": [
+            {
+                "location": "Venus/Vesper Relay (Follie's Hunt), Rotation A",
+                "chance": 5
+            },
+            {
+                "location": "Venus/Vesper Relay (Extra) (Follie's Hunt), Rotation A",
+                "chance": 6
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/FollieSystemsBlueprint",
+        "locations": [
+            {
+                "location": "Venus/Vesper Relay (Follie's Hunt), Rotation A",
+                "chance": 5
+            },
+            {
+                "location": "Venus/Vesper Relay (Extra) (Follie's Hunt), Rotation A",
+                "chance": 6
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/GunslingerChassisBlueprint",
+        "locations": [
+            {
+                "location": "Mutalist Alad V Assassinate, Rotation C",
+                "chance": 38.72
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/GunslingerHelmetBlueprint",
+        "locations": [
+            {
+                "location": "Mutalist Alad V Assassinate, Rotation C",
+                "chance": 38.72
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/GunslingerSystemsBlueprint",
+        "locations": [
+            {
+                "location": "Mutalist Alad V Assassinate, Rotation C",
+                "chance": 22.56
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/NokkoBlueprint",
+        "locations": [
+            {
+                "location": "Nokko: Critter Liberation Rewards, Rotation C",
+                "chance": 5
+            },
+            {
+                "location": "Nokko: Corporate Restructuring Rewards, Rotation C",
+                "chance": 5
+            },
+            {
+                "location": "Nokko: Weed The Gardens Rewards, Rotation C",
+                "chance": 5
+            },
+            {
+                "location": "Nokko: Critter Liberation Rewards (Steel Path), Rotation C",
+                "chance": 8
+            },
+            {
+                "location": "Nokko: Corporate Restructuring (Steel Path), Rotation C",
+                "chance": 8
+            },
+            {
+                "location": "Nokko: Weed The Gardens Rewards (Steel Path), Rotation C",
+                "chance": 8
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/NokkoChassisBlueprint",
+        "locations": [
+            {
+                "location": "Nokko: Critter Liberation Rewards, Rotation B",
+                "chance": 2.5
+            },
+            {
+                "location": "Nokko: Critter Liberation Rewards, Rotation C",
+                "chance": 10
+            },
+            {
+                "location": "Nokko: Critter Liberation Rewards (Steel Path), Rotation B",
+                "chance": 5
+            },
+            {
+                "location": "Nokko: Critter Liberation Rewards (Steel Path), Rotation C",
+                "chance": 10
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/NokkoHelmetBlueprint",
+        "locations": [
+            {
+                "location": "Nokko: Weed The Gardens Rewards, Rotation B",
+                "chance": 2.5
+            },
+            {
+                "location": "Nokko: Weed The Gardens Rewards, Rotation C",
+                "chance": 10
+            },
+            {
+                "location": "Nokko: Weed The Gardens Rewards (Steel Path), Rotation B",
+                "chance": 5
+            },
+            {
+                "location": "Nokko: Weed The Gardens Rewards (Steel Path), Rotation C",
+                "chance": 10
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/NokkoSystemsBlueprint",
+        "locations": [
+            {
+                "location": "Nokko: Corporate Restructuring Rewards, Rotation B",
+                "chance": 2.5
+            },
+            {
+                "location": "Nokko: Corporate Restructuring Rewards, Rotation C",
+                "chance": 10
+            },
+            {
+                "location": "Nokko: Corporate Restructuring (Steel Path), Rotation B",
+                "chance": 5
+            },
+            {
+                "location": "Nokko: Corporate Restructuring (Steel Path), Rotation C",
+                "chance": 10
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/SiriusOrionBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            },
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/SiriusOrionChassisBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            },
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/SiriusOrionHelmetBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            },
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/WarframeRecipes/SiriusOrionSystemsBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            },
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/OrionScytheBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/SiriusScytheBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/OrionScytheBladeBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/OrionScytheHandleBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/Scoria's Angel (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SiriusScytheBladeBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SiriusScytheHandleBlueprint",
+        "locations": [
+            {
+                "location": "Uranus/The Kuva Wytch (Skirmish)",
+                "chance": 14.29
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/DaxDuviriAsymmetricalLongBowPlayerWeaponBlueprint",
+        "note": "Not in warframe-drop-data. Warframe wiki (Cinta): each Enigma puzzle in Duviri drops one of the five blueprints at 6% in Archarbor or multiplayer, 4% solo.",
+        "locations": [
+            {
+                "location": "Duviri Enigma (Archarbor)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Multiplayer)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Single Player)",
+                "chance": 4.0
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowGripBlueprint",
+        "note": "Not in warframe-drop-data. Warframe wiki (Cinta): each Enigma puzzle in Duviri drops one of the five blueprints at 6% in Archarbor or multiplayer, 4% solo.",
+        "locations": [
+            {
+                "location": "Duviri Enigma (Archarbor)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Multiplayer)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Single Player)",
+                "chance": 4.0
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowLowerLimbBlueprint",
+        "note": "Not in warframe-drop-data. Warframe wiki (Cinta): each Enigma puzzle in Duviri drops one of the five blueprints at 6% in Archarbor or multiplayer, 4% solo.",
+        "locations": [
+            {
+                "location": "Duviri Enigma (Archarbor)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Multiplayer)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Single Player)",
+                "chance": 4.0
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowStringBlueprint",
+        "note": "Not in warframe-drop-data. Warframe wiki (Cinta): each Enigma puzzle in Duviri drops one of the five blueprints at 6% in Archarbor or multiplayer, 4% solo.",
+        "locations": [
+            {
+                "location": "Duviri Enigma (Archarbor)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Multiplayer)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Single Player)",
+                "chance": 4.0
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowUpperLimbBlueprint",
+        "note": "Not in warframe-drop-data. Warframe wiki (Cinta): each Enigma puzzle in Duviri drops one of the five blueprints at 6% in Archarbor or multiplayer, 4% solo.",
+        "locations": [
+            {
+                "location": "Duviri Enigma (Archarbor)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Multiplayer)",
+                "chance": 6.0
+            },
+            {
+                "location": "Duviri Enigma (Single Player)",
+                "chance": 4.0
+            }
+        ]
+    },
+    {
+        "path": "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBDeckBlueprint",
+        "note": "Not in warframe-drop-data. Warframe wiki (Feverspine): awarded for completing the Dead Drop K-Drive race on the Cambion Drift, which rotates daily.",
+        "locations": [
+            {
+                "location": "Cambion Drift/Dead Drop (K-Drive Race)",
+                "chance": null
+            }
+        ]
+    }
+]

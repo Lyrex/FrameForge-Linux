@@ -10,7 +10,9 @@ export function planView(raw: string): ResultView {
 }
 
 export function gainOf(o: Opportunity): number | null {
-  return o.spend?.mastery ?? o.remaining_mastery;
+  if (o.spend) return o.spend.mastery;
+  // The ranks behind missing Forma are not earnable yet.
+  return o.remaining_mastery == null ? null : Math.max(0, o.remaining_mastery - (o.forma?.mastery ?? 0));
 }
 
 export function candidates(list: Opportunity[], controls: MasteryControls, view: ResultView, search: string): Opportunity[] {

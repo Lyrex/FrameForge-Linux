@@ -18,6 +18,8 @@ export interface MasterySource {
   unique_name: string;
   name: string;
   category: string;
+  /** The Collection's group within the category: a variant such as Prime or Zaw, an Intrinsic system, or a star chart row's planet. */
+  group: string;
   image_name: string | null;
   mastery_req: number | null;
   cap: number;
@@ -97,6 +99,7 @@ export type Blocker =
   | { kind: "mastery_rank_below"; required: number }
   | { kind: "mastery_rank_unknown" }
   | { kind: "credits_short"; short: number }
+  | { kind: "forma_short"; short: number }
   | { kind: "credit_cost_unknown" }
   | { kind: "credits_unknown" }
   | { kind: "standing_unknown" }

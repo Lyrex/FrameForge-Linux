@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 use app_state::{load_corrections, AppState};
-use catalogue::{CATALOGUE_CACHE, patch_catalogue_items};
+use catalogue::{CATALOGUE_CACHE, patch_catalogue_items, patch_drop_locations};
 use inventory_state::load_inventory_state_cache;
 use pricing::{BulkPrices, BULK_PRICES_CACHE};
 use relic_pick::park_overlay_offscreen;
@@ -88,6 +88,10 @@ pub struct OcrParams<'a> {
 
 #[tauri::command]
 async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    launch_monitor(&app, &state)
+}
+
+pub(crate) fn launch_monitor(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
     let Some(run) = monitor::begin_monitor_run(&state.monitor_active, &state.monitor_generation) else {
         return Ok(()); // already running
     };
@@ -172,10 +176,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         info!("FRAMEFORGE_ROOT: keeping all files under {}", root.display());
     }
     let paths::Roots { config: config_dir, data: data_dir, cache: cache_dir, state: state_dir } = &roots;
+    paths::sweep_retired_caches(cache_dir, catalogue::CATALOGUE_CACHE, &wfcd::source_names());
 
     let db_path = data_dir.join("data.db");
-    let quantities_cache_path = cache_dir.join("quantities_cache.json");
-    let inventory_state_cache_path = cache_dir.join("inventory_state_cache.json");
+    let quantities_cache_path = state_dir.join("quantities_cache.json");
+    let inventory_state_cache_path = state_dir.join("inventory_state_cache.json");
     let mastery_progress_path = cache_dir.join("mastery-progress-v1.json");
     let wfm_quotes_path = cache_dir.join("wfm-quotes-v1.json");
     let settings_path = config_dir.join("settings.json");
@@ -243,7 +248,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             patch_catalogue_items(c.items),
             c.recipes,
             c.relic_drops,
-            c.drop_locations,
+            patch_drop_locations(c.drop_locations),
             c.relic_rewards,
             c.blueprint_names,
             c.syndicate_catalog,
@@ -290,6 +295,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     info!(elapsed_ms = logging::since_start_ms(), "startup: state seeded");
+
+    let mut context = tauri::generate_context!();
+    if let Some(root) = paths::root() {
+        // On Linux and Windows every webview, the frontend's included, stores its data here.
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+                tauri::utils::config::AppDirectoryOverrides {
+                    local_data: Some(paths::webview_dir(root)),
+                    ..Default::default()
+                },
+            ));
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -646,6 +663,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .run(tauri::generate_context!())?;
+        .run(context)?;
     Ok(())
 }
