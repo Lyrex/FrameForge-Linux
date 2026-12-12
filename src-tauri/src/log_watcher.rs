@@ -967,15 +967,15 @@ pub(crate) fn build_relic_reward_catalog(
             "  No relics collected — using full catalog (FrameForge started mid-mission?)".to_string(),
         );
     }
-    let mut rewards: Vec<(String, String)> = {
+    let rewards: Vec<(String, String)> = {
         let state = app.state::<AppState>();
         let reward_map = state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner());
-        session_relics
-            .iter()
-            .filter_map(|path| reward_map.get(path.as_str()))
-            .flat_map(|rewards| rewards.iter().map(|reward| (reward.unique_name.clone(), reward.name.clone())))
-            .filter(|(_, name)| !name.is_empty())
-            .collect()
+        ocr::reward_cards(
+            session_relics
+                .iter()
+                .filter_map(|path| reward_map.get(path.as_str()))
+                .flat_map(|rewards| rewards.iter().map(|reward| (reward.unique_name.clone(), reward.name.clone()))),
+        )
     };
     if rewards.is_empty() {
         return (
@@ -986,8 +986,6 @@ pub(crate) fn build_relic_reward_catalog(
             ),
         );
     }
-    rewards.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    rewards.dedup_by(|a, b| !a.0.is_empty() && a.0 == b.0);
     let names: Vec<&str> = rewards.iter().map(|(_, name)| name.as_str()).collect();
     let sample = &names[..names.len().min(8)];
     let log = format!(

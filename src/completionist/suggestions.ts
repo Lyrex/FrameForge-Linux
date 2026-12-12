@@ -122,6 +122,7 @@ const BLOCKER_BUCKET: Partial<Record<Blocker["kind"], { label: string; tone: str
   mastery_rank_below: { label: "Blocked by MR", tone: "danger" },
   mastery_rank_unknown: { label: "Blocked by MR", tone: "danger" },
   credits_short: { label: "Blocked by Credits", tone: "danger" },
+  forma_short: { label: "Blocked by Forma", tone: "danger" },
   credit_cost_unknown: { label: "Blocked by Credits", tone: "danger" },
   credits_unknown: { label: "Blocked by Credits", tone: "danger" },
   standing_unknown: { label: "Blocked by Standing", tone: "danger" },
