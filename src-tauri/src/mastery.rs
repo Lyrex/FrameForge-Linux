@@ -185,7 +185,7 @@ pub(crate) enum RouteKind {
 
 impl RouteKind {
     /// A route of this kind hands over the item's own blueprint, and the
-    /// parts still have to drop.
+    /// parts still have to drop unless a research lab lists them.
     fn supplies_blueprint(&self) -> bool {
         matches!(self, Self::MarketCredits { .. } | Self::Research { .. } | Self::Baro | Self::Nightwave | Self::Quest { .. })
     }
@@ -1998,7 +1998,7 @@ mod tests {
             (DORRCLAVE.into(), vec![
                 component("/Lotus/Types/Recipes/Weapons/DorrclaveBlueprint", "Dorrclave Blueprint"),
                 component("/Lotus/Types/Recipes/Weapons/DorrclaveBladeBlueprint", "Dorrclave Blade Blueprint"),
-                component("/Lotus/Types/Recipes/Weapons/DorrclaveHiltBlueprint", "Dorrclave Hilt Blueprint"),
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveHiltBlueprint", "Dorrclave Hilt"),
             ]),
             // Fieldron comes from the Energy Lab, so Dagath's Hollow leaves it unlocated.
             (DAGATH.into(), vec![
