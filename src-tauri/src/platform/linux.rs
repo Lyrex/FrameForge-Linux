@@ -117,7 +117,6 @@ fn read_process_memory(pid: u32, address: usize, buffer: &mut [u8]) -> std::io::
 struct LinuxRegion {
     start: usize,
     len: usize,
-    writable: bool,
     executable: bool,
     // `/proc/pid/maps`'s 6th field: absent for anonymous mappings, a real
     // path for file-backed ones, or a kernel pseudo-path like `[heap]`,
@@ -132,7 +131,6 @@ impl From<LinuxRegion> for MemoryRegionInfo {
             region_size: region.len,
             is_committed: true,
             is_readable: true,
-            is_writable: region.writable,
             is_executable: region.executable,
             backing: region.backing(),
         }
@@ -178,7 +176,6 @@ fn parse_linux_maps(maps: &str) -> Vec<LinuxRegion> {
             Some(LinuxRegion {
                 start,
                 len: end.checked_sub(start)?,
-                writable: permissions.as_bytes().get(1) == Some(&b'w'),
                 executable: permissions.as_bytes().get(2) == Some(&b'x'),
                 path,
             })

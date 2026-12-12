@@ -493,7 +493,6 @@ mod tests {
             region_size: len,
             is_committed: true,
             is_readable: true,
-            is_writable: true,
             is_executable: false,
             backing: RegionBacking::Anonymous,
         }
