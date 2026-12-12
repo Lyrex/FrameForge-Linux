@@ -1407,6 +1407,7 @@ pub(crate) fn stitch_blobs(
                 match parse_full_account_blob(&seed) {
                     Some(inv) => {
                         info!(
+                            target: "frameforge::blob_capture",
                             scan_id = id,
                             addr = format_args!("0x{region_addr:012x}"),
                             unique = inv.unique_items.len(),
@@ -1427,7 +1428,7 @@ pub(crate) fn stitch_blobs(
                         }
                     }
                     None => {
-                        warn!(scan_id = id, "immediate end found but parse failed — dropping");
+                        warn!(target: "frameforge::blob_capture", scan_id = id, "immediate end found but parse failed — dropping");
                     }
                 }
             } else {
@@ -1443,9 +1444,10 @@ pub(crate) fn stitch_blobs(
         LAST_BLOB_REGION.store(seed_addr as u64, std::sync::atomic::Ordering::Relaxed);
         found_blob = true;
         if digest_unchanged(digest) {
-            debug!(addr = format_args!("0x{seed_addr:012x}"), candidates, "unchanged since last scan — not resent");
+            debug!(target: "frameforge::blob_capture", addr = format_args!("0x{seed_addr:012x}"), candidates, "unchanged since last scan — not resent");
         } else {
             info!(
+                target: "frameforge::blob_capture",
                 addr = format_args!("0x{seed_addr:012x}"),
                 candidates,
                 unique = inv.unique_items.len(),
