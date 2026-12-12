@@ -433,9 +433,9 @@ pub fn dump_inventory_regions(max_hits: usize) -> Vec<String> {
     results
 }
 
-/// Replaces every run of six or more hex characters holding a digit, which
-/// covers the accountId, the nonce and the steamId, so the probe's output
-/// can be shown or shared without handing out a working session.
+/// The accountId, nonce and steamId are long runs of hex digits, so masking
+/// those lets the probe's output be shared without handing out a working
+/// session.
 fn mask_tokens(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut run = String::new();
