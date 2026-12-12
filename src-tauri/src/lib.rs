@@ -291,6 +291,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     info!(elapsed_ms = logging::since_start_ms(), "startup: state seeded");
 
+    let mut context = tauri::generate_context!();
+    if let Some(root) = paths::root() {
+        // On Linux and Windows Tauri gives every webview without its own data
+        // directory the app local data directory, the frontend's windows
+        // included, so moving it moves all of them onto one shared storage.
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+                tauri::utils::config::AppDirectoryOverrides {
+                    local_data: Some(paths::webview_dir(root)),
+                    ..Default::default()
+                },
+            ));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -648,6 +662,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .run(tauri::generate_context!())?;
+        .run(context)?;
     Ok(())
 }
