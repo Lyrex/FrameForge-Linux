@@ -199,7 +199,6 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     &buf,
                     &mut vp_state,
                     &shared_squad_size,
-                    &session_log_path,
                     &shared_own_item,
                 );
 
@@ -214,7 +213,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     log_watcher::parse_and_emit_wfm_whisper(&app, &buf);
                 }
 
-                log_watcher::handle_riven_events(&app, &lower, &mut last_riven_fire);
+                log_watcher::handle_riven_events(&app, &buf, &lower, &mut last_riven_fire);
                 log_watcher::handle_relic_pick_events(&app, &lower, &mut last_relic_pick_trigger);
                 log_watcher::handle_trade_completion(&app, &buf, &mut trade_buffer);
 
@@ -303,16 +302,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         &session_relics,
                     );
 
-                    // Find the exact EE.log line that matched so we can log it
-                    let trigger_line = buf.lines()
-                        .find(|l| {
-                            let ll = l.to_lowercase();
-                            ll.contains("voidprojections: openvoidprojectionrewardscreenrmi")
-                                || ll.contains("voidprojections: getvoidprojectionreward")
-                        })
-                        .unwrap_or("<unknown trigger line>")
-                        .trim()
-                        .to_string();
+                    let trigger_line = log_watcher::reward_trigger_line(&buf).to_string();
 
                     let ts0 = now_hms();
 
@@ -369,6 +359,9 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         shared_best: Arc::clone(&best_reward_payload),
                     });
                 }
+
+                // After the trigger so the block lands under the new session's header.
+                vp_state.flush_squad_block(&session_log_path, flag.load(Ordering::SeqCst));
 
                 log_watcher::auto_dismiss_relic_rewards(
                     &app,
@@ -550,7 +543,7 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                                 last_path: &lpath,
                             },
                         );
-                    } else if !*complete {
+                    } else if !*complete || !confirm_ready {
                         // Logged so a read that matched nothing new (e.g. the
                         // "Retrieving rewards..." transition) leaves no gap in the session log.
                         log_watcher::log_reward_partial_no_improvement(
