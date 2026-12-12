@@ -209,7 +209,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   };
 
   return (
-      <dialog className={`${MODAL_OVERLAY} z-300 bg-black/60 p-5`} {...modal}>
+      <dialog className={`${MODAL_OVERLAY} z-300 bg-black/60 p-5`} aria-label="Settings" {...modal}>
         <div
           className="flex w-[min(849px,95vw)] flex-col rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,.6)]"
           style={{ height: "calc(90vh / var(--ff-scale, 1))", maxHeight: "calc(90vh / var(--ff-scale, 1))" }}
@@ -227,6 +227,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                 <button
                   key={tab}
                   className={`cursor-pointer rounded-6 border-none px-3 py-1.75 text-left text-13 transition-colors duration-120 ${settingsTab === tab ? "bg-accent/15 font-semibold text-accent" : "bg-transparent text-muted hover:bg-white/6 hover:text-foreground"}`}
+                  aria-current={settingsTab === tab ? "page" : undefined}
                   onClick={() => setSettingsTab(tab)}
                 >
                   {tab.charAt(0).toUpperCase() + tab.slice(1)}
@@ -248,7 +249,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Items per page</span>
                       <span className={ROW_DESC_CLASS}>How many items to show per page in the Foundry browser.</span>
                     </div>
-                    <select className={SELECT_CLASS} value={foundryPageSize}
+                    <select aria-label="Items per page" className={SELECT_CLASS} value={foundryPageSize}
                       onChange={e => {
                         const next = Number(e.target.value) as FoundryPageSize;
                         setFoundryPageSize(next);
@@ -269,7 +270,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                           <span className={ROW_DESC_CLASS}>{desc}</span>
                         </div>
                         <SecondaryButton
-                          className={toggleButtonClass(masteryExclude[key])}
+                          aria-label={label} aria-pressed={masteryExclude[key]} className={toggleButtonClass(masteryExclude[key])}
                           onClick={() => {
                             const next = { ...masteryExclude, [key]: !masteryExclude[key] };
                             setMasteryExclude(next);
@@ -297,6 +298,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Required for live inventory, quantity tracking, and mod ranks</span>
                     </div>
                     <SecondaryButton
+                      aria-label="Enable memory scanner" aria-pressed={memoryScannerEnabled}
                       className={`${TOGGLE_BUTTON_CLASS}${memoryScannerEnabled ? " border-ducat! bg-ducat/15! text-ducat!" : ""}`}
                         onClick={() => setMemoryScannerEnabled(v => !v)}
                     >
@@ -314,7 +316,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Detach the Modular Window into its own floating window.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(modularPopout)}
+                      aria-label="Pop-out modular window" aria-pressed={modularPopout} className={toggleButtonClass(modularPopout)}
                       onClick={() => {
                         const next = !modularPopout;
                         setModularPopout(next);
@@ -334,7 +336,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Overlays</span>
                       <span className={ROW_DESC_CLASS}>Enable or disable all automatic overlays.</span>
                     </div>
-                    <SecondaryButton className={toggleButtonClass(overlaysEnabled)} onClick={async () => {
+                    <SecondaryButton aria-label="Overlays" aria-pressed={overlaysEnabled} className={toggleButtonClass(overlaysEnabled)} onClick={async () => {
                       const next = !overlaysEnabled;
                       setOverlaysEnabled(next);
                       localStorage.setItem(PREFERENCE_KEYS.OVERLAYS_ENABLED, String(next));
@@ -352,7 +354,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Show all overlays</span>
                       <span className={ROW_DESC_CLASS}>Show every overlay preview at once.</span>
                     </div>
-                    <SecondaryButton className={toggleButtonClass(rewardShown && pickShown && rivenShown)} onClick={() => {
+                    <SecondaryButton aria-label="Show all overlays" aria-pressed={rewardShown && pickShown && rivenShown} className={toggleButtonClass(rewardShown && pickShown && rivenShown)} onClick={() => {
                       if (rewardShown && pickShown && rivenShown) {
                         hideRewardOverlay().catch(notifyFailure("Could not hide the overlay preview"));
                         hidePickOverlay().catch(notifyFailure("Could not hide the overlay preview"));
@@ -386,7 +388,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Auto-shows reward cards when a Void Fissure screen is detected.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(overlayEnabled)}
+                      aria-label="Enable relic reward overlay" aria-pressed={overlayEnabled} className={toggleButtonClass(overlayEnabled)}
                       onClick={() => {
                         const next = !overlayEnabled;
                         setOverlayEnabled(next);
@@ -404,6 +406,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Which card the overlay highlights as the best pick.</span>
                     </div>
                     <select
+                      aria-label="Pick priority"
                       className={SELECT_CLASS}
                       value={overlayPriority}
                       disabled={!overlayEnabled}
@@ -424,7 +427,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Show</span>
                       <span className={ROW_DESC_CLASS}>Show the overlay with dummy data; real rewards take over during a run.</span>
                     </div>
-                    <SecondaryButton className={toggleButtonClass(rewardShown)}
+                    <SecondaryButton aria-label="Show relic reward overlay" aria-pressed={rewardShown} className={toggleButtonClass(rewardShown)}
                       onClick={() => {
                         if (rewardShown) { hideRewardOverlay().catch(notifyFailure("Could not hide the overlay preview")); setRewardShown(false); }
                         else { showRewardOverlay().catch(notifyFailure("Could not show the overlay preview")); setRewardShown(true); }
@@ -443,7 +446,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Show the relic pick overlay when opening the relic selection screen.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(relicPickEnabled)}
+                      aria-label="Enable relic pick overlay" aria-pressed={relicPickEnabled} className={toggleButtonClass(relicPickEnabled)}
                       onClick={() => {
                         const next = !relicPickEnabled;
                         setRelicPickEnabled(next);
@@ -456,7 +459,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Recommendation Base</span>
                       <span className={ROW_DESC_CLASS}>How relics are ranked in the overlay.</span>
                     </div>
-                    <select className={SELECT_CLASS} value={relicPickPriority}
+                    <select aria-label="Recommendation base" className={SELECT_CLASS} value={relicPickPriority}
                       onChange={e => {
                         const next = e.target.value as RelicPickPriority;
                         setRelicPickPriority(next);
@@ -471,7 +474,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Shown Lines Per Relic</span>
                       <span className={ROW_DESC_CLASS}>How much reward detail to show per relic card.</span>
                     </div>
-                    <select className={SELECT_CLASS} value={relicPickLines}
+                    <select aria-label="Shown lines per relic" className={SELECT_CLASS} value={relicPickLines}
                       onChange={e => {
                         const next = e.target.value as RelicPickLines;
                         setRelicPickLines(next);
@@ -487,7 +490,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Show</span>
                       <span className={ROW_DESC_CLASS}>Show the overlay with your relics; dummy data when the inventory has none.</span>
                     </div>
-                    <SecondaryButton className={toggleButtonClass(pickShown)}
+                    <SecondaryButton aria-label="Show relic pick overlay" aria-pressed={pickShown} className={toggleButtonClass(pickShown)}
                       onClick={() => {
                         if (pickShown) { hidePickOverlay().catch(notifyFailure("Could not hide the overlay preview")); setPickShown(false); }
                         else { showPickOverlay().catch(notifyFailure("Could not show the overlay preview")); setPickShown(true); }
@@ -504,7 +507,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Show the riven overlay when a riven card screen is detected.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(rivenEnabled)}
+                      aria-label="Enable riven overlay" aria-pressed={rivenEnabled} className={toggleButtonClass(rivenEnabled)}
                       onClick={() => {
                         const next = !rivenEnabled;
                         setRivenEnabled(next);
@@ -518,7 +521,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Show</span>
                       <span className={ROW_DESC_CLASS}>Show the riven overlay; dummy data unless a real analysis is loaded.</span>
                     </div>
-                    <SecondaryButton className={toggleButtonClass(rivenShown)}
+                    <SecondaryButton aria-label="Show riven overlay" aria-pressed={rivenShown} className={toggleButtonClass(rivenShown)}
                       onClick={() => {
                         if (rivenShown) { hideRivenOverlay().catch(notifyFailure("Could not hide the overlay preview")); setRivenShown(false); }
                         else { showRivenDummy().catch(notifyFailure("Could not show the overlay preview")); setRivenShown(true); }
@@ -535,7 +538,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Briefly show a completed arbitration run's numbers over the game. Runs are recorded either way.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(arbOverlayEnabled)}
+                      aria-label="Enable arbitration summary overlay" aria-pressed={arbOverlayEnabled} className={toggleButtonClass(arbOverlayEnabled)}
                       onClick={() => {
                         const next = !arbOverlayEnabled;
                         setArbOverlayEnabled(next);
@@ -572,7 +575,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>When FrameForge opens, immediately set your WFM status to Invisible.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(wfmInvisibleOnStart)}
+                      aria-label="Go invisible on startup" aria-pressed={wfmInvisibleOnStart} className={toggleButtonClass(wfmInvisibleOnStart)}
                       onClick={() => {
                         const next = !wfmInvisibleOnStart;
                         setWfmInvisibleOnStart(next);
@@ -587,7 +590,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Before FrameForge exits (X button or taskbar close), set your WFM status to Invisible.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(wfmInvisibleOnClose)}
+                      aria-label="Go invisible on close" aria-pressed={wfmInvisibleOnClose} className={toggleButtonClass(wfmInvisibleOnClose)}
                       onClick={() => {
                         const next = !wfmInvisibleOnClose;
                         setWfmInvisibleOnClose(next);
@@ -602,7 +605,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>
                         After{" "}
                         <input
-                          type="number" min={1} max={480} value={wfmAutoInvisibleMins}
+                          type="number" min={1} max={480} value={wfmAutoInvisibleMins} aria-label="Auto-invisible minutes"
                           disabled={!wfmAutoInvisible}
                           className="w-12 rounded-4 border border-border bg-surface px-1 py-px text-center text-12 text-foreground"
                           onChange={e => {
@@ -614,7 +617,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       </span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(wfmAutoInvisible)}
+                      aria-label="Auto-invisible timer" aria-pressed={wfmAutoInvisible} className={toggleButtonClass(wfmAutoInvisible)}
                       onClick={() => {
                         const next = !wfmAutoInvisible;
                         setWfmAutoInvisible(next);
@@ -630,7 +633,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Record automatically detected sales in your warframe.market statistics. When off, FrameForge only reduces or removes the listing. Recorded sales cannot be undone from FrameForge.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(wfmRecordSales)}
+                      aria-label="Record automatic sales" aria-pressed={wfmRecordSales} className={toggleButtonClass(wfmRecordSales)}
                       onClick={() => {
                         const next = !wfmRecordSales;
                         setWfmRecordSales(next);
@@ -649,7 +652,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Page</span>
                       <span className={ROW_DESC_CLASS}>Manage saved and pinned presets for one page.</span>
                     </div>
-                    <select className={SELECT_CLASS} value={settingsFilterModule} onChange={event => setSettingsFilterModule(event.target.value as FilterPresetModule)}>
+                    <select aria-label="Filter preset page" className={SELECT_CLASS} value={settingsFilterModule} onChange={event => setSettingsFilterModule(event.target.value as FilterPresetModule)}>
                       <option value="inventory">Inventory</option>
                       <option value="foundry">Foundry</option>
                       <option value="market">Market Sets</option>
@@ -661,7 +664,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Restore previous filters on active preset click</span>
                       <span className={ROW_DESC_CLASS}>When clicking an active pinned preset again, restore the filters from before it was applied instead of clearing filters.</span>
                     </div>
-                    <SecondaryButton className={toggleButtonClass(filterPresets.restorePreviousFiltersOnPresetClick)} onClick={() => setFilterPresets(current => ({ ...current, restorePreviousFiltersOnPresetClick: !current.restorePreviousFiltersOnPresetClick }))}>{filterPresets.restorePreviousFiltersOnPresetClick ? "On" : "Off"}</SecondaryButton>
+                    <SecondaryButton aria-label="Restore previous filters on active preset click" aria-pressed={filterPresets.restorePreviousFiltersOnPresetClick} className={toggleButtonClass(filterPresets.restorePreviousFiltersOnPresetClick)} onClick={() => setFilterPresets(current => ({ ...current, restorePreviousFiltersOnPresetClick: !current.restorePreviousFiltersOnPresetClick }))}>{filterPresets.restorePreviousFiltersOnPresetClick ? "On" : "Off"}</SecondaryButton>
                   </div>
                 </div>
                 {settingsFilterModule === "inventory" && <FilterPresets variant="settings" module="inventory" filters={inventoryFilters} onFiltersChange={setInventoryFilters} filterPresets={filterPresets} onFilterPresetsChange={setFilterPresets} />}
@@ -680,7 +683,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Adds ✓ / ✓✓ symbols to relic reward boxes so status doesn't rely on color alone.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(colorblindMode)}
+                      aria-label="Colorblind mode" aria-pressed={colorblindMode} className={toggleButtonClass(colorblindMode)}
                       onClick={() => {
                         const next = !colorblindMode;
                         setColorblindMode(next);
@@ -693,7 +696,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Text Size</span>
                       <span className={ROW_DESC_CLASS}>{Math.round(textScale * 100)}%</span>
                     </div>
-                    <input type="range" min="0.8" max="2.0" step="0.1" value={textScale}
+                    <input type="range" min="0.8" max="2.0" step="0.1" value={textScale} aria-label="Text size"
                       className="w-30"
                       onChange={e => {
                         const v = parseFloat(e.target.value);
@@ -709,7 +712,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <div className="flex gap-1">
                       {CLOCK_FORMAT_OPTIONS.map(f => (
-                        <SecondaryButton key={f} className={"min-w-11" + (clockFormat === f ? " border-accent! bg-accent/15!" : "")}
+                        <SecondaryButton key={f} aria-pressed={clockFormat === f} className={"min-w-11" + (clockFormat === f ? " border-accent! bg-accent/15!" : "")}
                           onClick={() => {
                             setClockFormat(f);
                           }}>
@@ -731,7 +734,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Desktop notification when a fissure matching one of your Timers watches appears.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(fissureNotifications) + (fissureNotifications ? " text-accent!" : "")}
+                      aria-label="Enable fissure watches" aria-pressed={fissureNotifications} className={toggleButtonClass(fissureNotifications) + (fissureNotifications ? " text-accent!" : "")}
                       onClick={async () => {
                         if (fissureNotifications) { onFissureNotificationsChange(false); return; }
                         // Turn it back off when the OS refuses, rather than leaving
@@ -852,7 +855,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                     <SecondaryButton className={disabledClass(!memoryScannerEnabled, true)}
                       onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "blobs" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton
-                      className={toggleButtonClass(blobLogEnabled) + disabledClass(!memoryScannerEnabled, true)}
+                      aria-label="Inventory snapshots" aria-pressed={blobLogEnabled} className={toggleButtonClass(blobLogEnabled) + disabledClass(!memoryScannerEnabled, true)}
                         onClick={() => setBlobLogEnabled(v => !v)}>{blobLogEnabled ? "On" : "Off"}</SecondaryButton>
                     <SecondaryButton
                       className={clearButtonClass(blobLogSize > 0) + disabledClass(!memoryScannerEnabled, true)}
@@ -866,7 +869,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Raw EE.log line + parsed result for every suspected trade whisper. Off by default — leave off if you trade a lot.</span>
                     </div>
                     <SecondaryButton
-                      className={toggleButtonClass(wfmWhisperLogEnabled)}
+                      aria-label="WFM whisper log" aria-pressed={wfmWhisperLogEnabled} className={toggleButtonClass(wfmWhisperLogEnabled)}
                       onClick={() => setWfmWhisperLogEnabled(v => !v)}>{wfmWhisperLogEnabled ? "On" : "Off"}</SecondaryButton>
                     <SecondaryButton onClick={async () => {
                       try { setLogView({ title: "WFM Whisper Log", text: await invoke<string>(TAURI_COMMANDS.GET_WFM_WHISPER_DEBUG_LOG) }); }
@@ -929,7 +932,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "diag" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton
-                      className={toggleButtonClass(autoDiagEnabled)}
+                      aria-label="Auto-capture" aria-pressed={autoDiagEnabled} className={toggleButtonClass(autoDiagEnabled)}
                       onClick={() => {
                         const next = !autoDiagEnabled;
                         setAutoDiagEnabled(next);
@@ -1034,6 +1037,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <div />
                     <select
+                      aria-label="Test overlay era"
                       className={SELECT_CLASS}
                       value={relicPickTestEra}
                       onChange={e => setRelicPickTestEra(e.target.value)}
@@ -1080,6 +1084,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <div className="col-span-full mt-1">
                         <textarea
                           readOnly
+                          aria-label="EE.log tail"
                           value={eeLogTail}
                           className="box-border h-40 w-full resize-y rounded-4 border border-border bg-background p-1.5 font-mono text-10 text-foreground"
                         />
@@ -1102,7 +1107,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                     <SecondaryButton
                       onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "unmatched_paths" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton
-                      className={toggleButtonClass(debugCatEnabled)}
+                      aria-label="Unmatched paths" aria-pressed={debugCatEnabled} className={toggleButtonClass(debugCatEnabled)}
                       onClick={() => invoke<boolean>(TAURI_COMMANDS.TOGGLE_DEBUG_CATEGORIZATION).then(setDebugCatEnabled).catch(notifyFailure("Could not toggle categorization debugging"))}>
                       {debugCatEnabled ? "On" : "Off"}
                     </SecondaryButton>

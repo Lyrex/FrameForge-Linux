@@ -6,6 +6,7 @@ import type { CacheStatuses } from "../types/cache";
 import { useClickOutside } from "../shared/useClickOutside";
 import { formatAge } from "../lib/formatters";
 import { CONN_CHIP, CONN_DOT, CONN_LABEL, CONN_STATUS } from "./connStatus";
+import { pressable } from "../shared/pressable";
 import { notifyFailure } from "../lib/notices";
 
 function overall(statuses: CacheStatuses): "online" | "warn" | "offline" {
@@ -66,6 +67,8 @@ export default function CacheStatusChip() {
     <div ref={chipRef} className="relative">
       <div
         className={`${CONN_CHIP} ${s.chip}`}
+        {...pressable}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         title="Data cache status"
       >

@@ -56,7 +56,7 @@ export default function EeLogSettings() {
       <div className={ROW_CLASS}>
         <div className={`${ROW_INFO_CLASS} flex-1`}>
           <span className={ROW_LABEL_CLASS}>EE.log path</span>
-          <input
+          <input aria-label="EE.log path"
             type="text"
             value={draft}
             spellCheck={false}

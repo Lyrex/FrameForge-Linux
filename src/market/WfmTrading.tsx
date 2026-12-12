@@ -204,12 +204,12 @@ function LoginPanel({ onLogin, onSaveFailed }: { onLogin: (u: string) => void; o
 
         <div className={WFM_FIELD}>
           <label className={WFM_FIELD_LABEL}>Email</label>
-          <input className={WFM_INPUT} type="email" value={email} onChange={e => setEmail(e.target.value)}
+          <input aria-label="Email" className={WFM_INPUT} type="email" value={email} onChange={e => setEmail(e.target.value)}
             onKeyDown={e => e.key === "Enter" && submit()} autoComplete="email" />
         </div>
         <div className={WFM_FIELD}>
           <label className={WFM_FIELD_LABEL}>Password</label>
-          <input className={WFM_INPUT} type="password" value={password} onChange={e => setPassword(e.target.value)}
+          <input aria-label="Password" className={WFM_INPUT} type="password" value={password} onChange={e => setPassword(e.target.value)}
             onKeyDown={e => e.key === "Enter" && submit()} />
         </div>
         {error && <div className={WFM_ERROR}>{error}</div>}
@@ -300,20 +300,20 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
 
   const modal = useModal(onClose);
   return (
-    <dialog className={WFM_AE_OVERLAY} {...modal}>
+    <dialog className={WFM_AE_OVERLAY} aria-label={`Edit ${weaponName} auction`} {...modal}>
       <div className={WFM_AE_CARD} onClick={e => e.stopPropagation()}>
         <div className={WFM_AE_HEADER}>
           <span className={WFM_AE_TITLE}>
             {weaponName}{modName && <em className={WFM_RIVEN_MOD}> {modName}</em>}
           </span>
-          <button className={`${WFM_LOGOUT} text-lg`} onClick={onClose}>×</button>
+          <button aria-label="Close" className={`${WFM_LOGOUT} text-lg`} onClick={onClose}>×</button>
         </div>
         <div className={WFM_AE_BODY}>
           <div className={WFM_AE_FIELD}>
             <label className={WFM_AE_LABEL}>Listing type</label>
             <div className={WFM_AE_VIS_ROW}>
-              <button className={isDirect ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => switchType(false)}>Auction</button>
-              <button className={isDirect ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => switchType(true)}>Direct Sale</button>
+              <button aria-pressed={!isDirect} className={isDirect ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => switchType(false)}>Auction</button>
+              <button aria-pressed={isDirect} className={isDirect ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => switchType(true)}>Direct Sale</button>
             </div>
             {typeChanged && (
               <span className={WFM_AE_TYPE_WARN}>
@@ -326,7 +326,7 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
             <div className={WFM_AE_FIELD}>
               <label className={WFM_AE_LABEL}>Price</label>
               <div className={WFM_AE_INPUT_ROW}>
-                <input type="number" min={1} className={WFM_AE_INPUT} value={price}
+                <input aria-label="Price" type="number" min={1} className={WFM_AE_INPUT} value={price}
                   onChange={e => setPrice(+e.target.value)} />
                 <span className={WFM_PLAT}>p</span>
               </div>
@@ -336,7 +336,7 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
               <div className={WFM_AE_FIELD}>
                 <label className={WFM_AE_LABEL}>Start price</label>
                 <div className={WFM_AE_INPUT_ROW}>
-                  <input type="number" min={1} className={WFM_AE_INPUT} value={startPrice}
+                  <input aria-label="Start price" type="number" min={1} className={WFM_AE_INPUT} value={startPrice}
                     onChange={e => setStartPrice(+e.target.value)} />
                   <span className={WFM_PLAT}>p</span>
                 </div>
@@ -344,7 +344,7 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
               <div className={WFM_AE_FIELD}>
                 <label className={WFM_AE_LABEL}>Buyout price</label>
                 <div className={WFM_AE_INPUT_ROW}>
-                  <input type="number" min={1} placeholder="none" className={WFM_AE_INPUT} value={buyoutPrice}
+                  <input aria-label="Buyout price" type="number" min={1} placeholder="none" className={WFM_AE_INPUT} value={buyoutPrice}
                     onChange={e => setBuyoutPrice(e.target.value)} />
                   <span className={WFM_PLAT}>p</span>
                   <span className={WFM_AE_HINT}>empty = no buyout</span>
@@ -356,8 +356,8 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
           <div className={WFM_AE_FIELD}>
             <label className={WFM_AE_LABEL}>Visibility</label>
             <div className={WFM_AE_VIS_ROW}>
-              <button className={visible ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => setVisible(true)}>Visible</button>
-              <button className={visible ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => setVisible(false)}>Hidden</button>
+              <button aria-pressed={visible} className={visible ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => setVisible(true)}>Visible</button>
+              <button aria-pressed={!visible} className={visible ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => setVisible(false)}>Hidden</button>
             </div>
           </div>
           {error && <div className={WFM_AE_ERROR}>{error}</div>}
@@ -452,7 +452,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
     <div className="mt-4">
       <div className={`${WFM_SECTION_LABEL} ${WFM_SECTION_ROW}`}>
         <span>Rivens ({totalCount})</span>
-        <button className={WFM_REFRESH} onClick={load} title="Refresh" disabled={busy}>↻</button>
+        <button aria-label="Refresh" className={WFM_REFRESH} onClick={load} title="Refresh" disabled={busy}>↻</button>
         {totalCount > 0 && <>
           <button className={WFM_BULK_SHOW} onClick={() => setAllVisible(true)} title="Set all rivens visible">Vis All</button>
           <button className={WFM_BULK_HIDE} onClick={() => setAllVisible(false)} title="Set all rivens hidden">Hide All</button>
@@ -466,7 +466,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
         <div className={WFM_ORDERS}>
           {rivenOrders.map(o => (
             <div key={o.id} className={`${WFM_ORDER_ROW}${o.visible ? "" : " opacity-50"}`}>
-              <button
+              <button aria-label="Visible" aria-pressed={o.visible}
                 className={WFM_VIS_BTN}
                 title={o.visible ? "Visible — click to hide" : "Hidden — click to show"}
                 onClick={() => onToggleOrderVisible(o)}>
@@ -477,7 +477,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
               <span className={WFM_ORDER_PRICE}>{fmt(o.platinum)}p</span>
               <span className={WFM_ORDER_QTY}>×{o.quantity}</span>
               <button className={WFM_SM_OFF} onClick={() => onEditOrder(o)}>Edit</button>
-              <button className={WFM_SM_DEL} onClick={() => onDeleteOrder(o.id)}>✕</button>
+              <button aria-label="Delete order" className={WFM_SM_DEL} onClick={() => onDeleteOrder(o.id)}>✕</button>
             </div>
           ))}
           {auctions.map(a => {
@@ -485,7 +485,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
             const modName = a.item.name ? a.item.name.charAt(0).toUpperCase() + a.item.name.slice(1) : "";
             return (
               <div key={a.id} className={`${WFM_ORDER_ROW}${a.visible ? "" : " opacity-50"}`}>
-                <button
+                <button aria-label="Visible" aria-pressed={a.visible}
                   className={WFM_VIS_BTN}
                   title={a.visible ? "Visible — click to hide" : "Hidden — click to show"}
                   onClick={() => toggleAuctionVisible(a.id, a.visible)}>
@@ -511,7 +511,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
                   </span>
                 )}
                 <button className={WFM_SM_OFF} onClick={() => openAuctionEdit(a)}>Edit</button>
-                <button className={WFM_SM_DEL} onClick={() => deleteAuction(a.id)}>✕</button>
+                <button aria-label="Delete auction" className={WFM_SM_DEL} onClick={() => deleteAuction(a.id)}>✕</button>
               </div>
             );
           })}
@@ -612,14 +612,14 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
     <div className={WFM_PANEL}>
       <div className={`${WFM_SECTION_LABEL} ${WFM_SECTION_ROW}`}>
         <span>Active Listings ({nonRivenOrders.length})</span>
-        <button className={WFM_REFRESH} onClick={loadOrders} title="Refresh">↻</button>
+        <button aria-label="Refresh" className={WFM_REFRESH} onClick={loadOrders} title="Refresh">↻</button>
         {nonRivenOrders.length > 0 && <>
           <button className={WFM_BULK_SHOW} onClick={() => setAllOrdersVisible(true)} title="Set all listings visible">Vis All</button>
           <button className={WFM_BULK_HIDE} onClick={() => setAllOrdersVisible(false)} title="Set all listings hidden">Hide All</button>
         </>}
       </div>
       <div className={WFM_HINT}>To post a new listing, click any set in the Prime Sets tab.</div>
-      <input
+      <input aria-label="Search listings"
         className={WFM_SEARCH}
         type="text"
         placeholder="Search listings…"
@@ -631,7 +631,7 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
        <div className={WFM_ORDERS}>
          {visibleOrders.map(o => (
            <div key={o.id} className={`${WFM_ORDER_ROW}${o.visible ? "" : " opacity-50"}`}>
-             <button
+             <button aria-label="Visible" aria-pressed={o.visible}
                className={WFM_VIS_BTN}
                title={o.visible ? "Visible — click to hide" : "Hidden — click to show"}
                onClick={() => toggleOrderVisible(o)}>
@@ -642,7 +642,7 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
              <span className={WFM_ORDER_PRICE}>{fmt(o.platinum)}p</span>
              <span className={WFM_ORDER_QTY}>×{o.quantity}</span>
              <button className={WFM_SM_OFF} onClick={() => startEdit(o)}>Edit</button>
-             <button className={WFM_SM_DEL} onClick={() => deleteOrder(o.id)}>✕</button>
+             <button aria-label="Delete order" className={WFM_SM_DEL} onClick={() => deleteOrder(o.id)}>✕</button>
            </div>
          ))}
        </div>
@@ -1005,7 +1005,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
             {r.items.map((item, i) => (
               <div key={i} className="flex justify-between items-center gap-2">
                 <span className={WFM_W_ITEM}>{item.name}{item.qty > 1 ? ` ×${item.qty}` : ""}</span>
-                <input
+                <input aria-label={`${item.name} amount`}
                   type="number"
                   min={0}
                   className="w-20 bg-white/6 border border-border/50 rounded-4 px-1.5 py-0.5 text-12 text-right text-foreground"
@@ -1254,8 +1254,8 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
       )}
       <div className={WFM_HEADER}>
         <div className={WFM_TABS}>
-          <button className={tab === "listings" ? WFM_TAB_ON : WFM_TAB} onClick={() => setTab("listings")}>Listings</button>
-          <button className={tab === "messages" ? WFM_TAB_ON : WFM_TAB} onClick={switchToMessages}>
+          <button aria-pressed={tab === "listings"} className={tab === "listings" ? WFM_TAB_ON : WFM_TAB} onClick={() => setTab("listings")}>Listings</button>
+          <button aria-pressed={tab === "messages"} className={tab === "messages" ? WFM_TAB_ON : WFM_TAB} onClick={switchToMessages}>
             Messages {unread > 0 && <span className={WFM_BADGE}>{unread}</span>}
           </button>
         </div>
@@ -1297,7 +1297,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
             )}
           </div>
           <span className={WFM_USERNAME}>{username}</span>
-          <button className={WFM_LOGOUT} onClick={logout} title="Log out">⏻</button>
+          <button aria-label="Log out" className={WFM_LOGOUT} onClick={logout} title="Log out">⏻</button>
         </div>
       </div>
 

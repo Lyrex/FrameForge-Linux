@@ -257,7 +257,7 @@ export default function RelicPickOverlay() {
     <div className={RPO_ROOT} ref={root}>
       <div className={RPO_HEADER}>
         <span className={RPO_TITLE}>{eraLabel} Fissure</span>
-        <button
+        <button aria-label="Close"
           className={RPO_CLOSE}
           onClick={hide}
           onMouseEnter={stopClicksThrough}
@@ -268,7 +268,7 @@ export default function RelicPickOverlay() {
 
       <div className={RPO_TABS} onMouseEnter={stopClicksThrough} onMouseLeave={letClicksThrough}>
         {ERA_TABS.map(t => (
-          <button key={t} className={t === tab ? RPO_TAB_ACTIVE : RPO_TAB} onClick={() => setTab(t)}>
+          <button aria-pressed={t === tab} key={t} className={t === tab ? RPO_TAB_ACTIVE : RPO_TAB} onClick={() => setTab(t)}>
             {t === "ALL" ? "All" : ERA_LABEL[t]}
           </button>
         ))}

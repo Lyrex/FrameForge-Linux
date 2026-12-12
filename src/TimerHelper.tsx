@@ -6,6 +6,7 @@ import { useWorldState } from "./worldstate";
 import { ensurePermission } from "./lib/notify";
 import { matchesWatch, planetOf } from "./fissureAlerts";
 import type { FissureWatch } from "./types/settings";
+import { pressable } from "./shared/pressable";
 
 export { matchesWatch };
 
@@ -357,7 +358,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
 
   function StarBtn({ id }: { id: string }) {
     return (
-      <button
+      <button aria-label="Pin to Modular Window" aria-pressed={isFav(id)}
         className={isFav(id) ? TH_STAR_FAV : TH_STAR}
         onClick={e => { e.stopPropagation(); onFavoriteToggle(id); }}
         title={isFav(id) ? "Unpin" : "Pin to Modular Window"}
@@ -378,7 +379,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
   }) {
     return (
       <div className={TH_EXP_HEADER}>
-        <div className={TH_EXP_NAME_ROW}>
+        <div className={TH_EXP_NAME_ROW} {...(showChevron && { ...pressable, "aria-expanded": open })}>
           <span className={TH_EXP_NAME}>{name}</span>
           {showChevron && <Chevron open={open} />}
         </div>
@@ -671,11 +672,11 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
             <div className={TH_GROUP_FISSURES}>
               <span>Void Fissures</span>
               <div className={TH_FISSURE_TABS}>
-                <button className={fissureTab === "normal" ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("normal")}>Normal</button>
-                <button className={fissureTab === "hard"   ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("hard")}>Steel Path</button>
-                <button className={fissureTab === "storm"  ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("storm")}>Storms</button>
+                <button aria-pressed={fissureTab === "normal"} className={fissureTab === "normal" ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("normal")}>Normal</button>
+                <button aria-pressed={fissureTab === "hard"} className={fissureTab === "hard"   ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("hard")}>Steel Path</button>
+                <button aria-pressed={fissureTab === "storm"} className={fissureTab === "storm"  ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("storm")}>Storms</button>
               </div>
-              <button className={showWatchForm ? TH_WATCH_BTN_ACTIVE : TH_WATCH_BTN} onClick={() => setShowWatchForm(v => !v)} title="Manage fissure watches">
+              <button aria-label="Manage fissure watches" aria-expanded={showWatchForm} className={showWatchForm ? TH_WATCH_BTN_ACTIVE : TH_WATCH_BTN} onClick={() => setShowWatchForm(v => !v)} title="Manage fissure watches">
                 <svg className={TH_WATCH_SVG} viewBox="0 0 16 16" fill="none"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
               </button>
             </div>
@@ -690,7 +691,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                         {w.missionType !== "Any" && <span className={TH_CHIP_MT}>{w.missionType}</span>}
                         {w.planet && w.planet !== "Any" && <span className={TH_CHIP_MT}>{w.planet}</span>}
                         {w.variant !== "any" && <span className={TH_CHIP_VAR}>{VARIANTS.find(v => v.key === w.variant)?.label}</span>}
-                        <button className={TH_CHIP_DEL} onClick={() => onRemoveWatch(w.id)}>×</button>
+                        <button aria-label="Remove watch" className={TH_CHIP_DEL} onClick={() => onRemoveWatch(w.id)}>×</button>
                       </div>
                     ))}
                   </div>
@@ -700,7 +701,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <span className={TH_FORM_LABEL}>Mode</span>
                     <div className={TH_PILL_GROUP}>
                       {VARIANTS.map(v => (
-                        <button key={v.key} className={wVariant === v.key ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setVariant(v.key)}>{v.label}</button>
+                        <button aria-pressed={wVariant === v.key} key={v.key} className={wVariant === v.key ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setVariant(v.key)}>{v.label}</button>
                       ))}
                     </div>
                   </div>
@@ -708,7 +709,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <span className={TH_FORM_LABEL}>Tier</span>
                     <div className={TH_PILL_GROUP_WRAP}>
                       {TIERS.map(t => (
-                        <button key={t} className={wTier === t ? TH_PILL_ACTIVE : TH_PILL}
+                        <button aria-pressed={wTier === t} key={t} className={wTier === t ? TH_PILL_ACTIVE : TH_PILL}
                           style={wTier === t && TIER_COLOR[t] ? { borderColor: TIER_COLOR[t], color: TIER_COLOR[t] } : undefined}
                           onClick={() => setWTier(t)}>{t}</button>
                       ))}
@@ -718,7 +719,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <span className={TH_FORM_LABEL}>Type</span>
                     <div className={TH_PILL_GROUP_WRAP}>
                       {MISSION_TYPES_BY_VARIANT[wVariant].map(m => (
-                        <button key={m} className={wMission === m ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWMission(m)}>{m}</button>
+                        <button aria-pressed={wMission === m} key={m} className={wMission === m ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWMission(m)}>{m}</button>
                       ))}
                     </div>
                   </div>
@@ -726,9 +727,9 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <div className={TH_FORM_ROW}>
                       <span className={TH_FORM_LABEL}>Planet</span>
                       <div className={TH_PILL_GROUP_WRAP}>
-                        <button className={wPlanet === "Any" ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet("Any")}>Any</button>
+                        <button aria-pressed={wPlanet === "Any"} className={wPlanet === "Any" ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet("Any")}>Any</button>
                         {planets.map(p => (
-                          <button key={p} className={wPlanet === p ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet(p)}>{p}</button>
+                          <button aria-pressed={wPlanet === p} key={p} className={wPlanet === p ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet(p)}>{p}</button>
                         ))}
                       </div>
                     </div>

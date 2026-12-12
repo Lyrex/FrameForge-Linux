@@ -103,7 +103,7 @@ export default function RivenSearch() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="relative px-2 pt-1.5 pb-1 shrink-0">
-        <FoundrySearch
+        <FoundrySearch aria-label="Weapon name"
           placeholder="Weapon name — leave empty to search all…"
           value={weapon}
           onChange={e => setWeapon(e.target.value)}
@@ -144,15 +144,15 @@ export default function RivenSearch() {
         ))}
         <FilterSeparator />
         <FilterLabel>MR</FilterLabel>
-        <input className={RS_NUM} type="number" min={0} max={16} placeholder="min"
+        <input aria-label="Minimum mastery rank" className={RS_NUM} type="number" min={0} max={16} placeholder="min"
                value={masteryMin} onChange={e => setMasteryMin(e.target.value)} />
-        <input className={RS_NUM} type="number" min={0} max={16} placeholder="max"
+        <input aria-label="Maximum mastery rank" className={RS_NUM} type="number" min={0} max={16} placeholder="max"
                value={masteryMax} onChange={e => setMasteryMax(e.target.value)} />
         <FilterSeparator />
         <FilterLabel>Rerolls</FilterLabel>
-        <input className={RS_NUM} type="number" min={0} placeholder="min"
+        <input aria-label="Minimum rerolls" className={RS_NUM} type="number" min={0} placeholder="min"
                value={rerollsMin} onChange={e => setRerollsMin(e.target.value)} />
-        <input className={RS_NUM} type="number" min={0} placeholder="max"
+        <input aria-label="Maximum rerolls" className={RS_NUM} type="number" min={0} placeholder="max"
                value={rerollsMax} onChange={e => setRerollsMax(e.target.value)} />
         <FilterSeparator />
         <FilterChip active={buyoutOnly}

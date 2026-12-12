@@ -118,13 +118,13 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
         <div className="flex [&>button.active+button]:border-l-border/50">
           {RANGES.map(r => (
             <button key={r.label} className={`cursor-pointer border border-border/50 border-r-0 bg-transparent px-1.5 py-0.5 text-10 leading-1.4 text-muted transition-[background,color,border-color] duration-100 first:rounded-l-3 last:mr-1 last:rounded-r-3 last:border-r hover:bg-white/6 hover:text-foreground ${filters.days === r.value ? "active border-accent! border-r! bg-accent/15 text-accent" : ""}`}
-              onClick={() => setFilter({ days: r.value })}>{r.label}</button>
+              aria-pressed={filters.days === r.value} onClick={() => setFilter({ days: r.value })}>{r.label}</button>
           ))}
         </div>
         <div className="flex [&>button.active+button]:border-l-border/50">
           {(["all", ...MISSION_TYPES] as (MissionType | "all")[]).map(t => (
             <button key={t} className={`cursor-pointer border border-border/50 border-r-0 bg-transparent px-1.5 py-0.5 text-10 leading-1.4 text-muted transition-[background,color,border-color] duration-100 first:rounded-l-3 last:mr-1 last:rounded-r-3 last:border-r hover:bg-white/6 hover:text-foreground ${filters.missionType === t ? "active border-accent! border-r! bg-accent/15 text-accent" : ""}`}
-              onClick={() => setFilter({ missionType: t })}>{cap(t)}</button>
+              aria-pressed={filters.missionType === t} onClick={() => setFilter({ missionType: t })}>{cap(t)}</button>
           ))}
         </div>
         <span className="ml-auto text-11 text-muted">{shown.length} of {runs.length} runs</span>
@@ -174,7 +174,7 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
                 <button className="cursor-pointer rounded-3 border border-border/60 bg-white/6 px-2 py-0.5 text-11 text-muted transition-colors duration-100 hover:bg-white/12 hover:text-foreground" onClick={() => setConfirmUid(null)}>Cancel</button>
               </span>
             ) : (
-              <button className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-16 leading-none text-muted transition-colors duration-100 hover:text-danger" title="Delete run" onClick={() => setConfirmUid(run.uid)}>×</button>
+              <button aria-label="Delete run" className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-16 leading-none text-muted transition-colors duration-100 hover:text-danger" title="Delete run" onClick={() => setConfirmUid(run.uid)}>×</button>
             )}
           </div>
         ))}
