@@ -600,7 +600,7 @@ fn recognize_samples(
 }
 
 /// Warframe's UI text colours: the `primary` and `secondary` of every built-in
-/// interface theme, as RGB. Ported from wfinfo-ng's theme table.
+/// interface theme, as RGB. Mirrors WFInfo's ThemeCatalog.cs.
 ///
 /// The game draws interface text in exactly one of these colours, unblended, so
 /// an equality test against the whole set isolates text without having to know
@@ -616,11 +616,16 @@ const UI_TEXT_COLOURS: &[(u8, u8, u8)] = &[
     (140, 38, 92),   (245, 73, 93),   // Nidus
     (20, 41, 29),    (178, 125, 5),   // Orokin
     (9, 78, 106),    (6, 106, 74),    // Tenno
-    (2, 127, 217),   (255, 255, 0),   // High Contrast
+    (102, 176, 255), (255, 255, 0),   // High Contrast
     (255, 255, 255), (232, 213, 93),  // Legacy
     (158, 159, 167), (232, 227, 227), // Equinox
-    (140, 119, 147), (189, 169, 237), // Dark Lotus
+    (140, 119, 147), (200, 169, 237), // Dark Lotus
     (253, 132, 2),   (255, 53, 0),    // Zephyr
+    (200, 100, 200), (255, 215, 0),   // Conquera
+    (25, 35, 60),    (255, 255, 255), // Deadlock
+    (160, 40, 40),   (255, 200, 100), // Lunar Renewal
+    (105, 185, 140), (100, 255, 100), // Pom 2
+    (224, 80, 80),   (240, 144, 144), // Drippy
 ];
 
 /// Isolate interface text: pixels that exactly match a theme text colour become
@@ -756,6 +761,13 @@ mod tesseract_tests {
     /// The mask is what makes Tesseract usable on a game frame, and the word
     /// check is what stops a mask that isolated nothing from being trusted over
     /// the greyscale fallback. Both directions matter, so both are pinned here.
+    #[test]
+    fn the_ui_colour_mask_covers_the_newer_themes() {
+        // Conquera primary (200,100,200), Pom 2 secondary (100,255,100); BGRA.
+        let pixels = [200u8, 100, 200, 255, 100, 255, 100, 255];
+        assert_eq!(ui_text_mask(&pixels), Some(vec![0, 0]));
+    }
+
     #[test]
     fn the_ui_colour_mask_keeps_interface_text_and_drops_artwork() {
         // Two pixels of Zephyr-theme text, one of artwork that is merely close to
