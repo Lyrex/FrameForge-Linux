@@ -6,10 +6,8 @@ import { sanitizeTierKeys, TIER_KEYS, type TierKey } from "../arbitration/arbitr
 import { TAURI_COMMANDS } from "../constants/tauri";
 import type { SettingsFile } from "../types/tauri";
 
-// Without this, applySettings hands back a freshly-allocated array every
-// call even when the values are identical, which changes identity, which
-// re-triggers the save effect in App.tsx, which re-emits settings-updated,
-// which calls applySettings again — an infinite loop.
+// Keeps the current array when a reload carries identical values, so a
+// settings-updated that changed nothing here does not re-render.
 const sameArray = <T,>(left: T[], right: T[]) =>
   left.length === right.length && left.every((value, index) => value === right[index]);
 

@@ -77,7 +77,7 @@ pub struct OcrParams<'a> {
     game_h: u32,
     catalog: &'a [(String, String)],
     capture_info: &'a str,
-    hint_squad_size: Option<usize>,
+    hint_squad_size: Option<log_watcher::SquadHint>,
     player_names: &'a [String],
     own_item: Option<&'a str>,
     /// Where an empty read leaves the captured frame.
@@ -183,6 +183,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let quantities_cache_path = state_dir.join("quantities_cache.json");
     let inventory_state_cache_path = state_dir.join("inventory_state_cache.json");
     let mastery_progress_path = cache_dir.join("mastery-progress-v1.json");
+    let mastery_plan_path = data_dir.join(mastery_progress::PLAN_FILE);
     let wfm_quotes_path = cache_dir.join("wfm-quotes-v1.json");
     let settings_path = config_dir.join("settings.json");
     log_parser::init_watched_log_path(&settings_path);
@@ -270,7 +271,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     // Load unified inventory state cache. All data lives in items: unique_name → CachedItem.
     let initial_state = load_inventory_state_cache(&inventory_state_cache_path);
-    let mastery_progress = mastery_progress::MasteryProgress::load(mastery_progress_path, &initial_state);
+    let mastery_progress = mastery_progress::MasteryProgress::load(mastery_progress_path, mastery_plan_path, &initial_state);
     let initial_quantities = initial_state.stackable_quantities();
     let initial_unique = initial_state.unique_quantities();
     // Mods and arcanes.

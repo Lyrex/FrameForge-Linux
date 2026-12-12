@@ -2,9 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addable, addToPlan, candidates, moved, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, summaryText } from "./plan.ts";
+import { addable, addToPlan, candidates, moveBlock, moved, needsOf, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, strandedBy, summaryText } from "./plan.ts";
 import { DEFAULT_CONTROLS } from "./suggestions.ts";
-import type { MasteryPlan, MasteryTotal, Opportunity, PlanEvaluation } from "../types/mastery.ts";
+import type { MasteryPlan, MasteryTotal, Opportunity, PlanEntry, PlanEvaluation } from "../types/mastery.ts";
 
 const opportunity = (name: string, remaining_mastery: number | null, over: Partial<Opportunity> = {}): Opportunity => ({
   unique_name: `/Lotus/Weapons/Tenno/${name}`, name, category: "Primary", image_name: null, mastery_req: null,
@@ -73,6 +73,38 @@ test("reordering swaps neighbours and stops at the ends", () => {
   assert.deepEqual(moved(["a", "b", "c"], 2, -1), ["a", "c", "b"]);
   assert.deepEqual(moved(["a", "b", "c"], 0, -1), ["a", "b", "c"]);
   assert.deepEqual(moved(["a", "b", "c"], 2, 1), ["a", "b", "c"]);
+});
+
+const entry = (o: Opportunity): PlanEntry => ({ unique_name: o.unique_name, source: null, opportunity: o, completed: false, gain: null, notes: [], allowable: [] });
+
+test("a manual edit may not put a craft before an ingredient it levels first", () => {
+  const bolto = opportunity("Bolto", 1800, { owned: true, action: "level" });
+  const akbolto = opportunity("Akbolto", 3000, { craft: {
+    requirements: [], builds: [], credits: 0, credits_short: 0,
+    level_first: [{ unique_name: bolto.unique_name, name: "Bolto", gain: 1800 }],
+  } });
+  const hek = opportunity("Hek", 3000);
+  const selections = paths([bolto, akbolto, hek]);
+  const needs = needsOf([bolto, akbolto, hek].map(entry));
+
+  assert.equal(moveBlock(selections, 0, 1, needs), "Akbolto levels Bolto first", "ingredient down past its consumer");
+  assert.equal(moveBlock(selections, 1, -1, needs), "Akbolto levels Bolto first", "consumer up past its ingredient");
+  assert.equal(moveBlock(selections, 2, -1, needs), null, "an unrelated row moves freely");
+  assert.equal(moveBlock(selections, 0, -1, needs), null, "the top has nowhere to go");
+  assert.equal(moveBlock(selections, 1, 1, needs), null);
+  assert.equal(moveBlock(selections, 1, -1, needsOf(null)), null, "no evaluation, no constraint");
+});
+
+test("removing an ingredient reports the consumers it would strand", () => {
+  const bolto = opportunity("Bolto", 1800, { owned: true, action: "level" });
+  const akbolto = opportunity("Akbolto", 3000, { craft: {
+    requirements: [], builds: [], credits: 0, credits_short: 0,
+    level_first: [{ unique_name: bolto.unique_name, name: "Bolto", gain: 1800 }],
+  } });
+  const selections = paths([bolto, akbolto]);
+  const needs = needsOf([bolto, akbolto].map(entry));
+  assert.deepEqual(strandedBy(selections, 0, needs), [akbolto.unique_name]);
+  assert.deepEqual(strandedBy(selections, 1, needs), [], "a consumer can leave on its own");
 });
 
 test("Intrinsic targets stay fixed until a selection is removed or regenerated", () => {

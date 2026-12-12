@@ -29,6 +29,7 @@ pub(crate) async fn factory_reset(app: tauri::AppHandle, state: State<'_, AppSta
     }
     // Delete user state that isn't the DB.
     let _ = std::fs::remove_file(data_dir.join("auction_ids.json"));
+    let _ = std::fs::remove_file(data_dir.join(crate::mastery_progress::PLAN_FILE));
     // Wipe the entire cache tree — everything in it refetches on next launch.
     let _ = std::fs::remove_dir_all(cache_dir);
 
@@ -82,15 +83,18 @@ fn merge_settings(path: &std::path::Path, apply: impl FnOnce(&mut serde_json::Ma
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn save_settings(app: tauri::AppHandle, state: State<AppState>, json: String) -> Result<(), String> {
-    // Merge over existing file so window geometry fields are never erased
-    let new_vals: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-    merge_settings(&state.settings_path, |existing| {
+    merge_patch(&state.settings_path, &json)?;
+    app.emit(events::SETTINGS_UPDATED, ()).ok();
+    Ok(())
+}
+
+fn merge_patch(path: &std::path::Path, json: &str) -> Result<(), String> {
+    let new_vals: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    merge_settings(path, |existing| {
         if let serde_json::Value::Object(new_map) = new_vals {
             for (k, v) in new_map { existing.insert(k, v); }
         }
-    })?;
-    app.emit(events::SETTINGS_UPDATED, ()).ok();
-    Ok(())
+    })
 }
 
 pub(crate) const WINDOW_STATE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -285,7 +289,7 @@ pub(crate) fn restore_window_state(app: &tauri::AppHandle, window: &tauri::Webvi
 
 #[cfg(test)]
 mod settings_merge_tests {
-    use super::{merge_settings, read_settings_map};
+    use super::{merge_patch, merge_settings, read_settings_map};
     use std::path::PathBuf;
 
     /// Each test gets its own file so they can run in parallel.
@@ -341,6 +345,25 @@ mod settings_merge_tests {
         assert_eq!(map["tracked"], serde_json::json!(["a"]));
         assert_eq!(map["favorites"], serde_json::json!(["b"]));
         assert_eq!(map["windowX"], serde_json::json!(42));
+    }
+
+    /// Two windows each save only the key they changed; whichever lands
+    /// second must not drop the other's.
+    #[test]
+    fn patches_to_different_keys_keep_both_in_either_order() {
+        for (name, first, second) in [
+            ("patch-order-ab", r#"{"favorites":["b"]}"#, r#"{"textScale":1.5}"#),
+            ("patch-order-ba", r#"{"textScale":1.5}"#, r#"{"favorites":["b"]}"#),
+        ] {
+            let path = scratch(name);
+            std::fs::write(&path, r#"{"favorites":["a"],"textScale":1,"windowX":5}"#).expect("scratch file is writable");
+            merge_patch(&path, first).expect("first patch merges");
+            merge_patch(&path, second).expect("second patch merges");
+            let map = read_settings_map(&path).expect("file parses");
+            assert_eq!(map["favorites"], serde_json::json!(["b"]), "{name}");
+            assert_eq!(map["textScale"], serde_json::json!(1.5), "{name}");
+            assert_eq!(map["windowX"], serde_json::json!(5), "{name}");
+        }
     }
 
     /// The window-state writer and save_settings on the command thread both
