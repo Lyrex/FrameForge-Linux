@@ -3,7 +3,7 @@
 //! The game stores a rolled stat as a 30-bit integer; the visible value depends
 //! on the weapon's disposition, how many buffs and curses the riven carries and
 //! its current rank. This is a port of calamity-inc/warframe-riven-info's
-//! RivenParser.js, whose base caps come from that repo's riven_tags.json.
+//! RivenParser.js. The base caps are the Public Export's riven `upgradeEntries`.
 //!
 //! Buff:  baseCap × (1.5 × omega × 10) × 1.25^numCurses × lerp(0.9,1.1,frac) × buffAtten[numBuffs] × (rank+1)
 //! Curse: −baseCap × (1.5 × omega × 10) × lerp(0.9,1.1,frac) × curseAtten[numBuffs] × buffAtten[numCurses] × (rank+1)
@@ -57,6 +57,9 @@ pub struct StatDef {
     /// the stat cannot roll on that weapon type.
     caps: [Option<f64>; 5],
     pub analyzer: AnalyzerName,
+    /// Mirrors the export's `reverseValueSymbol`. The card prints this stat with
+    /// the sign opposite to what the formula gives, so its curse reads negative.
+    reverse: bool,
 }
 
 impl StatDef {
@@ -71,7 +74,11 @@ const fn c(v: f64) -> Option<f64> {
 }
 
 const fn def(label: &'static str, unit: Unit, caps: [Option<f64>; 5], analyzer: AnalyzerName) -> StatDef {
-    StatDef { label, unit, caps, analyzer }
+    StatDef { label, unit, caps, analyzer, reverse: false }
+}
+
+const fn reversed(d: StatDef) -> StatDef {
+    StatDef { reverse: true, ..d }
 }
 
 use AnalyzerName::{Fixed, PerCategory, Unmapped};
@@ -87,12 +94,17 @@ pub static RIVEN_STATS: &[(&str, StatDef)] = &[
     ("WeaponMeleeFinisherDamageMod",     def("Finisher Damage",      Percent,    [N, c(0.0133),   N, N, N], Unmapped)),
     ("WeaponMeleeComboInitialBonusMod",  def("Initial Combo",        Flat,       [N, c(0.27224),  N, N, N], Fixed("Initial Combo"))),
     ("WeaponMeleeComboBonusOnHitMod",    def("Combo Count Chance",   Percent,    [N, c(0.00653),  N, N, N], Fixed("Combo Count Chance"))),
-    ("WeaponMeleeComboPointsOnHitMod",   def("Combo Count Chance",   Percent,    [N, c(-0.01165), N, N, N], Fixed("Combo Count Chance"))),
+    ("WeaponMeleeComboPointsOnHitMod",   reversed(def("Combo Count Chance", Percent, [N, c(-0.01165), N, N, N], Fixed("Combo Count Chance")))),
     ("SlideAttackCritChanceMod",         def("Slide Crit Chance",    Percent,    [N, c(0.013334), N, N, N], Fixed("Slide Critical Chance"))),
     ("ComboDurationMod",                 def("Combo Duration",       Seconds,    [N, c(0.09),     N, N, N], Unmapped)),
     ("WeaponMeleeFactionDamageCorpus",   def("Damage to Corpus",     Multiplier, [N, c(0.005),    N, N, N], Fixed("Damage to Corpus"))),
     ("WeaponMeleeFactionDamageGrineer",  def("Damage to Grineer",    Multiplier, [N, c(0.005),    N, N, N], Fixed("Damage to Grineer"))),
     ("WeaponMeleeFactionDamageInfested", def("Damage to Infested",   Multiplier, [N, c(0.005),    N, N, N], Fixed("Damage to Infested"))),
+    ("WeaponMeleeHeavyAttackDamageMod",  def("Melee Damage on Heavy Attack", Percent, [N, c(0.0133), N, N, N], Unmapped)),
+    ("WeaponMeleeHeavyAttackChargeMod",  def("Heavy Attack Wind Up Speed",   Percent, [N, c(0.0133), N, N, N], Unmapped)),
+    // The export's text gives Parry Angle no unit. No card has been seen to confirm it.
+    ("WeaponMeleeParryAngleMod",         def("Parry Angle",                  Metres,  [N, c(0.009),  N, N, N], Unmapped)),
+    ("WeaponMeleeSlamDamageMod",         def("Slam Attack Damage",           Percent, [N, c(0.0133), N, N, N], Unmapped)),
     // Ranged only.
     ("WeaponDamageAmountMod",    def("Damage",            Percent, [c(0.0111),   N, c(0.0244),    c(0.018333),  c(0.0183)],   Fixed("Base Damage"))),
     ("WeaponFireIterationsMod",  def("Multishot",         Percent, [c(0.0067),   N, c(0.0133),    c(0.01),      c(0.0133)],   Fixed("Multishot"))),
@@ -100,12 +112,16 @@ pub static RIVEN_STATS: &[(&str, StatDef)] = &[
     ("WeaponClipMaxMod",         def("Magazine Capacity", Percent, [c(0.0067),   N, c(0.005555),  c(0.005555),  c(0.005555)], Fixed("Magazine Size"))),
     ("WeaponReloadSpeedMod",     def("Reload Speed",      Percent, [c(0.0111),   N, c(0.005555),  c(0.005555),  c(0.005555)], Fixed("Reload Speed"))),
     ("WeaponProjectileSpeedMod", def("Projectile Speed",  Percent, [N,           N, c(0.01),      c(0.01),      c(0.01)],     Fixed("Projectile Flight Speed"))),
-    ("WeaponZoomFovMod",         def("Zoom",              Percent, [c(0.006666), N, c(0.0089),    c(0.006666),  N],           Fixed("Zoom"))),
+    ("WeaponZoomFovMod",         def("Zoom",              Percent, [c(0.006666), N, c(0.0089),    c(0.006666),  c(0.004666)], Fixed("Zoom"))),
     ("WeaponPunctureDepthMod",   def("Punch Through",     Metres,  [c(0.03),     N, c(0.03),      c(0.03),      c(0.03)],     Fixed("Punch Through"))),
     ("WeaponRecoilReductionMod", def("Recoil",            Percent, [c(-0.01),    N, c(-0.01),     c(-0.01),     c(-0.01)],    Fixed("Recoil"))),
     ("WeaponFactionDamageCorpus",   def("Damage to Corpus",   Multiplier, [c(0.005), N, c(0.005), c(0.005), c(0.005)], Fixed("Damage to Corpus"))),
     ("WeaponFactionDamageGrineer",  def("Damage to Grineer",  Multiplier, [c(0.005), N, c(0.005), c(0.005), c(0.005)], Fixed("Damage to Grineer"))),
-    ("WeaponFactionDamageInfested", def("Damage to Infested", Multiplier, [N,        N, c(0.005), c(0.005), c(0.005)], Fixed("Damage to Infested"))),
+    ("WeaponFactionDamageInfested", def("Damage to Infested", Multiplier, [c(0.005), N, c(0.005), c(0.005), c(0.005)], Fixed("Damage to Infested"))),
+    ("WeaponWeakpointDamage",         def("Weak Point Damage",          Percent, [c(0.025),  N, c(0.025),  c(0.025),  c(0.025)],  Unmapped)),
+    ("WeaponWeakpointCriticalChance", def("Weak Point Critical Chance", Percent, [c(0.0275), N, c(0.0275), c(0.0275), c(0.0275)], Unmapped)),
+    ("WeaponAmmoEfficiency",          def("Ammo Efficiency",            Percent, [c(-0.005), N, c(-0.005), c(-0.005), c(-0.005)], Unmapped)),
+    ("WeaponMagazineReloadHolstered", def("Magazine Reloaded/s when Holstered", Percent, [N, N, c(0.01), c(0.01), c(0.01)], Unmapped)),
     // Every weapon.
     ("WeaponCritChanceMod",          def("Critical Chance",     Percent, [c(0.0111),  c(0.02),    c(0.016666), c(0.016666), c(0.01)],     Fixed("Critical Chance"))),
     ("WeaponCritDamageMod",          def("Critical Damage",     Percent, [c(0.0089),  c(0.01),    c(0.01),     c(0.013333), c(0.01)],     Fixed("Critical Damage"))),
@@ -119,6 +135,16 @@ pub static RIVEN_STATS: &[(&str, StatDef)] = &[
     ("WeaponFireRateMod",            def("Fire Rate / Atk Spd", Percent, [c(0.00667), c(0.0061),  c(0.0083),   c(0.00667),  c(0.01)],     PerCategory { melee: "Attack Speed", ranged: "Fire Rate" })),
     ("WeaponProcTimeMod",            def("Status Duration",     Percent, [c(0.01111), c(0.01111), c(0.01111),  c(0.01111),  c(0.01111)],  Fixed("Status Duration"))),
     ("WeaponStunChanceMod",          def("Status Chance",       Percent, [c(0.0067),  c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Fixed("Status Chance"))),
+    ("WeaponStatusDamage",           def("Status Damage",       Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponGasDamageMod",           def("Gas",                 Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponCorrosiveDamageMod",     def("Corrosive",           Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponViralDamageMod",         def("Viral",               Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponRadiationDamageMod",     def("Radiation",           Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponBlastDamageMod",         def("Blast",               Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponMagneticDamageMod",      def("Magnetic",            Percent, [c(0.01),    c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Unmapped)),
+    ("WeaponFactionDamageOrokin",    def("Damage to Orokin",    Multiplier, [c(0.005), c(0.005), c(0.005),  c(0.005),    c(0.005)],    Unmapped)),
+    ("WeaponFactionDamageTechrot",   def("Damage to Techrot",   Multiplier, [c(0.005), c(0.005), c(0.005),  c(0.005),    c(0.005)],    Unmapped)),
+    ("WeaponFactionDamageScaldra",   def("Damage to Scaldra",   Multiplier, [c(0.005), c(0.005), c(0.005),  c(0.005),    c(0.005)],    Unmapped)),
 ];
 
 pub fn stat_def(tag: &str) -> Option<&'static StatDef> {
@@ -205,8 +231,8 @@ pub struct RollContext<'a> {
 /// A tag with no cap for this weapon type has no scale, so the roll position
 /// itself stands in for the value — which is what the game screen shows.
 fn value_at(tag: &str, positive: bool, ctx: RollContext, roll: f64) -> f64 {
-    let cap = stat_def(tag).and_then(|d| d.cap(riven_type(ctx.category)));
-    let Some(base_cap) = cap else {
+    let def = stat_def(tag);
+    let Some(base_cap) = def.and_then(|d| d.cap(riven_type(ctx.category))) else {
         let frac = (roll - 0.9) / 0.2;
         return if positive { frac } else { -frac };
     };
@@ -217,21 +243,29 @@ fn value_at(tag: &str, positive: bool, ctx: RollContext, roll: f64) -> f64 {
     let nc = ctx.num_curses.min(BUFF_ATTEN.len() - 1);
     let rank = f64::from(ctx.rank) + 1.0;
 
-    if positive {
+    let value = if positive {
         base_cap * atten * 1.25_f64.powi(ctx.num_curses as i32) * roll * BUFF_ATTEN[nb] * rank
     } else {
         -(base_cap * atten * roll * CURSE_ATTEN[nb] * BUFF_ATTEN[nc] * rank)
-    }
+    };
+    if def.is_some_and(|d| d.reverse) { -value } else { value }
+}
+
+/// Rounds `v` to `decimals` places and drops trailing zeros, as the card does.
+fn trimmed(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn format_value(unit: Unit, v: f64) -> String {
     // Negative values already carry their sign.
     let sign = if v >= 0.0 { "+" } else { "" };
     match unit {
-        Unit::Percent => format!("{sign}{:.1}%", v * 100.0),
-        Unit::Multiplier => format!("x{:.2}", 1.0 + v),
-        Unit::Metres => format!("{sign}{v:.1}m"),
-        Unit::Seconds => format!("{sign}{v:.1}s"),
+        Unit::Percent => format!("{sign}{}%", trimmed(v * 100.0, 1)),
+        Unit::Multiplier => format!("x{}", trimmed(1.0 + v, 2)),
+        // The card prints Punch Through and Range without a unit.
+        Unit::Metres => format!("{sign}{}", trimmed(v, 1)),
+        Unit::Seconds => format!("{sign}{}s", trimmed(v, 1)),
         Unit::Flat => format!("{sign}{}", v.round() as i64),
     }
 }
@@ -285,16 +319,32 @@ mod tests {
     /// an analyzer name — never left to fall through unnoticed.
     const UNMAPPED: &[&str] = &["WeaponMeleeFinisherDamageMod", "ComboDurationMod"];
 
+    /// The riven tags Riven Splicing (Update 44) added to the Public Export. The
+    /// analyzer has no stat for any of them.
+    const SPLICED: &[&str] = &[
+        "WeaponWeakpointDamage", "WeaponWeakpointCriticalChance", "WeaponAmmoEfficiency",
+        "WeaponMagazineReloadHolstered", "WeaponStatusDamage",
+        "WeaponGasDamageMod", "WeaponCorrosiveDamageMod", "WeaponViralDamageMod",
+        "WeaponRadiationDamageMod", "WeaponBlastDamageMod", "WeaponMagneticDamageMod",
+        "WeaponFactionDamageOrokin", "WeaponFactionDamageTechrot", "WeaponFactionDamageScaldra",
+        "WeaponMeleeHeavyAttackDamageMod", "WeaponMeleeHeavyAttackChargeMod",
+        "WeaponMeleeParryAngleMod", "WeaponMeleeSlamDamageMod",
+    ];
+
+    fn listed_unmapped(tag: &str) -> bool {
+        UNMAPPED.contains(&tag) || SPLICED.contains(&tag)
+    }
+
     #[test]
     fn every_stat_tag_either_maps_to_an_analyzer_stat_or_is_listed_as_unmapped() {
         for (tag, def) in RIVEN_STATS {
             match def.analyzer {
                 AnalyzerName::Unmapped => assert!(
-                    UNMAPPED.contains(tag),
+                    listed_unmapped(tag),
                     "{tag} is unmapped but not listed as such"
                 ),
                 AnalyzerName::Fixed(name) => {
-                    assert!(!UNMAPPED.contains(tag), "{tag} is both mapped and listed unmapped");
+                    assert!(!listed_unmapped(tag), "{tag} is both mapped and listed unmapped");
                     assert!(ALL_STATS.contains(&name), "{tag} maps to unknown analyzer stat {name}");
                 }
                 AnalyzerName::PerCategory { melee, ranged } => {
@@ -354,7 +404,7 @@ mod tests {
         assert!((s.value - 0.5).abs() < 1e-8, "value {}", s.value);
         assert!(s.min.abs() < 1e-9, "min {}", s.min);
         assert!((s.max - 1.0).abs() < 1e-9, "max {}", s.max);
-        assert_eq!(s.display, "+50.0%");
+        assert_eq!(s.display, "+50%");
         // The label and analyzer name still come from the tag.
         assert_eq!(s.label, "Range");
         assert_eq!(s.analyzer_name, Some("Range"));
@@ -366,6 +416,48 @@ mod tests {
         let s = evaluate("WeaponFactionDamageGrineer", 0x3FFF_FFFF, true, ctx);
         // 0.005 × 15 × 1.1 × 0.66 × 1 = 0.05445.
         assert_eq!(s.display, "x1.05");
+    }
+
+    #[test]
+    fn values_print_as_the_riven_card_prints_them() {
+        assert_eq!(format_value(Percent, 0.72), "+72%");
+        assert_eq!(format_value(Percent, 0.725), "+72.5%");
+        assert_eq!(format_value(Percent, -0.30), "-30%");
+        assert_eq!(format_value(Multiplier, 0.3), "x1.3");
+        assert_eq!(format_value(Multiplier, -0.19), "x0.81");
+        assert_eq!(format_value(Metres, 1.7), "+1.7");
+        assert_eq!(format_value(Metres, 2.0), "+2");
+        assert_eq!(format_value(Seconds, 4.5), "+4.5s");
+        assert_eq!(format_value(Flat, 10.0), "+10");
+    }
+
+    #[test]
+    fn chance_to_gain_combo_count_prints_its_curse_with_a_minus() {
+        // The export gives it a negative value and `reverseValueSymbol`. A card
+        // reads "-39.5% Chance to Gain Combo Count".
+        let ctx = RollContext { category: "Melee", disposition: 1.0, num_buffs: 2, num_curses: 1, rank: 8 };
+        let s = evaluate("WeaponMeleeComboPointsOnHitMod", 0x1FFF_FFFF, false, ctx);
+        // 0.01165 × 15 × 1.0 × 0.33 × 1 × 9.
+        assert_eq!(s.display, "-51.9%");
+        assert_eq!(s.min_display, "-46.7%");
+        assert_eq!(s.max_display, "-57.1%");
+        assert!(s.value < 0.0, "value {}", s.value);
+    }
+
+    #[test]
+    fn shotgun_zoom_and_archgun_infested_damage_scale_by_their_caps() {
+        let ctx = |category| RollContext { category, disposition: 1.0, num_buffs: 2, num_curses: 0, rank: 8 };
+        // 0.004666 × 15 × 1.1 × 0.66 × 9.
+        assert_eq!(evaluate("WeaponZoomFovMod", 0x3FFF_FFFF, true, ctx("Shotgun")).display, "+45.7%");
+        // 0.005 × 15 × 1.1 × 0.66 × 9 = 0.49005.
+        assert_eq!(evaluate("WeaponFactionDamageInfested", 0x3FFF_FFFF, true, ctx("Arch-gun")).display, "x1.49");
+    }
+
+    #[test]
+    fn every_spliced_tag_is_a_known_stat() {
+        for tag in SPLICED {
+            assert!(stat_def(tag).is_some(), "{tag} is not in the stat table");
+        }
     }
 
     #[test]
