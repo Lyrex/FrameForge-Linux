@@ -317,6 +317,10 @@ impl BodyStore for DiskStore {
     }
 }
 
+pub(crate) fn source_names() -> Vec<String> {
+    source_specs().into_iter().map(|s| s.name).collect()
+}
+
 /// A conditional GET, injected so the resolution table below can be tested
 /// without a network.
 type FetchFn<'a> = dyn Fn(&str, Option<&str>) -> Result<Fetched<String>, String> + Sync + 'a;
@@ -490,7 +494,23 @@ fn fetch_items_with(
         failed,
         "catalogue sources probed"
     );
-    if unchanged == probes.len() {
+    // A failed source rebuilds from what the last build had, so it only forces a
+    // rebuild when that input would differ. Otherwise an optional source that is
+    // down would rebuild the whole catalogue on every refresh.
+    let same_input = |spec: &SourceSpec| {
+        let stored = store.read(&spec.name).and_then(|b| serde_json::from_str::<serde::de::IgnoredAny>(&b).ok()).is_some();
+        match (stored, prev.contains_key(&spec.name)) {
+            (true, true) => true,
+            (false, false) => !spec.required,
+            _ => false,
+        }
+    };
+    let settled = specs.iter().zip(&probes).all(|(spec, probe)| match probe {
+        Probe::Unchanged => true,
+        Probe::Failed(_) => same_input(spec),
+        Probe::Body(..) => false,
+    });
+    if settled {
         return Ok(Fetched::NotModified);
     }
 
@@ -2254,6 +2274,63 @@ mod tests {
 
         assert!(out.json.is_none());
         assert!(out.etag.is_none());
+    }
+
+    fn last_build(missing: Option<&str>) -> (MemStore, String) {
+        let store = MemStore::default();
+        let mut etags = BTreeMap::new();
+        for spec in source_specs().iter().filter(|s| Some(s.name.as_str()) != missing) {
+            store.write(&spec.name, "[]");
+            etags.insert(spec.name.clone(), "tag".to_string());
+        }
+        (store, serde_json::to_string(&etags).expect("serializes"))
+    }
+
+    fn optional_source() -> SourceSpec {
+        source_specs().into_iter().find(|s| !s.required).expect("at least one optional source")
+    }
+
+    fn outage<'a>(fresh: Option<&'a str>) -> impl Fn(&str, Option<&str>) -> Result<Fetched<String>, String> + Sync + 'a {
+        let down = optional_source().urls;
+        let fresh_urls: Vec<String> = source_specs().into_iter().filter(|s| Some(s.name.as_str()) == fresh).flat_map(|s| s.urls).collect();
+        move |url: &str, _: Option<&str>| {
+            if down.iter().any(|u| u == url) {
+                Err("timed out".into())
+            } else if fresh_urls.iter().any(|u| u == url) {
+                Ok(Fetched::New(r#"[{"name": "Serration", "uniqueName": "/Lotus/Upgrades/Mods/Rifle/WeaponDamageAmountMod", "category": "Mods"}]"#.into(), Some("new".into())))
+            } else {
+                Ok(Fetched::NotModified)
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_optional_source_with_a_stored_body_is_not_modified() {
+        let (store, etags) = last_build(None);
+        let out = fetch_items_with(Some(&etags), false, &outage(None), &store).expect("builds");
+        assert!(matches!(out, Fetched::NotModified));
+    }
+
+    #[test]
+    fn a_failed_optional_source_the_last_build_also_went_without_is_not_modified() {
+        let (store, etags) = last_build(Some(&optional_source().name));
+        let out = fetch_items_with(Some(&etags), false, &outage(None), &store).expect("builds");
+        assert!(matches!(out, Fetched::NotModified));
+    }
+
+    #[test]
+    fn a_failed_source_whose_stored_body_is_gone_is_not_unchanged() {
+        let (store, etags) = last_build(None);
+        store.0.lock().expect("no test panics while holding this").remove(&optional_source().name);
+        let out = fetch_items_with(Some(&etags), false, &outage(None), &store);
+        assert!(!matches!(out, Ok(Fetched::NotModified)));
+    }
+
+    #[test]
+    fn a_new_body_rebuilds_while_another_source_is_failing() {
+        let (store, etags) = last_build(None);
+        let out = fetch_items_with(Some(&etags), false, &outage(Some("Mods")), &store).expect("builds");
+        assert!(matches!(out, Fetched::New(..)));
     }
 
     // ── NameResolver: components are named by uniqueName lookup, never by path ─

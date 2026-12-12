@@ -88,6 +88,10 @@ pub struct OcrParams<'a> {
 
 #[tauri::command]
 async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    launch_monitor(&app, &state)
+}
+
+pub(crate) fn launch_monitor(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
     let Some(run) = monitor::begin_monitor_run(&state.monitor_active, &state.monitor_generation) else {
         return Ok(()); // already running
     };
@@ -172,6 +176,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         info!("FRAMEFORGE_ROOT: keeping all files under {}", root.display());
     }
     let paths::Roots { config: config_dir, data: data_dir, cache: cache_dir, state: state_dir } = &roots;
+    paths::sweep_retired_caches(cache_dir, catalogue::CATALOGUE_CACHE, &wfcd::source_names());
 
     let db_path = data_dir.join("data.db");
     let quantities_cache_path = state_dir.join("quantities_cache.json");
@@ -290,6 +295,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     info!(elapsed_ms = logging::since_start_ms(), "startup: state seeded");
+
+    let mut context = tauri::generate_context!();
+    if let Some(root) = paths::root() {
+        // On Linux and Windows every webview, the frontend's included, stores its data here.
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+                tauri::utils::config::AppDirectoryOverrides {
+                    local_data: Some(paths::webview_dir(root)),
+                    ..Default::default()
+                },
+            ));
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -646,6 +663,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .run(tauri::generate_context!())?;
+        .run(context)?;
     Ok(())
 }

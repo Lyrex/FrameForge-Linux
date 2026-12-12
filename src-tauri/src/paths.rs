@@ -63,6 +63,14 @@ pub fn factory_reset_marker() -> PathBuf {
     }
 }
 
+/// Made absolute because Tauri resolves a relative directory override against
+/// the binary's directory, while `FRAMEFORGE_ROOT` is relative to the cwd.
+pub fn webview_dir(root: &Path) -> PathBuf {
+    std::path::absolute(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .join("webview")
+}
+
 /// Fails if a root has already been chosen, which is why tests share one.
 #[cfg(test)]
 pub fn set_root_override(root: PathBuf) -> Result<(), PathBuf> {
@@ -173,9 +181,10 @@ fn legacy_root() -> PathBuf {
     }
 }
 
-/// Caches the old layout kept beside the user's real files. These caches are
-/// deleted rather than moved. Each one refills itself on the next fetch.
-const LEGACY_CACHE_FILES: &[&str] = &[
+/// No build reads these caches any more. Early builds also wrote them into the
+/// new cache directory, so the sweep removes them there as well as from the old
+/// layout.
+const RETIRED_CACHE_FILES: &[&str] = &[
     "items_cache.json",
     "recipes_cache.json",
     "relic_drops_cache.json",
@@ -183,7 +192,6 @@ const LEGACY_CACHE_FILES: &[&str] = &[
     "wfm_top_cache.json",
     "syndicate_catalog.json",
     "relics_run_prices.json",
-    "scan_log.txt",       // regenerated on every session; no value in keeping the old copy
 ];
 
 const LEGACY_CACHE_DIRS: &[&str] = &["img_cache", "ocr_models"];
@@ -231,7 +239,9 @@ fn migrate_into(old: &Path, config: &Path, data: &Path, state: &Path) {
     carry("inventory_changes.txt", state.join("inventory_changes.txt"));
     complete &= move_db(old, data);
 
-    for name in LEGACY_CACHE_FILES {
+    // Each of these refills itself on the next fetch, and scan_log.txt is
+    // rewritten every session, so the migration deletes them.
+    for name in RETIRED_CACHE_FILES.iter().chain(&["scan_log.txt"]) {
         let _ = fs::remove_file(old.join(name));
     }
     for name in LEGACY_CACHE_DIRS {
@@ -259,6 +269,37 @@ fn retire_legacy_dir(old: &Path) {
     match fs::rename(old, &target) {
         Ok(()) => info!("renamed {} to {}", old.display(), target.display()),
         Err(e) => warn!("cannot rename {} to {}: {e}", old.display(), target.display()),
+    }
+}
+
+/// Deletes what earlier builds left in the cache directory. The scanned
+/// quantities share this directory and only a game scan can rebuild them, so
+/// files are matched by exact name and anything unrecognised stays.
+pub(crate) fn sweep_retired_caches(cache: &Path, catalogue: &str, sources: &[String]) {
+    let old_catalogue = |name: &str| {
+        name != catalogue
+            && name.strip_prefix("catalogue-v").and_then(|n| n.strip_suffix(".json"))
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let files = |dir: &Path| -> Vec<(PathBuf, String)> {
+        let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| (e.path(), e.file_name().to_string_lossy().into_owned()))
+            .collect()
+    };
+    let stale = files(cache)
+        .into_iter()
+        .filter(|(_, name)| old_catalogue(name) || RETIRED_CACHE_FILES.contains(&name.as_str()))
+        .chain(files(&cache.join("catalogue")).into_iter().filter(|(path, _)| {
+            !path.file_stem().is_some_and(|stem| sources.iter().any(|s| stem == s.as_str()))
+        }));
+    for (path, _) in stale {
+        match fs::remove_file(&path) {
+            Ok(()) => info!("removed retired cache {}", path.display()),
+            Err(e) => warn!("cannot remove retired cache {}: {e}", path.display()),
+        }
     }
 }
 
@@ -347,6 +388,19 @@ mod tests {
         fs::create_dir(&tag).unwrap();
         touch_cache_tag(&cache);
         assert!(tag.is_dir());
+    }
+
+    #[test]
+    fn webview_dir_is_absolute_under_the_root() {
+        assert_eq!(
+            webview_dir(Path::new("/srv/ff")),
+            PathBuf::from("/srv/ff/webview")
+        );
+        let relative = webview_dir(Path::new("tmp/ff"));
+        assert_eq!(
+            relative,
+            std::env::current_dir().unwrap().join("tmp/ff/webview")
+        );
     }
 
     #[test]
@@ -612,5 +666,43 @@ mod tests {
 
         assert!(dir.join("old.migrated").is_dir());
         assert!(dir.join("old.migrated.1").is_dir());
+    }
+
+    #[test]
+    fn sweep_drops_old_catalogues_and_retired_caches_only() {
+        let cache = scratch("sweep").join("cache");
+        let current = crate::catalogue::CATALOGUE_CACHE;
+        for name in ["catalogue-v1.json", "catalogue-v7.json", current, "quantities_cache.json", "catalogue-vx.json"]
+            .iter()
+            .chain(RETIRED_CACHE_FILES)
+        {
+            write(cache.join(name), "{}");
+        }
+
+        sweep_retired_caches(&cache, current, &[]);
+
+        assert!(!cache.join("catalogue-v1.json").exists());
+        assert!(!cache.join("catalogue-v7.json").exists());
+        assert!(RETIRED_CACHE_FILES.iter().all(|name| !cache.join(name).exists()));
+        assert!(cache.join(current).exists());
+        assert!(cache.join("quantities_cache.json").exists());
+        assert!(cache.join("catalogue-vx.json").exists());
+    }
+
+    #[test]
+    fn sweep_drops_bodies_of_sources_no_longer_fetched() {
+        let cache = scratch("sweep-sources").join("cache");
+        let bodies = cache.join("catalogue");
+        fs::create_dir_all(&bodies).unwrap();
+        let sources = crate::wfcd::source_names();
+        for name in &sources {
+            write(bodies.join(format!("{name}.json")), "[]");
+        }
+        write(bodies.join("Retired.json"), "[]");
+
+        sweep_retired_caches(&cache, crate::catalogue::CATALOGUE_CACHE, &sources);
+
+        assert!(!bodies.join("Retired.json").exists());
+        assert!(sources.iter().all(|name| bodies.join(format!("{name}.json")).exists()));
     }
 }
