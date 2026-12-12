@@ -87,9 +87,8 @@ fn base_name(relic: &str) -> &str {
 const STATE_LIMIT: usize = 1 << 12;
 
 impl Relics {
-    /// `tables` is keyed by relic `unique_name`, and harmlessly by display
-    /// name as well. `names` maps a relic `unique_name` to what the game
-    /// calls it.
+    /// `tables` is keyed by relic `unique_name`. `names` maps a relic
+    /// `unique_name` to what the game calls it.
     pub(crate) fn new(stock: &HashMap<String, i64>, tables: &HashMap<String, Vec<RelicReward>>, names: &HashMap<String, String>) -> Self {
         let parts = tables.values().flatten()
             .filter(|r| !r.unique_name.is_empty())
@@ -99,7 +98,7 @@ impl Relics {
         for (key, table) in tables {
             // A key without a display name would show as a raw path, so it is
             // left out.
-            let Some(name) = names.get(key).map(String::as_str).or_else(|| (!key.starts_with('/')).then_some(key.as_str())) else { continue };
+            let Some(name) = names.get(key) else { continue };
             for reward in table.iter().filter(|r| !r.unique_name.is_empty()) {
                 dropped_by.entry(reward.unique_name.clone()).or_default().insert(base_name(name).to_string());
             }
@@ -337,7 +336,7 @@ mod tests {
         assert_eq!((lith.name.as_str(), lith.count), ("Lith A1 Intact", 1));
         // The Neo has no display name in the test catalogue, so it stays out. The Lith reads once for both refinements.
         assert_eq!(route.parts.iter().map(|p| p.dropped_by.clone()).collect::<Vec<_>>(), [vec!["Lith A1".to_string()], vec![]]);
-        let both = Relics::new(&stock(&[]), &self::tables(&[(LITH_INTACT, &[(BARREL, 25.33)]), (LITH_RADIANT, &[(BARREL, 10.0)]), ("Meso H2 Radiant", &[(BARREL, 2.0)])]), &names());
+        let both = Relics::new(&stock(&[]), &self::tables(&[(LITH_INTACT, &[(BARREL, 25.33)]), (LITH_RADIANT, &[(BARREL, 10.0)]), (MESO_INTACT, &[(BARREL, 2.0)])]), &names());
         assert_eq!(both.route(&plan(&[(BARREL, 1)])).expect("relic parts short").parts[0].dropped_by, ["Lith A1", "Meso H2"]);
         assert!((lith.chance.expect("table carries chances") - 0.2533).abs() < 1e-12);
         assert!(one.route(&plan(&[(FERRITE, 500)])).is_none());

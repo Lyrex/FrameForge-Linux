@@ -774,6 +774,56 @@ fn merge_clusters_to_cap(mut clusters: Vec<(Vec<String>, f32)>, cap: usize) -> V
 
 // ─── Matching helpers (standalone fns — no closure capture issues) ────────────
 
+/// Builds the OCR vocabulary with one (unique name, card text) entry per text a
+/// reward card can print. Entries are keyed by text because Forma prints two
+/// texts for one unique name, "Forma Blueprint" and "2 X Forma Blueprint".
+pub fn reward_cards(rewards: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
+    let mut cards: Vec<(String, String)> = rewards.into_iter()
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(unique, name)| (unique, card_text(&name)))
+        .collect();
+    // Some relic tables leave the unique name empty, so an entry for the same text that has one is kept.
+    cards.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.is_empty().cmp(&b.0.is_empty())));
+    cards.dedup_by(|a, b| a.1 == b.1);
+    cards
+}
+
+/// The catalogue spells a count as "2X Forma Blueprint", and the card prints it as "2 X Forma Blueprint".
+fn card_text(name: &str) -> String {
+    match name.split_once("X ") {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => format!("{n} X {rest}"),
+        _ => name.to_string(),
+    }
+}
+
+pub fn split_count(text: &str) -> (u32, &str) {
+    text.split_once(" X ")
+        .and_then(|(n, name)| Some((n.parse().ok()?, name)))
+        .unwrap_or((1, text))
+}
+
+/// OCR often joins the owned/crafted ribbon to the title, as in
+/// "17 Crafted 2 X Forma Blueprint", where the count is 2.
+fn read_count(texts: &[String]) -> Option<u32> {
+    let joined = texts.join(" ");
+    let tokens: Vec<&str> = joined.split_whitespace().collect();
+    tokens.iter().enumerate().find_map(|(i, token)| {
+        let digits = token.strip_suffix(['x', 'X']).filter(|d| !d.is_empty())
+            .or_else(|| tokens.get(i + 1).filter(|t| t.eq_ignore_ascii_case("x")).map(|_| *token))?;
+        digits.parse().ok()
+    })
+}
+
+/// The penalty is small enough that it only decides between cards whose names
+/// score the same, which are the two Forma cards.
+fn count_penalty(card: &str, read: Option<u32>) -> f32 {
+    if split_count(card).0 == read.unwrap_or(1) { 0.0 } else { 0.01 }
+}
+
+fn score_card(card: &str, words: &std::collections::HashSet<String>, read: Option<u32>) -> f32 {
+    score_item(split_count(card).1, words) - count_penalty(card, read)
+}
+
 fn build_word_set(texts: &[String]) -> std::collections::HashSet<String> {
     let corrected = texts.join(" ")
         .replace('@', "bl").replace(')', "d").replace('&', " p");
@@ -847,6 +897,8 @@ pub struct MatchParams<'a> {
     pub pix_h: u32,
     pub raw_full: &'a str,
     pub ocr_lines: &'a [(String, f32, f32)],
+    /// (unique name, card text) pairs from `reward_cards`. A matched card is
+    /// reported by its text, which also tells the two Forma cards apart.
     pub catalog: &'a [(String, String)],
     pub capture_info: &'a str,
     pub hint_squad_size: Option<usize>,
@@ -869,10 +921,19 @@ pub struct MatchParams<'a> {
 pub fn extract_reward_items_twophase(
     params: super::OcrParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
+    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item, debug_dir } = params;
 
     // ── 1. Raw OCR ────────────────────────────────────────────────────────────
-    let engine_output = run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered);
+    // Reward screens average 30–40 even on their dark backgrounds, so a frame
+    // below 10 is an unmapped or obscured window. Reading one costs a 4K frame
+    // two empty Tesseract passes.
+    const NEAR_BLACK: u32 = 10;
+    let avg = avg_brightness(pixels);
+    let engine_output = if avg < NEAR_BLACK {
+        Ok(Default::default())
+    } else {
+        run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered)
+    };
 
     let (raw_full, ocr_lines) =
         match engine_output {
@@ -884,9 +945,8 @@ pub fn extract_reward_items_twophase(
         // Save the captured BMP — open in photo viewer to diagnose:
         //   Black image  → capture grabbed an unmapped or obscured window
         //   Game content → OCR engine issue (tessdata missing/language)
-        let debug_bmp = std::env::temp_dir().join("frameforge_capture_debug.bmp");
+        let debug_bmp = debug_dir.join("frameforge_capture_debug.bmp");
         let _ = std::fs::write(&debug_bmp, to_bmp(pixels, pix_w, pix_h));
-        let avg = avg_brightness(pixels);
         let kind = if avg < 30 { "dark-frame" } else { "ocr-empty" };
         return (false, false, vec![], vec![], format!(
             "├─ Capture  : {}\n└─ OCR      : returned no text ({}, avg={})\n   Saved: {}",
@@ -1075,6 +1135,7 @@ pub fn match_reward_items(
     for (col_idx, (col_texts, cx)) in columns.iter().enumerate() {
         if items.len() >= squad_cap { break; }
         let words = build_word_set(col_texts);
+        let col_read = read_count(col_texts);
 
         // Log what OCR text this column contains
         let col_preview: Vec<&str> = col_texts.iter().take(4).map(|s| s.trim()).collect();
@@ -1095,11 +1156,14 @@ pub fn match_reward_items(
             .any(|(t, x, y)| is_ui_badge(t) && (*x - *cx).abs() < 0.15 && *y < ocr_y_max);
 
         if badge_nearby {
-            if let Some(own) = own_item.and_then(|p| catalog.iter().find(|(u, _)| u == p)) {
+            let own = own_item.and_then(|p| catalog.iter()
+                .filter(|(u, _)| u == p)
+                .min_by(|a, b| count_penalty(&a.1, col_read).total_cmp(&count_penalty(&b.1, col_read))));
+            if let Some((_, own)) = own {
                 col_match_log.push(format!(
                     "  Col[{}] x={:.2}: badge-flagged column — EE.log own-item override → \"{}\"\n    OCR: {:?}",
-                    col_idx, cx, own.1, col_preview));
-                items.push(own.0.clone());
+                    col_idx, cx, own, col_preview));
+                items.push(own.clone());
                 positions.push(*cx);
                 continue;
             }
@@ -1108,20 +1172,20 @@ pub fn match_reward_items(
         // ── Text-based scoring ───────────────────────────────────────────────
         let mut best_score = 0.0f32;
         let mut best_word_count = 0usize;
-        let mut best_unique: Option<String> = None;
+        let mut best_card: Option<String> = None;
         let mut top3: Vec<(f32, String)> = Vec::new(); // for logging
-        for (unique_name, display_name) in catalog {
-            if display_name.len() < 5 { continue; }
-            let s = score_item(display_name, &words);
-            let wc = normalise(display_name).split_whitespace().count();
+        for (_, card) in catalog {
+            if card.len() < 5 { continue; }
+            let s = score_card(card, &words, col_read);
+            let wc = normalise(split_count(card).1).split_whitespace().count();
             if s > best_score || (s >= best_score - 1e-6 && wc > best_word_count) {
                 best_score = s;
                 best_word_count = wc;
-                best_unique = Some(unique_name.clone());
+                best_card = Some(card.clone());
             }
             // Collect top-3 for logging (keep sorted, max 3)
             if s > 0.0 {
-                top3.push((s, display_name.clone()));
+                top3.push((s, card.clone()));
                 top3.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 top3.truncate(3);
             }
@@ -1176,23 +1240,24 @@ pub fn match_reward_items(
             if let Some(comp) = component_filter {
                 let comp_norm = normalise(comp);
                 let mut icon_best_score = 0.0f32;
-                let mut icon_best_unique: Option<String> = None;
+                let mut icon_best_card: Option<String> = None;
                 let mut icon_top3: Vec<(f32, String)> = Vec::new();
-                for (unique_name, display_name) in catalog {
-                    if display_name.len() < 5 { continue; }
-                    let dn = normalise(display_name);
+                for (_, card) in catalog {
+                    if card.len() < 5 { continue; }
+                    let dn = normalise(card);
                     if !dn.contains(comp_norm.as_str()) { continue; }
                     let name_matched = name_words.iter()
                         .filter(|nw| dn.contains(nw.as_str()))
                         .count();
-                    let s = if name_words.is_empty() { 0.5 }
-                            else { name_matched as f32 / name_words.len() as f32 };
+                    let s = (if name_words.is_empty() { 0.5 }
+                            else { name_matched as f32 / name_words.len() as f32 })
+                        - count_penalty(card, col_read);
                     if s > icon_best_score {
                         icon_best_score = s;
-                        icon_best_unique = Some(unique_name.clone());
+                        icon_best_card = Some(card.clone());
                     }
                     if s > 0.0 {
-                        icon_top3.push((s, display_name.clone()));
+                        icon_top3.push((s, card.clone()));
                         icon_top3.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                         icon_top3.truncate(3);
                     }
@@ -1204,9 +1269,9 @@ pub fn match_reward_items(
                 if icon_best_score >= 0.4 {
                     icon_log += &format!("\n    Icon accepted: {:.2} → \"{}\"",
                         icon_best_score,
-                        icon_best_unique.as_ref().and_then(|u| catalog.iter().find(|(k,_)| k==u)).map(|(_,n)| n.as_str()).unwrap_or("?"));
+                        icon_best_card.as_deref().unwrap_or("?"));
                     best_score = icon_best_score;
-                    best_unique = icon_best_unique;
+                    best_card = icon_best_card;
                     icon_accepted = true;
                 } else {
                     icon_log += "\n    Icon rejected (score < 0.40)";
@@ -1215,10 +1280,7 @@ pub fn match_reward_items(
         }
 
         // ── Log this column ──────────────────────────────────────────────────
-        let best_display = best_unique.as_ref()
-            .and_then(|u| catalog.iter().find(|(k, _)| k == u))
-            .map(|(_, n)| n.as_str())
-            .unwrap_or("—");
+        let best_display = best_card.as_deref().unwrap_or("—");
         let col_preview: Vec<&str> = col_texts.iter().map(|s| s.trim()).collect();
         let words_str: String = {
             let mut ws: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
@@ -1233,9 +1295,8 @@ pub fn match_reward_items(
         // A passing score can come from a read of only one or two words, which
         // cannot tell "Wisp Prime Neuroptics" from "Wisp Prime Chassis". Unless
         // the icon confirmed the card, trust it only when every word was read.
-        let full_word_match = best_unique.as_ref()
-            .and_then(|u| catalog.iter().find(|(k, _)| k == u))
-            .is_some_and(|(_, dn)| every_word_seen(dn, &words));
+        let full_word_match = best_card.as_ref()
+            .is_some_and(|card| every_word_seen(split_count(card).1, &words));
 
         // A near-tie in the raw text score is only a red flag when the winner
         // itself isn't a full word match — two genuinely different candidates
@@ -1270,7 +1331,7 @@ pub fn match_reward_items(
             }
             continue;
         }
-        let unique = match best_unique { Some(u) => u, None => continue };
+        let card = match best_card { Some(c) => c, None => continue };
 
         if !icon_accepted && !full_word_match {
             any_low_confidence = true;
@@ -1307,10 +1368,8 @@ pub fn match_reward_items(
         // silently discarding it. This is exactly how "Atlas Prime Chassis
         // Blueprint" got lost merging into a forced "Braton Prime Blueprint"
         // bucket before this redesign (real debug log, Voltar test 3).
-        let chosen_words: std::collections::HashSet<String> = catalog.iter()
-            .find(|(k, _)| k == &unique)
-            .map(|(_, dn)| normalise(dn).split_whitespace().map(|s| s.to_string()).collect())
-            .unwrap_or_default();
+        let chosen_words: std::collections::HashSet<String> =
+            normalise(split_count(&card).1).split_whitespace().map(|s| s.to_string()).collect();
         let leftover_words: std::collections::HashSet<String> = words.iter()
             .filter(|w| !chosen_words.contains(w.as_str()))
             .cloned()
@@ -1318,26 +1377,24 @@ pub fn match_reward_items(
         let mut split_item: Option<String> = None;
         if !badge_nearby && leftover_words.len() >= 2 && items.len() + 1 < squad_cap {
             let mut split_best_score = 0.0f32;
-            let mut split_best_unique: Option<String> = None;
-            for (u2, dn2) in catalog {
-                if dn2.len() < 5 || *u2 == unique { continue; }
-                let s2 = score_item(dn2, &leftover_words);
+            let mut split_best_card: Option<String> = None;
+            for (_, card2) in catalog {
+                if card2.len() < 5 || *card2 == card { continue; }
+                let s2 = score_card(card2, &leftover_words, None);
                 if s2 > split_best_score {
                     split_best_score = s2;
-                    split_best_unique = Some(u2.clone());
+                    split_best_card = Some(card2.clone());
                 }
             }
             if split_best_score >= 0.55 {
-                if let Some(u2) = split_best_unique {
-                    let split_name = catalog.iter().find(|(k, _)| k == &u2)
-                        .map(|(_, n)| n.as_str()).unwrap_or("?");
+                if let Some(card2) = split_best_card {
                     col_match_log.push(format!(
                         "  Col[{}] split: leftover {{{}}} → \"{}\" ({:.2}) — recovered as separate card",
                         col_idx,
                         { let mut lw: Vec<&str> = leftover_words.iter().map(|s| s.as_str()).collect(); lw.sort(); lw.join(", ") },
-                        split_name, split_best_score
+                        card2, split_best_score
                     ));
-                    split_item = Some(u2);
+                    split_item = Some(card2);
                 }
             }
         }
@@ -1346,10 +1403,10 @@ pub fn match_reward_items(
         // Two players cracking the same relic legitimately show the same reward twice.
         // The `seen` set is only used in section 3b (full-frame fallback) where we
         // don't have column separation.
-        items.push(unique);
+        items.push(card);
         positions.push(*cx);
-        if let Some(u2) = split_item {
-            items.push(u2);
+        if let Some(card2) = split_item {
+            items.push(card2);
             positions.push(*cx);
         }
         let _ = col_idx;
@@ -1384,12 +1441,12 @@ pub fn match_reward_items(
         // lines (y < 0.10) AND lines below the rarity bars (y >= ocr_y_max).
         // Without the bar cutoff, player names just below the bars (e.g. "HAR180::")
         // leak into the word set and produce false item matches like "Harrow Prime Blueprint".
-        let all_words = build_word_set(
-            &ocr_lines.iter()
-                .filter(|(_, _, y)| *y >= 0.10 && *y < ocr_y_max)
-                .map(|(t, _, _)| t.clone())
-                .collect::<Vec<_>>()
-        );
+        let fill_lines: Vec<String> = ocr_lines.iter()
+            .filter(|(_, _, y)| *y >= 0.10 && *y < ocr_y_max)
+            .map(|(t, _, _)| t.clone())
+            .collect();
+        let all_words = build_word_set(&fill_lines);
+        let fill_read = read_count(&fill_lines);
 
         // Words that appear in almost every reward and carry no item-specific
         // information. Excluded when finding which OCR line "anchors" each item
@@ -1403,13 +1460,13 @@ pub fn match_reward_items(
         //          "Venato Prime Handle"         → key word "venato" → OCR line 6
         // Sorting by these indices gives the correct left→right overlay order
         // without requiring accurate X positions from OCR bounding rects.
-        let mut candidates: Vec<(usize, f32, usize, String)> = Vec::new(); // (line_idx, score, name_len, unique)
-        for (unique_name, display_name) in catalog {
-            if display_name.len() < 5 { continue; }
-            let s = score_item(display_name, &all_words);
+        let mut candidates: Vec<(usize, f32, usize, String)> = Vec::new(); // (line_idx, score, name_len, card)
+        for (_, card) in catalog {
+            if card.len() < 5 { continue; }
+            let s = score_card(card, &all_words, fill_read);
             if s < 0.80 { continue; }
 
-            let norm_dn = normalise(display_name);
+            let norm_dn = normalise(split_count(card).1);
             let key_words: Vec<&str> = norm_dn.split_whitespace()
                 .filter(|w| w.len() >= 4 && !GENERIC.contains(w))
                 .collect();
@@ -1427,7 +1484,7 @@ pub fn match_reward_items(
                     .unwrap_or(999) // not found in OCR → last priority
             };
 
-            candidates.push((first_line, s, display_name.len(), unique_name.clone()));
+            candidates.push((first_line, s, card.len(), card.clone()));
         }
         // Primary: OCR line order (left → right). Secondary: score. Tertiary: name length.
         candidates.sort_by(|a, b|
@@ -1442,24 +1499,20 @@ pub fn match_reward_items(
         // We only re-allow it in the fill if it genuinely appeared multiple times.
         let mut seen_bases: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut per_col_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for un in &items {
-            *per_col_counts.entry(un.clone()).or_insert(0) += 1;
-            if let Some((_, dn)) = catalog.iter().find(|(u, _)| u == un) {
-                let norm = normalise(dn);
+        for card in &items {
+            *per_col_counts.entry(card.clone()).or_insert(0) += 1;
+            if !card.starts_with("?:") {
+                let norm = normalise(split_count(card).1);
                 let ws: Vec<&str> = norm.split_whitespace().collect();
                 if ws.len() >= 2 { seen_bases.insert(ws[..ws.len()-1].join(" ")); }
             }
         }
 
-        for (_, _, _, unique) in candidates {
+        for (_, _, _, card) in candidates {
             if items.len() >= fill_limit { break; }
-            let dn = match catalog.iter().find(|(u, _)| *u == unique) {
-                Some((_, n)) => n.clone(),
-                None => continue,
-            };
-            let dk = normalise(&dn);
-            let current_count = items.iter().filter(|u| *u == &unique).count();
-            let col_count = per_col_counts.get(&unique).copied().unwrap_or(0);
+            let dk = normalise(split_count(&card).1);
+            let current_count = items.iter().filter(|c| *c == &card).count();
+            let col_count = per_col_counts.get(&card).copied().unwrap_or(0);
             let is_exact_duplicate = current_count > 0;
             let ws: Vec<&str> = dk.split_whitespace().collect();
 
@@ -1477,7 +1530,7 @@ pub fn match_reward_items(
                     seen_bases.insert(base);
                 }
             }
-            items.push(unique);
+            items.push(card);
         }
 
         // Assign positions using the estimated card count for even spacing.
@@ -1493,9 +1546,6 @@ pub fn match_reward_items(
 
     // ── Diagnostic string ─────────────────────────────────────────────────────
     let col_mode = "clustered (x/y proximity)";
-    let ff_items: Vec<&str> = items.iter().map(|s| {
-        catalog.iter().find(|(u,_)| u == s).map(|(_,n)| n.as_str()).unwrap_or(s.as_str())
-    }).collect();
     // is_complete = true means "found all cards expected for this squad size".
     // lib.rs uses this to decide when to stop retrying OCR.
     // Only confirmed catalog matches count toward completion — "?:" unknowns are
@@ -1544,7 +1594,7 @@ pub fn match_reward_items(
         raw_ocr_log,
         col_mode, columns.len(),
         col_match_log.join("\n"),
-        ff_items,
+        items,
     );
 
     (is_complete, any_low_confidence, items, positions, debug)
@@ -1592,21 +1642,24 @@ mod corpus_tests {
             .as_object()
             .expect("corpus manifest always has an images object");
 
-        // Nothing in the pipeline reads a unique name — it is only the key it
-        // looks the display name back up by — so each name doubles as its key.
-        let catalog: Vec<(String, String)> =
+        // The pipeline names a card by its text, so each name doubles as its
+        // key, except the two Forma cards, which share one unique name.
+        let catalog = reward_cards(
             include_str!("../../tests/fixtures/relic_rewards.txt")
                 .lines()
                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .map(|n| (n.to_string(), n.to_string()))
-                .collect();
+                .map(|n| {
+                    let unique = if n.ends_with("Forma Blueprint") { "/Lotus/Types/Recipes/Components/FormaBlueprint" } else { n };
+                    (unique.to_string(), n.to_string())
+                }),
+        );
 
-        // The corpus labels a 2× Forma card "Forma Blueprint" while the catalog
-        // carries a distinct "2X Forma Blueprint" entry that the pipeline
-        // correctly prefers. Fold the two together instead of recording a miss
-        // for an answer that is more precise than the label.
-        let fold = |n: &str| n.trim_start_matches("2X ").to_string();
+        // The corpus labels a 2× Forma card "Forma Blueprint" while the pipeline
+        // reads its "2 X " prefix. Fold the two together instead of recording a
+        // miss for an answer that is more precise than the label.
+        let fold = |n: &str| n.trim_start_matches("2 X ").to_string();
 
+        let scratch = tempfile::tempdir().expect("system temp dir is writable");
         let mut misses: Vec<(String, String)> = Vec::new();
         for (file, spec) in images {
             let image = match tauri::image::Image::from_path(dir.join(file)) {
@@ -1631,7 +1684,7 @@ mod corpus_tests {
             let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &bgra, pix_w: width, pix_h: cap_h, game_h: full_h,
                 catalog: &catalog, capture_info: file, hint_squad_size: hint_squad, player_names: &[],
-                own_item: None,
+                own_item: None, debug_dir: scratch.path(),
             });
 
             let mut got: Vec<String> = items.iter().map(|n| fold(n)).collect();
@@ -1674,6 +1727,68 @@ mod tests {
 
     fn ocr_words(words: &[&str]) -> std::collections::HashSet<String> {
         words.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_empty_read_saves_the_frame_to_the_debug_dir() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let (w, h) = (64, 32);
+        let black = vec![0u8; (w * h * 4) as usize];
+        let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
+            pixels: &black, pix_w: w, pix_h: h, game_h: h,
+            catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
+            own_item: None, debug_dir: dir.path(),
+        });
+        let bmp = dir.path().join("frameforge_capture_debug.bmp");
+        assert!(items.is_empty());
+        assert!(bmp.is_file(), "no bitmap in {}", dir.path().display());
+        assert!(diag.contains(&format!("Saved: {}", bmp.display())), "{diag}");
+    }
+
+    #[test]
+    fn each_forma_card_resolves_to_its_own_entry() {
+        let forma = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+        let catalog = reward_cards([
+            (forma, "Forma Blueprint"), (forma, "2X Forma Blueprint"),
+            ("/Lotus/LexBarrel", "Lex Prime Barrel"), ("/Lotus/LavosBp", "Lavos Prime Blueprint"),
+        ].map(|(u, n)| (u.to_string(), n.to_string())));
+        for (read, want) in [
+            ("Forma Blueprint", "Forma Blueprint"),
+            ("2 X Forma Blueprint", "2 X Forma Blueprint"),
+            ("17 Crafted 2 X Forma Blueprint", "2 X Forma Blueprint"),
+        ] {
+            let ocr_lines = vec![(read.to_string(), 0.50, 0.52)];
+            let (_, _, items, _, diag) = match_reward_items(MatchParams {
+                pixels: &[], pix_w: 0, pix_h: 0, raw_full: read, ocr_lines: &ocr_lines,
+                catalog: &catalog, capture_info: "replay", hint_squad_size: Some(1), player_names: &[],
+                own_item: None,
+            });
+            assert_eq!(items, vec![want.to_string()], "read {read:?}\n{diag}");
+        }
+    }
+
+    #[test]
+    fn a_black_frame_is_reported_dark_without_being_read() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let (w, h) = (64, 32);
+        let read = |grey: u8| {
+            let frame = vec![grey; (w * h * 4) as usize];
+            let before = TESSERACT_RUNS.with(|n| n.get());
+            let (_, _, _, _, diag) = extract_reward_items_twophase(crate::OcrParams {
+                pixels: &frame, pix_w: w, pix_h: h, game_h: h,
+                catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
+                own_item: None, debug_dir: dir.path(),
+            });
+            (TESSERACT_RUNS.with(|n| n.get()) - before, diag)
+        };
+
+        let (runs, diag) = read(0);
+        assert_eq!(runs, 0, "{diag}");
+        assert!(diag.contains("dark-frame"), "{diag}");
+
+        // Reward screens average 30–40, so a frame this dim may still hold text.
+        let (runs, diag) = read(20);
+        assert!(runs > 0, "{diag}");
     }
 
     #[test]
@@ -1763,9 +1878,8 @@ mod tests {
 
         // The three real rewards, plus the sibling and look-alike families that
         // share their component words — enough for the full-frame fill to prefer a
-        // fabricated fourth (as the live catalog did). Each name doubles as its own
-        // key, matching the live catalog shape.
-        let catalog: Vec<(String, String)> = [
+        // fabricated fourth (as the live catalog did).
+        let catalog = reward_cards([
             "Lex Prime Barrel", "Lex Prime Blueprint", "Lex Prime Receiver",
             "Lavos Prime Blueprint", "Lavos Prime Chassis Blueprint",
             "Lavos Prime Neuroptics Blueprint", "Lavos Prime Systems Blueprint",
@@ -1775,9 +1889,7 @@ mod tests {
             "Atlas Prime Chassis Blueprint", "Acceltra Prime Barrel",
             "Afuris Prime Barrel", "Boltor Prime Barrel",
         ]
-        .iter()
-        .map(|n| (n.to_string(), n.to_string()))
-        .collect();
+        .map(|n| (n.to_string(), n.to_string())));
 
         let player_names: Vec<String> = [
             "Vireo_", "q-lox", "grimlo1994", "Duo-vertex",
@@ -1798,15 +1910,12 @@ mod tests {
             own_item: None,
         });
 
-        // The catalog carries a distinct "2X Forma Blueprint"; either spelling is
-        // the same real card.
-        let fold = |n: &str| n.trim_start_matches("2X ").to_string();
-        let mut got: Vec<String> = items.iter().map(|n| fold(n)).collect();
+        let mut got = items.clone();
         got.sort();
         assert_eq!(
             got,
             vec![
-                "Forma Blueprint".to_string(),
+                "2 X Forma Blueprint".to_string(),
                 "Lavos Prime Chassis Blueprint".to_string(),
                 "Lex Prime Barrel".to_string(),
             ],

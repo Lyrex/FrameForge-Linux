@@ -489,9 +489,7 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                 // ✅ 1+ items found (solo=1, duo=2, trio=3, full squad=4)
                 Some((complete, low_confidence, ref items, ref positions, ref dbg)) if !items.is_empty() => {
                     no_match_streak = 0;
-                    let payload = Some(serde_json::json!({
-                        "items": items, "positions": positions
-                    }));
+                    let payload = Some(reward_payload(items, positions, &cat));
 
                     // Determine whether this complete result should be locked now.
                     // If we have an EE squad hint the count is authoritative.
@@ -692,18 +690,76 @@ fn store_now_ms(cell: &std::sync::atomic::AtomicU64) {
     );
 }
 
-/// Build the OCR catalog from relic rewards.
-/// Two keys per relic (uniqueName + display name); dedup by unique_name.
+fn reward_payload(cards: &[String], positions: &[f32], catalog: &[(String, String)]) -> serde_json::Value {
+    let (items, counts): (Vec<&str>, Vec<u32>) = cards.iter()
+        .map(|card| match catalog.iter().find(|(_, text)| text == card) {
+            Some((unique, text)) => (unique.as_str(), crate::ocr::split_count(text).0),
+            None => (card.as_str(), 1),
+        })
+        .unzip();
+    serde_json::json!({ "items": items, "counts": counts, "positions": positions })
+}
+
 fn full_reward_catalog(
     relic_rewards: &HashMap<String, Vec<RelicReward>>,
 ) -> Vec<(String, String)> {
-    let mut catalog_pairs: Vec<(String, String)> = relic_rewards
-        .values()
-        .flat_map(|rewards| rewards.iter())
-        .filter(|r| !r.name.is_empty())
-        .map(|r| (r.unique_name.clone(), r.name.clone()))
-        .collect();
-    catalog_pairs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    catalog_pairs.dedup_by(|a, b| !a.0.is_empty() && a.0 == b.0);
-    catalog_pairs
+    crate::ocr::reward_cards(
+        relic_rewards.values().flatten().map(|r| (r.unique_name.clone(), r.name.clone())),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FORMA: &str = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+
+    fn reward(unique_name: &str, name: &str) -> RelicReward {
+        RelicReward { unique_name: unique_name.into(), name: name.into(), rarity: String::new(), image_name: None, chance: None }
+    }
+
+    #[test]
+    fn both_forma_cards_stay_in_the_catalogue() {
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            ("lith".to_string(), vec![reward(FORMA, "Forma Blueprint"), reward("/Lotus/Lex", "Lex Prime Barrel")]),
+            ("meso".to_string(), vec![reward(FORMA, "2X Forma Blueprint"), reward("", "2X Forma Blueprint")]),
+        ].into();
+        let mut catalog = full_reward_catalog(&tables);
+        catalog.sort();
+        assert_eq!(catalog, vec![
+            ("/Lotus/Lex".to_string(), "Lex Prime Barrel".to_string()),
+            (FORMA.to_string(), "2 X Forma Blueprint".to_string()),
+            (FORMA.to_string(), "Forma Blueprint".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn the_payload_names_each_card_by_unique_name_and_count() {
+        let catalog = crate::ocr::reward_cards([
+            (FORMA, "Forma Blueprint"), (FORMA, "2X Forma Blueprint"), ("/Lotus/Lex", "Lex Prime Barrel"),
+        ].map(|(u, n)| (u.to_string(), n.to_string())));
+        let items = ["2 X Forma Blueprint", "Forma Blueprint", "Lex Prime Barrel", "?:Lex Pr"].map(String::from);
+        assert_eq!(
+            reward_payload(&items, &[0.25, 0.5, 0.75, 1.0], &catalog),
+            serde_json::json!({
+                "items": [FORMA, FORMA, "/Lotus/Lex", "?:Lex Pr"],
+                "counts": [2, 1, 1, 1],
+                "positions": [0.25, 0.5, 0.75, 1.0],
+            })
+        );
+    }
+
+    #[test]
+    fn the_reward_catalogue_lists_each_reward_once() {
+        const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
+        let table = vec![reward(BARREL, "Braton Prime Barrel"), reward("", "2X Forma Blueprint")];
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeABronze".to_string(), table.clone()),
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeAPlatinum".to_string(), table),
+        ].into();
+        assert_eq!(full_reward_catalog(&tables), [
+            (String::new(), "2 X Forma Blueprint".to_string()),
+            (BARREL.to_string(), "Braton Prime Barrel".to_string()),
+        ]);
+    }
 }

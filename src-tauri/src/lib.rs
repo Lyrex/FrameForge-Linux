@@ -8,7 +8,7 @@ use catalogue::{CATALOGUE_CACHE, patch_catalogue_items};
 use inventory_state::load_inventory_state_cache;
 use pricing::{BulkPrices, BULK_PRICES_CACHE};
 use relic_pick::park_overlay_offscreen;
-use settings::{restore_window_state, save_window_state};
+use settings::{flush_window_state, queue_window_state, restore_window_state, WindowGeometry};
 use wfm::{PriceQuote, Wfm};
 
 pub mod arbitration;
@@ -80,12 +80,18 @@ pub struct OcrParams<'a> {
     hint_squad_size: Option<usize>,
     player_names: &'a [String],
     own_item: Option<&'a str>,
+    /// Where an empty read leaves the captured frame.
+    debug_dir: &'a std::path::Path,
 }
 
 // ─── Live monitor ─────────────────────────────────────────────────────────────
 
 #[tauri::command]
 async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    launch_monitor(&app, &state)
+}
+
+pub(crate) fn launch_monitor(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
     let Some(run) = monitor::begin_monitor_run(&state.monitor_active, &state.monitor_generation) else {
         return Ok(()); // already running
     };
@@ -170,10 +176,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         info!("FRAMEFORGE_ROOT: keeping all files under {}", root.display());
     }
     let paths::Roots { config: config_dir, data: data_dir, cache: cache_dir, state: state_dir } = &roots;
+    paths::sweep_retired_caches(cache_dir, catalogue::CATALOGUE_CACHE, &wfcd::source_names());
 
     let db_path = data_dir.join("data.db");
-    let quantities_cache_path = cache_dir.join("quantities_cache.json");
-    let inventory_state_cache_path = cache_dir.join("inventory_state_cache.json");
+    let quantities_cache_path = state_dir.join("quantities_cache.json");
+    let inventory_state_cache_path = state_dir.join("inventory_state_cache.json");
     let mastery_progress_path = cache_dir.join("mastery-progress-v1.json");
     let wfm_quotes_path = cache_dir.join("wfm-quotes-v1.json");
     let settings_path = config_dir.join("settings.json");
@@ -289,6 +296,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     info!(elapsed_ms = logging::since_start_ms(), "startup: state seeded");
 
+    let mut context = tauri::generate_context!();
+    if let Some(root) = paths::root() {
+        // On Linux and Windows every webview, the frontend's included, stores its data here.
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+                tauri::utils::config::AppDirectoryOverrides {
+                    local_data: Some(paths::webview_dir(root)),
+                    ..Default::default()
+                },
+            ));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -349,6 +368,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             worldstate_cache: Mutex::new(None),
             debug_cat_enabled: Arc::new(AtomicBool::new(false)),
             auto_capture_enabled: Arc::new(AtomicBool::new(false)),
+            debug_root,
             auto_capture_dir,
             manual_capture_dir,
             memory_probe_path,
@@ -621,20 +641,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let prefix = if label == "main" { "window" } else { "modularWin" };
                 match event {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        // Persist good position/size eagerly so a subsequent minimize-then-close
-                        // doesn't overwrite with sentinel coordinates (-32000,-32000).
-                        let app = window.app_handle();
-                        if let Some(wv) = app.get_webview_window(&label) {
-                            let state = app.state::<AppState>();
-                            save_window_state(&wv, &state.settings_path, prefix);
-                        }
+                        // Capture good position/size as they happen so a later minimize-then-close
+                        // doesn't overwrite them with sentinel coordinates (-32000,-32000).
+                        let state = window.app_handle().state::<AppState>();
+                        queue_window_state(&state.settings_path, prefix, WindowGeometry::capture(window));
                     }
                     tauri::WindowEvent::CloseRequested { .. } => {
-                        // Do NOT call save_window_state here — window position/size methods
-                        // can deadlock when called from within a main-thread event handler.
-                        // State is already saved on every Moved/Resized event.
+                        // Don't capture geometry here. The window position/size methods can
+                        // deadlock when called from within a main-thread event handler, and
+                        // every Moved/Resized event has already captured it.
                     }
                     tauri::WindowEvent::Destroyed if label == "main" => {
+                        flush_window_state();
                         let state = window.app_handle().state::<AppState>();
                         state.wfm.flush_quotes(&state.wfm_quotes_path);
                         // Kill the process only when the main window is destroyed
@@ -645,6 +663,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .run(tauri::generate_context!())?;
+        .run(context)?;
     Ok(())
 }

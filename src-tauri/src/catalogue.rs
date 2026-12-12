@@ -604,7 +604,7 @@ pub(crate) fn get_item_list_status(state: State<AppState>) -> serde_json::Value 
     })
 }
 
-pub(crate) const CATALOGUE_CACHE: &str = "catalogue-v7.json";
+pub(crate) const CATALOGUE_CACHE: &str = "catalogue-v8.json";
 
 /// Game updates land far more slowly than once a day, and a conditional GET
 /// makes an unchanged catalogue nearly free anyway.
@@ -657,13 +657,34 @@ pub(crate) fn refresh_catalogue(app: &tauri::AppHandle, force: bool) -> Result<(
         // by whichever refresh stored it), so only new data is worth applying.
         Some(_) if warning.is_none() && source == cache::Source::Fresh => Ok(()),
         Some(result) if warning.is_none() => {
-            let count = apply_catalogue(&app.state::<AppState>(), result);
+            let state = app.state::<AppState>();
+            let running = state.monitor_active.load(std::sync::atomic::Ordering::SeqCst);
+            let before = if running { state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Vec::new() };
+            let count = apply_catalogue(&state, result);
             tracing::info!(items = count, "catalogue refreshed in background");
+            let restart = monitor_needs_restart(running, &before, &state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()));
+            // Leave the monitor stopped if the user stopped it while the catalogue was applied.
+            if restart && state.monitor_active.load(std::sync::atomic::Ordering::SeqCst) {
+                crate::monitor::end_monitor_run(&state.monitor_active, &state.monitor_generation);
+                match crate::launch_monitor(app, &state) {
+                    Ok(()) => tracing::info!(items = count, "monitor restarted on the refreshed item list"),
+                    Err(e) => tracing::warn!("monitor stopped: restart after the catalogue refresh failed: {e}"),
+                }
+            }
             let _ = app.emit(events::CATALOGUE_UPDATED, count);
             Ok(())
         }
         _ => Err(warning.unwrap_or_else(|| "catalogue unavailable".into())),
     }
+}
+
+/// A running monitor matches against the item list it started with, so it
+/// needs a restart to see items a refresh added or renamed.
+fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem]) -> bool {
+    let names = |items: &[WfcdItem]| -> std::collections::BTreeSet<(String, String)> {
+        items.iter().map(|i| (i.unique_name.clone(), i.name.clone())).collect()
+    };
+    running && names(before) != names(after)
 }
 
 #[tracing::instrument(level = "info", skip_all)]
@@ -965,5 +986,29 @@ mod catalogue_cap_tests {
         assert_eq!(catalogue_cap(&none, &chamber), Some(30));
         assert_eq!(catalogue_cap(&none, &voidrig), Some(40));
         assert_eq!(catalogue_cap(&none, &ferrite), None);
+    }
+}
+
+#[cfg(test)]
+mod monitor_restart_tests {
+    use super::*;
+
+    fn item(path: &str, name: &str) -> WfcdItem {
+        WfcdItem { unique_name: path.into(), name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_changed_item_list_restarts_only_a_running_monitor() {
+        let before = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta")];
+        let added = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta"), item("/Lotus/C", "Gamma")];
+        let renamed = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta Prime")];
+        let reordered = vec![item("/Lotus/B", "Beta"), item("/Lotus/A", "Alpha")];
+
+        assert!(monitor_needs_restart(true, &before, &added));
+        assert!(monitor_needs_restart(true, &before, &renamed));
+        assert!(!monitor_needs_restart(false, &before, &added));
+        assert!(!monitor_needs_restart(false, &before, &renamed));
+        assert!(!monitor_needs_restart(true, &before, &before));
+        assert!(!monitor_needs_restart(true, &before, &reordered));
     }
 }

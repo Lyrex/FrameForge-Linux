@@ -51,8 +51,6 @@ pub struct CorrectionEntry {
     /// Explicit WFM tradeability flag. `false` means skip all WFM price lookups.
     /// When absent the app auto-detects from ducat_price / category.
     pub tradeable_wfm: Option<bool>,
-    /// True when this item is stackable (quantity shown rather than binary owned).
-    pub is_stackable:  Option<bool>,
     pub masterable:    Option<bool>,
     pub rank_cap:      Option<u32>,
     pub unobtainable:  Option<Unobtainable>,
@@ -66,7 +64,6 @@ impl CorrectionEntry {
         self.name          = other.name.or(self.name.take());
         self.category      = other.category.or(self.category.take());
         self.tradeable_wfm = other.tradeable_wfm.or(self.tradeable_wfm);
-        self.is_stackable  = other.is_stackable.or(self.is_stackable);
         self.masterable    = other.masterable.or(self.masterable);
         self.rank_cap      = other.rank_cap.or(self.rank_cap);
         self.unobtainable  = other.unobtainable.or(self.unobtainable);
@@ -167,7 +164,8 @@ pub struct AppState {
     /// When true, unmatched inventory paths are written to the Unmatched Paths debug folder.
     pub debug_cat_enabled: Arc<AtomicBool>,
     pub auto_capture_enabled: Arc<AtomicBool>,
-    /// Subfolders of `Debugging/` in the state directory.
+    /// These point into `Debugging/` under the state directory.
+    pub debug_root: PathBuf,
     pub auto_capture_dir: PathBuf,
     pub manual_capture_dir: PathBuf,
     pub memory_probe_path: PathBuf,

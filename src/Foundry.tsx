@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, memo, startTransition, useRef, type Dispatch, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "./ItemImg";
-import { useModal } from "./shared/useModal";
+import { MODAL_OVERLAY, useModal } from "./shared/useModal";
 import { HelpTip } from "./shared/HelpTip";
 import { SecondaryButton } from "./shared/ui/ActionButton";
 import { CategoryButton, CAT_COUNT, CAT_TOTAL } from "./shared/ui/CategoryButton";
@@ -15,6 +15,7 @@ import { TAURI_COMMANDS } from "./constants/tauri";
 import { useCatalog } from "./hooks/useCatalog";
 import type { ArchonShard, CatalogItem, CraftingJob, InventoryItem, RecipeComponent, RecipeComponentStatus, RecipeMap, RelicDropMap } from "./types/items";
 import type { CraftPlan } from "./types/mastery";
+import { missingFrom } from "./lib/unknownItem";
 import { componentStatus, craftableNow, craftRows, distinct, type CraftRow } from "./lib/craftPlan";
 import { usePlanCrafts } from "./shared/usePlanCrafts";
 import { CraftCounts } from "./shared/CraftCounts";
@@ -170,8 +171,7 @@ const FY_CB_BADGE = "shrink-0 rounded-3 px-1 py-px text-9 font-black leading-1.4
 const FY_CB_OWNED = `${FY_CB_BADGE} border border-ducat/40 bg-ducat/20 text-ducat`;
 const FY_CB_READY = `${FY_CB_BADGE} border border-accent/40 bg-accent/20 text-wiki-link`;
 
-// The extra resets undo the browser's default <dialog> box, so the overlay fills the top layer.
-const FY_MODAL_OVERLAY = "fixed inset-0 z-200 flex size-auto max-h-none max-w-none items-center justify-center bg-black/72 p-5 text-inherit backdrop:bg-transparent";
+const FY_MODAL_OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/72 p-5`;
 const FY_MODAL = "flex max-h-[calc(82vh_/_var(--ff-scale,1))] w-[min(680px,95vw)] flex-col overflow-hidden rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,.6)]";
 const FY_MODAL_HEADER = "flex shrink-0 items-center gap-2.5 border-b border-border px-4.5 py-3.5";
 const FY_MODAL_TITLE = "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-15 font-semibold";
@@ -710,6 +710,17 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       (filterMastered || filterUnmastered || filterOwned || filterUnowned || filterReady) ? inventory : null,
   ]);
 
+  // Tracked ids with no recipe stay visible so tracking never looks like data loss.
+  // They are rendered apart from `visible`, so they never count toward craftable totals.
+  const unknownTracked = useMemo(() => {
+    if (activeCat !== "All") return [];
+    const terms = splitSearchTerms(search);
+    const nameOf = (id: string) => catalog.find(c => c.unique_name === id)?.name ?? id;
+    return missingFrom(tracked, craftable)
+      .map(id => ({ id, name: nameOf(id) }))
+      .filter(u => matchesSearchTerms(terms, u.name));
+  }, [tracked, craftable, catalog, activeCat, search]);
+
   const PAGE_SIZE = pageSize;
   const pageOf = useCallback((items: CatalogItem[]) => items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [page, PAGE_SIZE]);
 
@@ -849,6 +860,13 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
               {craftable.length === 0 ? "No recipes loaded — refresh item list first." : "No items match."}
             </EmptyMessage>
           )}
+          {page === 0 && unknownTracked.map(u => (
+            <div key={u.id} className={FY_TEXT_CARD} title={u.id}>
+              <div className={FY_CTC_NAME}>{u.name}</div>
+              <div className={FY_CTC_META}><span className="italic text-muted">Recipe unknown</span></div>
+              <button className="ml-auto text-muted hover:text-foreground cursor-pointer" title="Untrack" onClick={() => onTrackToggle(u.id)}>★</button>
+            </div>
+          ))}
           {pagedItems.map(item => (
             <CraftCard
               key={item.unique_name}

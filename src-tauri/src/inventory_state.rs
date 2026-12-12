@@ -139,6 +139,10 @@ pub(crate) struct InventoryStateCache {
     /// Owned Kubrows/Kavats, resolved for the Companions tab.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "skip_unreadable_companions")]
     pub(crate) companions: Vec<crate::companions::ResolvedCompanion>,
+    /// Unix seconds of the last accepted live blob. Absent in caches written
+    /// before it was recorded; only `persist_complete_inventory` sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_scanned_at: Option<i64>,
 }
 
 /// A companion written in an older shape (v4.8.1 stored traits as plain
@@ -396,9 +400,10 @@ pub(crate) fn build_inventory_from_blob(
 
     InventoryStateCache {
         items,
-        mastery_rank: if blob.mastery_level > 0 { Some(blob.mastery_level) } else { None },
+        mastery_rank: Some(blob.mastery_level),
         rivens: blob.rivens.clone(),
         companions,
+        last_scanned_at: None,
     }
 }
 
@@ -442,7 +447,8 @@ pub(crate) fn persist_complete_inventory(
         warn!("blob rejected at commit: 0 unique items vs {} previously — incomplete blob", previous_unique.len());
         return false;
     }
-    if let Ok(json) = serde_json::to_string(cache) {
+    let stamped = InventoryStateCache { last_scanned_at: Some(chrono::Utc::now().timestamp()), ..cache.clone() };
+    if let Ok(json) = serde_json::to_string(&stamped) {
         let _ = atomic_write(path, json.as_bytes());
     }
     true
@@ -509,6 +515,12 @@ mod inventory_quantity_tests {
 
     /// v4.8.1 wrote companion traits as plain strings and color swatches
     /// without a `path`.
+    #[test]
+    fn a_blob_at_mastery_rank_zero_stores_zero_and_only_the_default_cache_is_unknown() {
+        assert_eq!(cache(&memory_scanner::BlobInventory::default()).mastery_rank, Some(0));
+        assert_eq!(InventoryStateCache::default().mastery_rank, None);
+    }
+
     #[test]
     fn cache_with_old_companion_shape_keeps_its_items() {
         let cache: InventoryStateCache = serde_json::from_str(
@@ -830,6 +842,26 @@ mod inventory_quantity_tests {
         let previous = [("credits".into(), 1), (AMP.into(), 1)].into();
         let current = [("credits".into(), 1), (ZAW.into(), 1)].into();
         assert!(changes(&previous, &current).is_empty());
+    }
+
+    #[test]
+    fn scan_time_is_set_by_accepted_blob_and_kept_by_later_edits() {
+        let (_dir, path) = crate::cache::test_scratch("inventory-scan-time");
+        let blob = modular_blob();
+        assert_eq!(cache(&blob).last_scanned_at, None);
+        assert!(persist_complete_inventory(&blob, &HashMap::new(), &cache(&blob), &path));
+        let scanned = load_inventory_state_cache(&path).last_scanned_at.expect("stamped by the blob apply");
+
+        persist_inventory_state_cache(&path, |c| c.mastery_rank = Some(7)).expect("persisted");
+        let after = load_inventory_state_cache(&path);
+        assert_eq!(after.mastery_rank, Some(7));
+        assert_eq!(after.last_scanned_at, Some(scanned));
+    }
+
+    #[test]
+    fn cache_written_before_scan_time_loads_without_one() {
+        let cache: InventoryStateCache = serde_json::from_str(r#"{"items":{},"mastery_rank":3}"#).expect("loads");
+        assert_eq!(cache.last_scanned_at, None);
     }
 
     #[test]
