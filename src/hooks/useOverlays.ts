@@ -14,7 +14,7 @@ import {
 } from "../lib/rivenWindow";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
-import type { AddTradeArgs, AnalyzeRivenArgs, InventoryRewardPayload, OcrRivenScreenResult, OverlayWindowBounds, RelicRewardsPayload, WarframeWindowRect } from "../types/tauri";
+import type { AddTradeArgs, AnalyzeRivenArgs, OcrRivenScreenResult, OverlayWindowBounds, RelicRewardsPayload, WarframeWindowRect } from "../types/tauri";
 import type { RivenAnalysis, RivenAnalysisUpdate } from "../types/rivens";
 import type { TradeCompletedEvent } from "../types/trades";
 import type { QuantityMap } from "../types/items";
@@ -189,18 +189,12 @@ export function useOverlays(
       }
     });
 
-    const unsubReward = listen<InventoryRewardPayload>(TAURI_EVENTS.INVENTORY_REWARD, (e) => {
-      const { path, qty } = e.payload;
-      setQuantities(prev => ({ ...prev, [path]: qty }));
-    });
-
     return () => {
       unsub.then(fn => fn());
       unsubRelic.then(fn => fn());
       unsubOverlaysDisabled.then(fn => fn());
       unsubTrigger.then(fn => fn());
       unsubStatus.then(fn => fn());
-      unsubReward.then(fn => fn());
       invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
     };
   }, [setQuantities]);

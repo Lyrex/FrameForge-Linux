@@ -57,6 +57,18 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts --config.trustLockfile=true
 
+      # cargo-about fails here on a crate whose licence is not in the accepted
+      # list of src-tauri/about.toml.
+      - name: Generate the third-party notices
+        run: |
+          cargo install --locked --features cli cargo-about@0.9.3
+          bash scripts/make-notices.sh
+
+      # The notices are a resource only here because generating them needs
+      # cargo-about, and tauri-build refuses to compile with a declared
+      # resource missing. The map merges into tauri.linux.conf.json's
+      # resources, where a list would replace them.
+      #
       # NO_STRIP=true is needed only for the AppImage: linuxdeploy bundles an
       # old `strip` that cannot read the `.relr.dyn` sections modern
       # distributions emit, and it aborts the bundle rather than skipping the
@@ -65,16 +77,19 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: NO_STRIP=true pnpm tauri build --bundles deb,rpm,appimage
+        run: >-
+          NO_STRIP=true pnpm tauri build --bundles deb,rpm,appimage
+          --config '{"bundle":{"resources":{"notices/THIRD_PARTY_NOTICES.txt":"THIRD_PARTY_NOTICES.txt"}}}'
 
       # linuxdeploy leaves the AppImage's root .desktop and .DirIcon as
       # symlinks that launcher-integration tools cannot read, so the repack
-      # materializes them.
+      # materializes them. It also adds the notices of the shared libraries
+      # linuxdeploy bundled, which only this host's dpkg database can name.
       - name: Materialize the AppImage root metadata
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends squashfs-tools
-          bash scripts/fix-appimage.sh src-tauri/target/release/bundle/appimage/*.AppImage
+          bash scripts/fix-appimage.sh --notices src-tauri/target/release/bundle/appimage/*.AppImage
 
       # The updater downloads the AppImage itself, so its signature has to
       # cover the repacked bytes, not the ones the bundler signed.

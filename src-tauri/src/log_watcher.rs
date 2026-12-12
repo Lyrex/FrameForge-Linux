@@ -358,6 +358,14 @@ pub(crate) fn handle_riven_events(
     }
 }
 
+/// The era to open the picker with: the detected one, or `"ALL"` when OCR read none.
+fn era_or_all(detected: Option<String>) -> (String, bool) {
+    match detected {
+        Some(era) => (era, false),
+        None => ("ALL".to_string(), true),
+    }
+}
+
 /// Detect the relic-pick screen trigger and its dismiss from freshly-read EE.log text.
 /// `last_relic_pick_trigger` is the caller's cooldown state, carried across calls.
 pub(crate) fn handle_relic_pick_events(
@@ -386,9 +394,18 @@ pub(crate) fn handle_relic_pick_events(
                     || !state.relic_pick_overlay_enabled.load(Ordering::SeqCst) {
                     return;
                 }
-                let era = crate::ocr::detect_fissure_era();
-                info!("relic-pick: OCR result = {:?}", era);
-                if let Some(era) = era {
+                let detected = crate::ocr::detect_fissure_era();
+                info!("relic-pick: OCR result = {:?}", detected);
+                let (era, fell_back) = era_or_all(detected);
+                if fell_back {
+                    info!("relic-pick: era not read, opening with all eras");
+                    let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+                    let _ = append_to_file(
+                        &state.overlay_log,
+                        &format!("[RELIC PICK] era not read, opened with all eras — {}\n", ts),
+                    );
+                }
+                {
                     let payload = build_relic_pick_payload(&era, &app_clone);
                     let state = app_clone.state::<AppState>();
                     if !state.overlays_enabled.load(Ordering::SeqCst)
@@ -721,14 +738,6 @@ impl VoidProjectionState {
     pub(crate) fn consume_sequence_completed(&mut self) -> bool {
         std::mem::take(&mut self.sequence_completed)
     }
-
-    pub(crate) fn take_own_item(&mut self) -> Option<String> {
-        if self.own_item.is_empty() {
-            None
-        } else {
-            Some(std::mem::take(&mut self.own_item))
-        }
-    }
 }
 
 /// Update the VoidProjections reward-handshake state from newly appended EE.log lines.
@@ -814,48 +823,6 @@ pub(crate) fn collect_void_projection_state(
     }
 }
 
-/// Apply the local player's EE.log reward before the next memory scan completes.
-pub(crate) fn apply_reward_inventory_update(
-    app: &tauri::AppHandle,
-    store_path: String,
-    session_log_path: &std::path::Path,
-) {
-    let inv_path = crate::worldstate::store_to_unique(&store_path);
-    let state: tauri::State<AppState> = app.state();
-    let (old_qty, new_qty) = {
-        let mut quantities = state.current_quantities.lock().unwrap_or_else(|e| e.into_inner());
-        let old = *quantities.get(&inv_path).unwrap_or(&0);
-        let new = old + 1;
-        quantities.insert(inv_path.clone(), new);
-        (old, new)
-    };
-    let item_name = inv_path.split('/').next_back().unwrap_or("?").to_string();
-    let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&state.changes_log_path)
-    {
-        use std::io::Write;
-        let _ = writeln!(
-            file,
-            "[{}] EE.log Reward | {} | {} → {} (gets reward)",
-            timestamp, item_name, old_qty, new_qty
-        );
-    }
-    let _ = app.emit(events::INVENTORY_REWARD, serde_json::json!({ "path": inv_path, "qty": new_qty }));
-    let _ = append_to_file(
-        session_log_path,
-        &format!(
-            "[REWARD] Inventory updated from EE.log\n\
-             ├─ Store path : {}\n\
-             ├─ Inv path   : {}\n\
-             └─ Qty        : {} → {}\n\n",
-            store_path, inv_path, old_qty, new_qty
-        ),
-    );
-}
-
 /// Handle an EE.log reward-screen dismissal and schedule the overlay cleanup.
 ///
 /// "Relic reward screen shut down" fires when the player selects a reward (or
@@ -932,14 +899,6 @@ pub(crate) fn dismiss_relic_rewards(
     if lower.contains("matchingservice::endsession") {
         session_relics.clear();
     }
-    if let Some(store_path) = projection_state.take_own_item() {
-        // The bump previews the next memory scan. With the monitor off no scan
-        // follows to confirm it, so the count is left alone.
-        if monitor_on {
-            apply_reward_inventory_update(app, store_path, session_log_path);
-        }
-    }
-
     // EE.log is sometimes buffered: the "shut down" line can arrive 1-2 s after
     // the trigger even though the in-game screen was open much longer, so the
     // overlay stays up at least this long once rewards were shown.
@@ -2012,7 +1971,7 @@ mod void_projection_tests {
         assert!(state.consume_sequence_completed());
         assert!(!state.consume_sequence_completed());
         assert_eq!(
-            state.take_own_item().as_deref(),
+            Some(state.own_item.as_str()),
             Some("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel"),
         );
     }
@@ -2094,5 +2053,20 @@ mod riven_close_tests {
     fn does_nothing_without_an_open_session() {
         let mut fire = None;
         assert!(!take_riven_hudvis_close(LINE, &mut fire));
+    }
+}
+
+#[cfg(test)]
+mod era_fallback_tests {
+    use super::era_or_all;
+
+    #[test]
+    fn unread_era_opens_all() {
+        assert_eq!(era_or_all(None), ("ALL".to_string(), true));
+    }
+
+    #[test]
+    fn detected_era_is_kept() {
+        assert_eq!(era_or_all(Some("MESO".into())), ("MESO".to_string(), false));
     }
 }
