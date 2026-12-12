@@ -1627,25 +1627,20 @@ mod corpus_tests {
     ///
     /// The corpus is not vendored: it is megabytes of real reward screens that
     /// already live in the sibling `wfinfo-ng` checkout, so the test skips when
-    /// it is missing rather than failing. `WFINFO_TEST_IMAGES` overrides the
-    /// location. Expect roughly one OCR pass per image — this is the slow test.
+    /// it is missing unless `FRAMEFORGE_REQUIRE_CORPUS=1`. `WFINFO_TEST_IMAGES`
+    /// overrides the location. Expect roughly one OCR pass per image — this is
+    /// the slow test.
     #[test]
     fn reward_extraction_matches_the_labelled_corpus() {
-        let dir = std::path::PathBuf::from(
-            std::env::var("WFINFO_TEST_IMAGES").unwrap_or_else(|_| {
-                format!("{}/../../wfinfo-ng/test-images", env!("CARGO_MANIFEST_DIR"))
-            }),
-        );
-        let manifest = match std::fs::read_to_string(dir.join("manifest.json")) {
-            Ok(m) => m,
-            Err(_) => {
-                eprintln!(
-                    "skipping: no reward corpus at {} (set WFINFO_TEST_IMAGES)",
-                    dir.display()
-                );
-                return;
-            }
+        let Some(dir) = crate::test_corpus::find(
+            "WFINFO_TEST_IMAGES",
+            "wfinfo-ng/test-images",
+            "manifest.json",
+        ) else {
+            return;
         };
+        let manifest = std::fs::read_to_string(dir.join("manifest.json"))
+            .expect("corpus manifest is readable");
         let manifest: serde_json::Value =
             serde_json::from_str(&manifest).expect("corpus manifest is JSON we generated");
         let images = manifest["images"]
