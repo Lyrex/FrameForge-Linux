@@ -924,7 +924,16 @@ pub fn extract_reward_items_twophase(
     let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item, debug_dir } = params;
 
     // ── 1. Raw OCR ────────────────────────────────────────────────────────────
-    let engine_output = run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered);
+    // Reward screens average 30–40 even on their dark backgrounds, so a frame
+    // below 10 is an unmapped or obscured window. Reading one costs a 4K frame
+    // two empty Tesseract passes.
+    const NEAR_BLACK: u32 = 10;
+    let avg = avg_brightness(pixels);
+    let engine_output = if avg < NEAR_BLACK {
+        Ok(Default::default())
+    } else {
+        run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered)
+    };
 
     let (raw_full, ocr_lines) =
         match engine_output {
@@ -938,7 +947,6 @@ pub fn extract_reward_items_twophase(
         //   Game content → OCR engine issue (tessdata missing/language)
         let debug_bmp = debug_dir.join("frameforge_capture_debug.bmp");
         let _ = std::fs::write(&debug_bmp, to_bmp(pixels, pix_w, pix_h));
-        let avg = avg_brightness(pixels);
         let kind = if avg < 30 { "dark-frame" } else { "ocr-empty" };
         return (false, false, vec![], vec![], format!(
             "├─ Capture  : {}\n└─ OCR      : returned no text ({}, avg={})\n   Saved: {}",
@@ -1757,6 +1765,30 @@ mod tests {
             });
             assert_eq!(items, vec![want.to_string()], "read {read:?}\n{diag}");
         }
+    }
+
+    #[test]
+    fn a_black_frame_is_reported_dark_without_being_read() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let (w, h) = (64, 32);
+        let read = |grey: u8| {
+            let frame = vec![grey; (w * h * 4) as usize];
+            let before = TESSERACT_RUNS.with(|n| n.get());
+            let (_, _, _, _, diag) = extract_reward_items_twophase(crate::OcrParams {
+                pixels: &frame, pix_w: w, pix_h: h, game_h: h,
+                catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
+                own_item: None, debug_dir: dir.path(),
+            });
+            (TESSERACT_RUNS.with(|n| n.get()) - before, diag)
+        };
+
+        let (runs, diag) = read(0);
+        assert_eq!(runs, 0, "{diag}");
+        assert!(diag.contains("dark-frame"), "{diag}");
+
+        // Reward screens average 30–40, so a frame this dim may still hold text.
+        let (runs, diag) = read(20);
+        assert!(runs > 0, "{diag}");
     }
 
     #[test]
