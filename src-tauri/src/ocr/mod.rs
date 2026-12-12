@@ -1220,10 +1220,13 @@ pub fn match_reward_items(
         // Blueprint") is already resolved correctly by the word-count
         // tiebreak above and must not be re-flagged here.
         //
-        // Require 0.67 for per-column. Items where only "prime"+"blueprint" match
-        // score exactly 0.667 (still rejected). A specific word matched via suffix
-        // or Levenshtein + one generic word scores ≥0.69 and is now accepted,
-        // preventing the fallback which can cross-contaminate words from other columns.
+        // Require 0.67 per column. Two OCR words that are both generic ("prime",
+        // "blueprint") already score about 0.93 against every "X Prime
+        // Blueprint", so the threshold does not reject them; the tie rule
+        // below does, because all those names score the same. One extra
+        // garbled word drops the score to about 0.63, which the threshold
+        // rejects. A rejected column falls back to raw text instead of
+        // borrowing words from other columns.
         if best_score < 0.67 || (!icon_accepted && text_tied && !full_word_match) {
             // Unknown item (WFCD not yet updated or OCR garbled).
             // Emit raw OCR text with a "?:" prefix so the overlay can still show something.
@@ -1684,6 +1687,29 @@ mod tests {
 
     fn ocr_words(words: &[&str]) -> std::collections::HashSet<String> {
         words.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn generic_words_alone_pass_the_threshold_but_tie_across_names() {
+        let words = ocr_words(&["prime", "blueprint"]);
+        let saryn = score_item("Saryn Prime Blueprint", &words);
+        let rhino = score_item("Rhino Prime Blueprint", &words);
+        assert!((saryn - 0.927).abs() < 0.001, "{saryn}");
+        assert_eq!(saryn, rhino);
+    }
+
+    #[test]
+    fn a_garbled_third_word_drops_generic_words_below_the_threshold() {
+        let words = ocr_words(&["prime", "blueprint", "xqzvk"]);
+        let s = score_item("Saryn Prime Blueprint", &words);
+        assert!((s - 0.627).abs() < 0.001, "{s}");
+    }
+
+    #[test]
+    fn one_specific_word_and_one_generic_word_score_like_two_generic_words() {
+        let words = ocr_words(&["saryn", "blueprint"]);
+        let s = score_item("Saryn Prime Blueprint", &words);
+        assert!((s - 0.927).abs() < 0.001, "{s}");
     }
 
     #[test]
