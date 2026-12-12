@@ -1244,7 +1244,7 @@ fn unlocated<'a>(o: &'a Opportunity, plan: &'a CraftPlan) -> impl Iterator<Item 
         .chain(o.drop.iter().flat_map(|r| &r.parts).map(|p| p.unique_name.as_str()))
         .collect();
     // Research hands out every part blueprint its lab lists, so those need
-    // no drop source.
+    // no drop location.
     let lab = match &o.source.route { Some(RouteKind::Research { lab }) => Some(lab.as_str()), _ => None };
     let researched = move |r: &Requirement| lab.is_some() && research_lab(r.name.strip_suffix(" Blueprint").unwrap_or(&r.name)) == lab;
     plan.shortages().filter(move |r| !located.contains(r.unique_name.as_str()) && !researched(r))
@@ -2961,7 +2961,7 @@ mod tests {
     }
 
     #[test]
-    fn curated_drop_sources_locate_parts_the_fetched_data_lost() {
+    fn curated_drop_locations_locate_parts_the_fetched_data_lost() {
         const FOLLIE: &str = "/Lotus/Powersuits/Inkblot/Inkblot";
         const FOLLIE_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieBlueprint";
         const FOLLIE_CHASSIS: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisComponent";
