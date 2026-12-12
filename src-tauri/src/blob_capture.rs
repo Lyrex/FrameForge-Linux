@@ -60,6 +60,33 @@ const WALK_MAX_INTERVAL: std::time::Duration = std::time::Duration::from_secs(90
 /// schedule.
 const BLOB_PROBE_FALLBACK: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The inventory-update replayed at startup from the persisted cache. It carries
+/// the cache's own scan time (none for a cache that never recorded one), not the
+/// current time.
+fn startup_replay(inv: &MonitorStartupState, game_running: bool, player_name: Option<String>) -> InventoryUpdate {
+    let mut quantities = inv.known.clone();
+    for (k, &amount) in &inv.unique_quantities { quantities.entry(k.clone()).or_insert(amount); }
+    for (path, mc) in &inv.known_mods { quantities.entry(path.clone()).or_insert(mc.total); }
+    InventoryUpdate {
+        quantities,
+        crafting: vec![],
+        mastery_rank: inv.current_mastery_rank,
+        mastery_data: inv.current_mastery_data.clone(),
+        owned_levels: inv.current_owned_levels.clone(),
+        changes: vec![],
+        consumed_suits: inv.current_consumed_suits.clone(),
+        mods: inv.known_mods.clone(),
+        socketed_shards: inv.current_socketed_shards.clone(),
+        forma_counts: inv.current_forma_counts.clone(),
+        warframe_running: game_running,
+        scanned_at: inv.cached_scanned_at,
+        from_cache: true,
+        is_full_pass: true,
+        player_name,
+        companions: inv.current_companions.clone(),
+    }
+}
+
 /// Whether a full region walk is worth its cost this tick.
 ///
 /// A walk reads gigabytes and drops the player's framerate, so most of these
@@ -133,28 +160,9 @@ pub(crate) fn spawn_blob_capture_thread(
         // inventory data without waiting for the scan to finish.
         {
             let game_found = Platform::find_warframe_pid().is_some();
-            let now_pre = chrono::Utc::now().timestamp();
-            let mut initial_qty = inv.known.clone();
-            for (k, &amount) in &inv.unique_quantities { initial_qty.entry(k.clone()).or_insert(amount); }
-            for (path, mc) in &inv.known_mods { initial_qty.entry(path.clone()).or_insert(mc.total); }
-            let _ = app.emit(events::INVENTORY_UPDATE, InventoryUpdate {
-                quantities: initial_qty,
-                crafting: vec![],
-                mastery_rank: inv.current_mastery_rank,
-                mastery_data: inv.current_mastery_data.clone(),
-                owned_levels: inv.current_owned_levels.clone(),
-                changes: vec![],
-                consumed_suits: inv.current_consumed_suits.clone(),
-                mods: inv.known_mods.clone(),
-                socketed_shards: inv.current_socketed_shards.clone(),
-                forma_counts: inv.current_forma_counts.clone(),
-                warframe_running: game_found,
-                scanned_at: now_pre,
-                is_full_pass: true,
-                player_name: app.state::<AppState>().local_player_name
-                    .lock().ok().and_then(|g| g.clone()),
-                companions: inv.current_companions.clone(),
-            });
+            let player_name = app.state::<AppState>().local_player_name
+                .lock().ok().and_then(|g| g.clone());
+            let _ = app.emit(events::INVENTORY_UPDATE, startup_replay(&inv, game_found, player_name));
         }
 
         let mut last_walk_time: Option<std::time::Instant> = None;
@@ -283,7 +291,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     mastery_rank: inv.current_mastery_rank,
                     mastery_data: if send_mastery { inv.current_mastery_data.clone() } else { HashMap::new() },
                     owned_levels: if send_mastery { inv.current_owned_levels.clone() } else { HashMap::new() },
-                    changes: vec![], warframe_running: game_running, scanned_at: now,
+                    changes: vec![], warframe_running: game_running, scanned_at: Some(now), from_cache: false,
                     consumed_suits: inv.current_consumed_suits.clone(),
                     mods: inv.known_mods.clone(),
                     socketed_shards: inv.current_socketed_shards.clone(),
@@ -664,7 +672,8 @@ fn process_blob(
         owned_levels: inv.current_owned_levels.clone(),
         changes,
         warframe_running: true,
-        scanned_at:   now,
+        scanned_at:   Some(now),
+        from_cache:       false,
         consumed_suits:   inv.current_consumed_suits.clone(),
         mods:             inv.known_mods.clone(),
         socketed_shards:  inv.current_socketed_shards.clone(),
@@ -725,6 +734,33 @@ fn carry_missed_uniques(
         carried.push(path);
     }
     carried
+}
+
+#[cfg(test)]
+mod startup_replay_tests {
+    use super::startup_replay;
+    use crate::inventory_state::persist_inventory_state_cache;
+    use crate::monitor::init_monitor_startup_state;
+    use std::sync::{Arc, Mutex};
+
+    fn replay(scanned_at: Option<i64>) -> crate::monitor::InventoryUpdate {
+        let (_dir, path) = crate::cache::test_scratch("startup-replay");
+        persist_inventory_state_cache(&path, |c| c.last_scanned_at = scanned_at).expect("cache written");
+        let inv = init_monitor_startup_state(&Arc::new(Mutex::new(Default::default())), &Arc::new(Mutex::new(Default::default())), &path);
+        startup_replay(&inv, false, None)
+    }
+
+    #[test]
+    fn replay_is_marked_from_cache_and_carries_the_cached_scan_time() {
+        let p = replay(Some(1_700_000_000));
+        assert!(p.from_cache && p.is_full_pass);
+        assert_eq!(p.scanned_at, Some(1_700_000_000));
+    }
+
+    #[test]
+    fn replay_of_a_cache_without_scan_time_sends_none() {
+        assert_eq!(replay(None).scanned_at, None);
+    }
 }
 
 #[cfg(test)]
