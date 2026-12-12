@@ -237,7 +237,7 @@ const SYNDICATES: &[Syndicate] = &[
     Syndicate { name: "The Holdfasts", tag: "ZarimanSyndicate", ranks: &["Fallen", "Watcher", "Guardian", "Seraph", "Angel"] },
     Syndicate { name: "Kahl's Garrison", tag: "KahlSyndicate", ranks: &["Shelter", "Encampment", "Fort", "Settlement", "Home"] },
     Syndicate { name: "Cavia", tag: "EntratiLabSyndicate", ranks: &["Stranger", "Acquaintance", "Associate", "Friend", "Family"] },
-    Syndicate { name: "The Hex", tag: "HexSyndicate", ranks: &["Stranger", "Acquaintance", "Associate", "Friend", "Family"] },
+    Syndicate { name: "The Hex", tag: "HexSyndicate", ranks: &["Leftovers", "Fresh Slice", "2-For-1", "Hot & Fresh", "Pizza Party"] },
 ];
 
 pub(crate) fn syndicate(name: &str) -> Option<&'static Syndicate> {
@@ -417,6 +417,8 @@ mod tests {
         assert_eq!((ostron.rank_of("(Hok), Neutral"), ostron.rank_of("(Old Man Suumbaat), Surah")), (Some(0), Some(4)));
         assert_eq!(syndicate("Kahl's Garrison").and_then(|s| s.rank_of("Home")), Some(5), "Kahl's Garrison starts at rank 1");
         assert_eq!(syndicate("Cephalon Simaris").and_then(|s| s.rank_of("")), None);
+        let hex = syndicate("The Hex").expect("listed");
+        assert_eq!((hex.rank_of("Leftovers"), hex.rank_of("(Arthur), Pizza Party"), hex.rank_of("Neutral"), hex.rank_of("Family")), (Some(1), Some(5), Some(0), None));
         assert!(syndicate("Baro Ki'Teer").is_none());
     }
 }
