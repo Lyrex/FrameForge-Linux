@@ -17,7 +17,7 @@ export function NoticeStack() {
     <div role="status" aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-90 flex-col gap-2">
       {list.map(n => (
         <div key={n.id} className={`pointer-events-auto flex items-start gap-2 rounded-6 border bg-surface px-3 py-2 text-13 shadow-lg ${LEVEL_STYLE[n.level]}`}>
-          <span className="flex-1 break-words whitespace-pre-wrap text-foreground">{n.message}</span>
+          <span className="flex-1 wrap-break-word whitespace-pre-wrap text-foreground">{n.message}</span>
           <ModalCloseButton aria-label="Dismiss" onClick={() => notices.dismiss(n.id)}>✕</ModalCloseButton>
         </div>
       ))}
