@@ -3,8 +3,7 @@
         "path": "/Lotus/Types/Recipes/Components/VorBoltRemoverFakeItem",
         "name": "Ascaris Negator",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": false
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/ChromaBeaconCComponent",
@@ -18,8 +17,7 @@
         "path": "/Lotus/Types/Recipes/WarframeRecipes/ChromaBeaconCBlueprint",
         "name": "Chroma Mark Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Weapons/Tenno/Melee/MeleeTrees/StaffCmbOneMeleeTree",
@@ -31,99 +29,85 @@
         "path": "/Lotus/Types/Recipes/WarframeRecipes/GarudaSystemsBlueprint",
         "name": "Garuda Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/EmberSystemsBlueprint",
         "name": "Ember Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/FrostSystemsBlueprint",
         "name": "Frost Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/RevenantSystemsBlueprint",
         "name": "Revenant Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/AnimusSystemsBlueprint",
         "name": "Equinox Day Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/AnimaHelmetBlueprint",
         "name": "Equinox Night Neuroptics Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Helmets/StatlessRhinoAltHelmetBlueprint",
         "name": "Rhino Thrak Helmet Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Helmets/StatlessEmberAltHelmetBlueprint",
         "name": "Ember Phoenix Helmet Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SpinnerexHandleBlueprint",
         "name": "Spinnerex Handle Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SpinnerexStringBlueprint",
         "name": "Spinnerex String Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/VinquibusReceiverBlueprint",
         "name": "Vinquibus Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/VinquibusBarrelBlueprint",
         "name": "Vinquibus Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/VinquibusBladeBlueprint",
         "name": "Vinquibus Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/VinquibusStockBlueprint",
         "name": "Vinquibus Stock Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Weapons/Tenno/Bayonet/TnBayonetMeleeWeapon",
@@ -135,386 +119,331 @@
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/AmbassadorReceiverBlueprint",
         "name": "Ambassador Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/AmbassadorBarrelBlueprint",
         "name": "Ambassador Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/AmbassadorStockBlueprint",
         "name": "Ambassador Stock Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GrnGhoulSawBladeBlueprint",
         "name": "GhoulSaw Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GrnGhoulSawChassisBlueprint",
         "name": "GhoulSaw Chassis Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GrnGhoulSawHandleBlueprint",
         "name": "GhoulSaw Handle Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/AmbassadorReceiverBlueprint",
         "name": "Ambassador Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/InfTransformClawsWeaponBladeBlueprint",
         "name": "Keratinos Blades Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/ThanotechPistolBarrelBlueprint",
         "name": "Sepulcrum Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/NokkoArchGunReceiverBlueprint",
         "name": "Arbucep Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/NokkoArchGunStockBlueprint",
         "name": "Arbucep Stock Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowUpperLimbBlueprint",
         "name": "Cinta Upper Limb Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowLowerLimbBlueprint",
         "name": "Cinta Lower Limb Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DaxDuviriAsymmetricalLongBowStringBlueprint",
         "name": "Cinta String Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuviriRifleBarrelBlueprint",
         "name": "Aeolak Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuviriRifleReceiverBlueprint",
         "name": "Aeolak Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuviriRifleStockBlueprint",
         "name": "Aeolak Stock Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuviriHeavyScytheHandleBlueprint",
         "name": "Hespar Handle Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/NaginataBladeBlueprint",
         "name": "Amanata Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GunbrellaBarrelBlueprint",
         "name": "Higasa Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GunbrellaReceiverBlueprint",
         "name": "Higasa Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/LasSilencedPistolBarrelBlueprint",
         "name": "Vesper 77 Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/LasSilencedPistolReceiverBlueprint",
         "name": "Vesper 77 Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/LasSilencedPistolStockBlueprint",
         "name": "Vesper 77 Stock Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/EntFistIncarnonBladeBlueprint",
         "name": "Ruvox Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/EntFistIncarnonGloveBlueprint",
         "name": "Ruvox Glove Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GalariakPrimeBladeBlueprint",
         "name": "Galariak Prime Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/GalariakPrimeHandleBlueprint",
         "name": "Galariak Prime Handle Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SagekPrimeBarrelBlueprint",
         "name": "Sagek Prime Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SagekPrimeReceiverBlueprint",
         "name": "Sagek Prime Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/OrionScytheBladeBlueprint",
         "name": "Wrath Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/OrionScytheHandleBlueprint",
         "name": "Wrath Handle Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SiriusScytheBladeBlueprint",
         "name": "Pride Blade Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/SiriusScytheHandleBlueprint",
         "name": "Pride Handle Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/EnkausBarrelBlueprint",
         "name": "Enkaus Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/EnkausReceiverBlueprint",
         "name": "Enkaus Receiver Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/1999EntHybridPistolBarrelBlueprint",
         "name": "Riot-848 Barrel Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/1999EntHybridPistolStockBlueprint",
         "name": "Riot-848 Stock Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/ArchwingRecipes/PrimeArchwing/PrimeArchwingWingsBlueprint",
         "name": "Odonata Prime Wings Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/LandingCraftRecipes/ZarimanShip/ZarimanShipFuselageBlueprint",
         "name": "Parallax Fuselage Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/LandingCraftRecipes/ZarimanShip/ZarimanShipAvionicsBlueprint",
         "name": "Parallax Avionics Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/LandingCraftRecipes/ZarimanShip/ZarimanShipEnginesBlueprint",
         "name": "Parallax Engines Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/LandingCraftRecipes/BlueSky/BlueSkyEnginesBlueprint",
         "name": "Nightwave Avionics Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/LandingCraftRecipes/Mantys/MantysStarChartBlueprint",
         "name": "Mantis Avionics Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/LandingCraftRecipes/Mantys/MantysPowerCoreBlueprint",
         "name": "Mantis Engines Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/StoreItems/Consumables/TenCipherBlueprint",
         "name": "Cipher X 10 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/StoreItems/Consumables/LisetAirSupportHundredBlueprint",
         "name": "Air Support Charges X 100 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/StoreItems/Consumables/Restoratives/TeamHealTotemBlueprint",
         "name": "Squad Health Restore (Small) Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/StoreItems/Consumables/Restoratives/TeamAmmoTotemBlueprint",
         "name": "Squad Ammo Restore (Small) Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/StoreItems/Consumables/Restoratives/TeamShieldTotemBlueprint",
         "name": "Squad Shield Restore (Small) Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/StoreItems/Consumables/Restoratives/TenTeamHealTotemBlueprint",
         "name": "Squad Health Restore (Small) X 10 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Weapons/ClanTech/Chemical/LargeHundredTeamAmmoBlueprint",
         "name": "Squad Ammo Restore (Large) X 100 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Weapons/ClanTech/Chemical/ClanTenTeamAmmoBlueprint",
         "name": "Squad Ammo Restore (Medium) X 10 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Weapons/ClanTech/Energy/LargeHundredTeamEnergyBlueprint",
         "name": "Squad Energy Restore (Large) X 100 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Weapons/ClanTech/Energy/LargeHundredTeamShieldBlueprint",
         "name": "Squad Shield Restore (Large) X 100 Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/InfUziWeaponBarrelBlueprint",
@@ -1260,84 +1189,72 @@
         "path": "/Lotus/Types/Recipes/Weapons/DuelistBowBlueprint",
         "name": "Cintra Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowGrip",
         "name": "Cintra Grip",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowLowerLimb",
         "name": "Cintra Lower Limb",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowString",
         "name": "Cintra String",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowUpperLimb",
         "name": "Cintra Upper Limb",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/CitrinePrimeChassisComponent",
         "name": "Citrine Prime Chassis Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/CitrinePrimeHelmetComponent",
         "name": "Citrine Prime Neuroptics Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/CitrinePrimeSystemsComponent",
         "name": "Citrine Prime Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": true,
-        "is_stackable": true
+        "tradeable_wfm": true
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/NarinBlueprint",
         "name": "Narin Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/NarinChassisComponent",
         "name": "Narin Chassis Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/NarinHelmetComponent",
         "name": "Narin Neuroptics Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/WarframeRecipes/NarinSystemsComponent",
         "name": "Narin Systems Blueprint",
         "category": "Blueprints",
-        "tradeable_wfm": false,
-        "is_stackable": true
+        "tradeable_wfm": false
     }
 ]
