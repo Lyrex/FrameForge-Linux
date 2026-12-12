@@ -190,7 +190,7 @@ pub fn probe_tick(
     let Ok(process) = Platform::open_process(pid) else { return (None, false) };
     let regions: Vec<MemoryRegionInfo> = process.regions_from(0).collect();
     let sync = sync_marker_is_new(linux_newest_sync_timestamp(process.as_ref(), &regions));
-    if !(force || sync) {
+    if !stitch_due(force, sync) {
         return (None, sync);
     }
     // The stitch the probe feeds is capped at `MAX_SCAN` in total, so no
@@ -198,6 +198,12 @@ pub fn probe_tick(
     let source = ProcessRegions::new(process, 0, MAX_SCAN, MAX_SCAN, None, None);
     let source = StitchGuard(Box::new(source));
     (Some(probe_outcome(scan_cached_blob(&source), &blob_tx)), sync)
+}
+
+/// With no blob address remembered there is nothing to compare against, so
+/// the scan runs regardless of the caller's schedule.
+fn stitch_due(force: bool, sync: bool) -> bool {
+    force || sync || !crate::memory_scanner::has_cached_blob()
 }
 
 /// Newest sync-marker timestamp currently in the game's log buffers, probing
@@ -588,13 +594,27 @@ mod tests {
         delta.extend_from_slice(BLOB_TAIL);
         LAST_BLOB_REGION.store(delta.as_ptr() as u64, Ordering::Relaxed);
         let outcome = probe_outcome(probe(vec![region(&delta)]), &blob_tx);
-        assert_eq!(outcome, ScanOutcome::CacheMiss);
+        assert_eq!(outcome, ScanOutcome::CacheMiss { blob_known: true });
 
         LAST_BLOB_REGION.store(data.as_ptr() as u64 + 8, Ordering::Relaxed);
         let outcome = probe_outcome(probe(vec![region(&data)]), &blob_tx);
-        assert_eq!(outcome, ScanOutcome::CacheMiss);
+        assert_eq!(outcome, ScanOutcome::CacheMiss { blob_known: true });
         assert!(blob_rx.try_recv().is_err(), "a miss must not send anything");
 
+        reset_last_blob_region();
+        let outcome = probe_outcome(None, &blob_tx);
+        assert_eq!(outcome, ScanOutcome::CacheMiss { blob_known: false });
+    }
+
+    #[test]
+    fn an_empty_blob_cache_forces_the_stitch() {
+        let _guard = blob_digest_test_guard();
+        reset_last_blob_region();
+        assert!(stitch_due(false, false));
+        LAST_BLOB_REGION.store(8, Ordering::Relaxed);
+        assert!(!stitch_due(false, false));
+        assert!(stitch_due(true, false));
+        assert!(stitch_due(false, true));
         reset_last_blob_region();
     }
 
