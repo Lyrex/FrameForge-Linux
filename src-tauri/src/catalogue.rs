@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::collections::HashMap;
 use tauri::{Emitter, Manager, State};
-use crate::app_state::AppState;
+use crate::app_state::{AppState, CorrectionEntry};
 use crate::inventory_state::{persist_inventory_state_cache, CachedItem};
 use crate::monitor::CraftingJob;
 use crate::wfcd::{RecipeComponent, WfcdItem};
@@ -264,6 +264,15 @@ fn prime_set_prefix(name: &str) -> Option<String> {
     Some(name[..pos + 5].to_string()) // 5 = "prime".len()
 }
 
+/// WFCD gives a cap only to items above 30, and none to Necramechs, prisms
+/// or Kitgun chambers.
+fn catalogue_cap(corrections: &HashMap<String, CorrectionEntry>, i: &WfcdItem) -> Option<u32> {
+    let correction = corrections.get(&i.unique_name);
+    if mastery_rules::masterable(correction, i.masterable, &i.unique_name) == Some(true) {
+        Some(mastery_rules::rank_cap(correction, &i.unique_name, i.max_level_cap))
+    } else { i.max_level_cap }
+}
+
 #[tracing::instrument(level = "info", skip_all)]
 fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
     // Clone data and release locks immediately — the catalog build below is O(n²)
@@ -381,7 +390,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
             vaulted,
             ducats:        i.ducats,
             mastery_req:   i.mastery_req,
-            max_level_cap: i.max_level_cap,
+            max_level_cap: catalogue_cap(corrections, i),
             masterable:    i.masterable,
             tradeable_wfm: None,
             source_type:   None,
@@ -752,7 +761,7 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
                 vaulted:       i.vaulted,
                 ducats:        i.ducats,
                 mastery_req:   i.mastery_req,
-                max_level_cap: i.max_level_cap,
+                max_level_cap: catalogue_cap(corrections, i),
                 masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
                 tradeable_wfm: None,
                 source_type:   None,
@@ -810,7 +819,7 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
             vaulted:       i.vaulted,
             ducats:        i.ducats,
             mastery_req:   i.mastery_req,
-            max_level_cap: i.max_level_cap,
+            max_level_cap: catalogue_cap(corrections, i),
             masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
             tradeable_wfm: None,
             source_type:   Some(source.to_string()),
@@ -933,5 +942,28 @@ mod acquired_source_label_tests {
         assert_eq!(acquired_source_label("Plinx", "/Lotus/Weapons/Tenno/ZawWeapon/Plinx"), "zaw");
         assert_eq!(acquired_source_label("Mote Prism", "/Lotus/Weapons/Tenno/Amp/MotePrism"), "amp");
         assert_eq!(acquired_source_label("Some Other Weapon", "/Lotus/Weapons/Other/Weapon"), "acquired");
+    }
+}
+
+#[cfg(test)]
+mod catalogue_cap_tests {
+    use super::*;
+
+    fn wfcd(path: &str, masterable: Option<bool>) -> WfcdItem {
+        WfcdItem { unique_name: path.into(), masterable, ..Default::default() }
+    }
+
+    #[test]
+    fn masterable_items_without_a_wfcd_cap_get_their_rank_cap() {
+        let none = HashMap::new();
+        // WFCD marks prisms not masterable.
+        let prism = wfcd("/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartA", Some(false));
+        let chamber = wfcd("/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelAPart", Some(true));
+        let voidrig = wfcd("/Lotus/Powersuits/EntratiMech/NechroTech", Some(true));
+        let ferrite = wfcd("/Lotus/Types/Items/MiscItems/Ferrite", None);
+        assert_eq!(catalogue_cap(&none, &prism), Some(30));
+        assert_eq!(catalogue_cap(&none, &chamber), Some(30));
+        assert_eq!(catalogue_cap(&none, &voidrig), Some(40));
+        assert_eq!(catalogue_cap(&none, &ferrite), None);
     }
 }
