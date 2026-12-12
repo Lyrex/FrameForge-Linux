@@ -106,7 +106,8 @@ pub struct FetchResult {
     /// entry per location
     #[serde(default)]
     pub drop_locations: HashMap<String, Vec<DropLocation>>,
-    /// relic unique_name → 6 rewards sorted Bronze×3, Silver×2, Gold×1
+    /// relic unique_name, one key per refinement → 6 rewards sorted
+    /// Bronze×3, Silver×2, Gold×1
     pub relic_rewards: HashMap<String, Vec<RelicReward>>,
     /// blueprint_unique → (display name, ducats)
     /// Built from ExportRecipes × WFCD display_names. Used to enrich the frontend catalog.
@@ -1079,10 +1080,8 @@ fn parse_relics_rewards(
     let mut result: HashMap<String, Vec<RelicReward>> = HashMap::new();
 
     for relic in relics {
-        // Key by display name ("Lith A1 Intact") so build_relic_pick_payload can join
-        // by name from wfcd_items. Accept any uniqueName path format (Lotus or /Game/).
-        let relic_name = match relic.get("name").and_then(|v| v.as_str()) {
-            Some(n) if !n.is_empty() => n.to_string(),
+        let relic_path = match relic.get("uniqueName").and_then(|v| v.as_str()) {
+            Some(p) if !p.is_empty() => p.to_string(),
             _ => continue,
         };
 
@@ -1140,14 +1139,7 @@ fn parse_relics_rewards(
 
         reward_list.sort_by_key(|r| match r.rarity.as_str() { "Silver" => 1u8, "Gold" => 2, _ => 0 });
         if !reward_list.is_empty() {
-            // Also key by uniqueName (EE.log path) so the OCR prefilter can look
-            // up directly by the path it gets from EE.log without any decoding.
-            if let Some(unique_name) = relic.get("uniqueName").and_then(|v| v.as_str()) {
-                if !unique_name.is_empty() {
-                    result.insert(unique_name.to_string(), reward_list.clone());
-                }
-            }
-            result.insert(relic_name, reward_list);
+            result.insert(relic_path, reward_list);
         }
     }
 
@@ -1155,30 +1147,17 @@ fn parse_relics_rewards(
 }
 
 /// WFCD repeats a resource's whole location table on every recipe that
-/// consumes it, so locations dedup on insert. Relic entries dedup where
-/// `relic_drops` is built.
+/// consumes it, so locations dedup on insert. Relic entries are skipped
+/// because `relic_drops` is built from the relic reward tables.
 fn record_drops(
     unique_name: &str,
-    name: &str,
     drops: &[serde_json::Value],
-    raw_drop_entries: &mut HashMap<String, Vec<(String, String, String)>>,
     drop_locations: &mut HashMap<String, Vec<DropLocation>>,
 ) {
     for drop in drops {
         let location = drop.get("location").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
         match drop.get("uniqueName").and_then(|v| v.as_str()) {
-            Some(relic_path) if relic_path.contains("/Game/Projections/") => {
-                let rarity_raw = drop.get("rarity").and_then(|v| v.as_str()).unwrap_or("Common");
-                let rarity = match rarity_raw.to_lowercase().as_str() {
-                    "uncommon" => "Silver",
-                    "rare"     => "Gold",
-                    _          => "Bronze",
-                }.to_string();
-                raw_drop_entries
-                    .entry(relic_path.to_string())
-                    .or_default()
-                    .push((unique_name.to_string(), name.to_string(), rarity));
-            }
+            Some(relic_path) if relic_path.contains("/Game/Projections/") => {}
             _ if location.is_empty() => {}
             _ => {
                 let locations = drop_locations.entry(unique_name.to_string()).or_default();
@@ -1215,9 +1194,10 @@ fn build_relic_name_to_path(json: Option<&serde_json::Value>) -> HashMap<String,
 /// (`DROP_DATA_URL`), used when WFCD's own Relics.json ships empty `rewards[]`
 /// for every entry (observed since 2026-10). This source
 /// has no relic uniqueName (EE.log path) and no per-reward uniqueName, only
-/// display names, so entries are keyed by display name only ("Lith A1
-/// Intact") and `unique_name` is resolved through `name_to_unique`, a
-/// lowercased item-name → uniqueName index built from the finished catalog.
+/// display names, so the relic path is resolved through `relic_name_to_path`
+/// and `unique_name` through `name_to_unique`, a lowercased item-name →
+/// uniqueName index built from the finished catalog. A relic whose path stays
+/// unknown is skipped.
 /// Like WFCD's own data, this source's `rewards[].rarity` string never labels
 /// the 3-slot Common tier (it mislabels those "Uncommon" too), so rarity is
 /// derived structurally from `chance` grouping, exactly as `parse_relics_rewards`
@@ -1243,6 +1223,7 @@ fn parse_relics_rewards_from_drop_data(
     };
 
     let mut result: HashMap<String, Vec<RelicReward>> = HashMap::new();
+    let mut unresolved: Vec<String> = Vec::new();
 
     for relic in relics {
         let tier = relic.get("tier").and_then(|v| v.as_str()).unwrap_or("");
@@ -1294,15 +1275,14 @@ fn parse_relics_rewards_from_drop_data(
 
         reward_list.sort_by_key(|r| match r.rarity.as_str() { "Silver" => 1u8, "Gold" => 2, _ => 0 });
         if !reward_list.is_empty() {
-            // Also key by uniqueName (EE.log path) when Relics.json still carries
-            // the name/uniqueName pair for this relic, so the OCR prefilter
-            // (which looks up by path, not display name) can find it — see
-            // build_relic_name_to_path.
-            if let Some(path) = relic_name_to_path.get(&display_name) {
-                result.insert(path.clone(), reward_list.clone());
+            match relic_name_to_path.get(&display_name) {
+                Some(path) => { result.insert(path.clone(), reward_list); }
+                None => unresolved.push(display_name),
             }
-            result.insert(display_name, reward_list);
         }
+    }
+    if !unresolved.is_empty() {
+        warn!(count = unresolved.len(), relics = ?unresolved, "skipped drop-data relics with no known path");
     }
 
     result
@@ -1323,10 +1303,6 @@ fn fetch_from_wfcd(
     let mut items: Vec<WfcdItem> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut raw_craftable: Vec<(String, &serde_json::Value)> = Vec::new();
-    // relic_path → Vec<(item_unique, item_name, rarity)>
-    // Built by inverting each item's drops[] array (item→relics stored per-item).
-    // WFCD canonicalizes all refinements under the Bronze path — dedup at build time.
-    let mut raw_drop_entries: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
     let mut drop_locations: HashMap<String, Vec<DropLocation>> = HashMap::new();
 
     // Group items by display category to preserve the two-pass structure below.
@@ -1441,11 +1417,8 @@ fn fetch_from_wfcd(
                 }
             }
 
-            // All.json lists drops on the item, so the relic tables come from
-            // inverting them. relic_rewards is built from Relics.json, which
-            // spells out every refinement.
             if let Some(drops_arr) = item.get("drops").and_then(|v| v.as_array()) {
-                record_drops(&unique_name, &name, drops_arr, &mut raw_drop_entries, &mut drop_locations);
+                record_drops(&unique_name, drops_arr, &mut drop_locations);
             }
 
             // Add component parts to catalog
@@ -1460,11 +1433,10 @@ fn fetch_from_wfcd(
                     // the full display name ("Ash Prime Chassis"), parent included.
                     let resolved = resolver.resolve(&cunique);
                     let cname = resolved.as_deref().unwrap_or("");
-                    // Relic and mission drops live on the component, and a
-                    // resource keeps its table whether or not it makes the
-                    // catalogue below.
+                    // A resource keeps its drop table whether or not it makes
+                    // the catalogue below.
                     if let Some(drops_arr) = comp.get("drops").and_then(|v| v.as_array()) {
-                        record_drops(&cunique, cname, drops_arr, &mut raw_drop_entries, &mut drop_locations);
+                        record_drops(&cunique, drops_arr, &mut drop_locations);
                     }
                     let is_part = cunique.starts_with("/Lotus/Types/Recipes/")
                         || cunique.starts_with("/Lotus/Powersuits/")
@@ -1853,17 +1825,6 @@ fn fetch_from_wfcd(
         .filter_map(|i| i.image_name.as_ref().map(|img| (i.name.to_lowercase(), img.clone())))
         .collect();
 
-    // Build relic_drops (item → relics) from raw_drop_entries — used by RelicHelper.
-    let mut relic_drops: HashMap<String, Vec<String>> = HashMap::new();
-    for (relic_path, entries) in &raw_drop_entries {
-        let mut seen: HashSet<String> = HashSet::new();
-        for (item_unique, _, _) in entries {
-            if seen.insert(item_unique.clone()) {
-                relic_drops.entry(item_unique.clone()).or_default().push(relic_path.clone());
-            }
-        }
-    }
-
     // Build relic_rewards from both pre-fetched sources and merge them, rather
     // than treating one as a fallback for total failure of the other — DE's own
     // export (via Relics.json) lags behind on newly-released relics/Primes (e.g.
@@ -1882,12 +1843,23 @@ fn fetch_from_wfcd(
         relic_rewards = drop_data_rewards;
     } else {
         let mut filled = 0u32;
-        for (name, rewards) in drop_data_rewards {
-            relic_rewards.entry(name).or_insert_with(|| { filled += 1; rewards });
+        for (path, rewards) in drop_data_rewards {
+            relic_rewards.entry(path).or_insert_with(|| { filled += 1; rewards });
         }
         if filled > 0 {
             info!(filled, "filled in relics missing from Relics.json using warframe-drop-data");
         }
+    }
+
+    let mut relic_drops: HashMap<String, Vec<String>> = HashMap::new();
+    for (relic_path, rewards) in &relic_rewards {
+        for r in rewards.iter().filter(|r| !r.unique_name.is_empty()) {
+            relic_drops.entry(r.unique_name.clone()).or_default().push(relic_path.clone());
+        }
+    }
+    for relics in relic_drops.values_mut() {
+        relics.sort_unstable();
+        relics.dedup();
     }
 
     // Backfill ducat values that WFCD's components[] no longer carries (the same
@@ -2093,27 +2065,47 @@ mod tests {
     }
 
     #[test]
-    fn component_drops_split_into_relics_and_locations() {
+    fn relic_drops_invert_the_reward_tables_and_other_drops_become_locations() {
         const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
         const CELL: &str = "/Lotus/Types/Items/MiscItems/OrokinCell";
         const AXI: &str = "/Lotus/Types/Game/Projections/T4VoidProjectionGrendelPrimeDBronze";
+        const LITH: &str = "/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeABronze";
+        const MESO: &str = "/Lotus/Types/Game/Projections/T2VoidProjectionVanguardPrimeBBronze";
+        const NEO: &str = "/Lotus/Types/Game/Projections/T3VoidProjectionVanguardPrimeCPlatinum";
         let braton = serde_json::json!({
             "name": "Braton Prime", "uniqueName": "/Lotus/Weapons/Tenno/Rifle/BratonPrime", "category": "Primary",
             "components": [
-                { "name": "Barrel", "uniqueName": BARREL, "drops": [
+                { "uniqueName": BARREL, "itemCount": 1, "drops": [
                     { "location": "Axi A17 Relic (Radiant)", "uniqueName": AXI, "chance": 16.67, "rarity": "Uncommon" },
                     { "location": "Corrupted Vor", "uniqueName": null, "chance": 50.0 },
                     { "location": "Corrupted Vor", "uniqueName": null, "chance": 50.0 },
                     { "location": "Cephalon Simaris", "chance": null },
                 ] },
-                { "name": "Orokin Cell", "uniqueName": CELL, "drops": [{ "location": "Corrupted Vor", "chance": 50.0 }] },
+                { "uniqueName": CELL, "itemCount": 1, "drops": [{ "location": "Corrupted Vor", "chance": 50.0 }] },
             ],
         });
         let cell = serde_json::json!({ "name": "Orokin Cell", "uniqueName": CELL, "category": "Resources",
             "drops": [{ "location": "Saturn/Titan (Survival), Rotation C", "chance": 12.5 }] });
-        let out = fetch_from_wfcd(&[&braton, &cell], None, None, None, None, None, None, None).expect("fixture builds");
+        let resources = serde_json::json!({ BARREL: { "name": "/Lotus/Language/Items/BratonPrimeBarrelName" } });
+        let dict = serde_json::json!({ "/Lotus/Language/Items/BratonPrimeBarrelName": "Braton Prime Barrel" });
+        let reward = |name: &str, unique: &str, chance: f64| serde_json::json!({ "item": { "name": name, "uniqueName": unique }, "chance": chance, "rarity": "Uncommon" });
+        let relics = serde_json::json!([
+            { "name": "Lith V1 Intact", "uniqueName": LITH, "rewards": [reward("Braton Prime Barrel", BARREL, 25.33), reward("2X Forma Blueprint", "", 2.0)] },
+            { "name": "Neo V3 Radiant", "uniqueName": NEO, "rewards": [reward("Braton Prime Barrel", BARREL, 16.67), reward("Braton Prime Barrel", BARREL, 16.67)] },
+            // Relics.json names the relic but ships no rewards for it.
+            { "name": "Meso V2 Intact", "uniqueName": MESO, "rewards": [] },
+        ]);
+        let drop_data = serde_json::json!({ "relics": [
+            { "tier": "Meso", "relicName": "V2", "state": "Intact", "rewards": [{ "itemName": "Braton Prime Barrel", "chance": 11.0, "rarity": "Uncommon" }] },
+            { "tier": "Axi", "relicName": "Z9", "state": "Intact", "rewards": [{ "itemName": "Braton Prime Barrel", "chance": 2.0, "rarity": "Rare" }] },
+        ] });
+        let out = fetch_from_wfcd(&[&braton, &cell], None, None, Some(&relics), Some(&resources), Some(&dict), None, Some(&drop_data)).expect("fixture builds");
 
-        assert_eq!(out.relic_drops.get(BARREL).map(Vec::as_slice), Some(&[AXI.to_string()][..]));
+        assert_eq!(out.relic_drops.get(BARREL).map(Vec::as_slice), Some(&[LITH.to_string(), MESO.to_string(), NEO.to_string()][..]));
+        assert!(!out.relic_drops.contains_key(""));
+        let mut keys: Vec<&str> = out.relic_rewards.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, [LITH, MESO, NEO]);
         let at = |unique: &str| out.drop_locations.get(unique).map(|v| v.iter().map(|d| (d.location.as_str(), d.chance)).collect::<Vec<_>>());
         assert_eq!(at(BARREL), Some(vec![("Corrupted Vor", Some(50.0)), ("Cephalon Simaris", None)]));
         assert_eq!(at(CELL), Some(vec![("Corrupted Vor", Some(50.0)), ("Saturn/Titan (Survival), Rotation C", Some(12.5))]));
@@ -2460,7 +2452,7 @@ mod tests {
         }]);
 
         let result = parse_relics_rewards(Some(&relics), &HashMap::new());
-        let rewards = result.get("Lith A1 Intact").expect("relic should be keyed by name");
+        let rewards = result.get("/Lotus/Relics/LithA1Intact").expect("relic should be keyed by path");
 
         let rarity_of = |name: &str| {
             rewards.iter().find(|r| r.name == name).map(|r| r.rarity.clone())
@@ -2484,7 +2476,7 @@ mod tests {
         }]);
 
         let result = parse_relics_rewards(Some(&relics), &HashMap::new());
-        let rewards = result.get("Requiem Eterna Relic").expect("relic should be keyed by name");
+        let rewards = result.get("/Lotus/Relics/RequiemEterna").expect("relic should be keyed by path");
         // Falls back to the (mislabeled) string, matching old behavior for this shape.
         assert!(rewards.iter().all(|r| r.rarity == "Silver"));
     }

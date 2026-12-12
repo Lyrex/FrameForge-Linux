@@ -108,6 +108,7 @@ export type Blocker =
   | { kind: "missing_gate"; path: string; name: string }
   | { kind: "junction_tasks_unknown" }
   | { kind: "node_unlock_unknown" }
+  | { kind: "steel_path_locked" }
   | { kind: "baro_away" }
   | { kind: "baro_not_stocking" }
   | { kind: "baro_visit_unknown" };

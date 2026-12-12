@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use crate::mastery::RouteKind;
 use crate::mastery_progress::MasteryProgress;
@@ -111,6 +111,7 @@ pub struct AppState {
     /// Last-known crafting jobs from memory scans. Shared with monitor thread.
     pub current_crafting: Arc<Mutex<Vec<CraftingJob>>>,
     pub monitor_active: Arc<AtomicBool>,
+    pub monitor_generation: Arc<AtomicU64>,
     /// Controls the raw memory string-dump background thread.
     pub raw_scan_active: Arc<AtomicBool>,
     pub raw_scan_path: PathBuf,
@@ -166,7 +167,8 @@ pub struct AppState {
     /// When true, unmatched inventory paths are written to the Unmatched Paths debug folder.
     pub debug_cat_enabled: Arc<AtomicBool>,
     pub auto_capture_enabled: Arc<AtomicBool>,
-    /// Subfolders of `Debugging/` in the state directory.
+    /// These point into `Debugging/` under the state directory.
+    pub debug_root: PathBuf,
     pub auto_capture_dir: PathBuf,
     pub manual_capture_dir: PathBuf,
     pub memory_probe_path: PathBuf,

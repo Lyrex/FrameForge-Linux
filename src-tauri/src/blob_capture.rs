@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
@@ -23,6 +23,8 @@ use crate::{memory_scanner, memory_scanner_linux};
 pub(crate) struct BlobCaptureDeps {
     pub app: tauri::AppHandle,
     pub flag: Arc<AtomicBool>,
+    pub generation: Arc<AtomicU64>,
+    pub run: u64,
     pub db_path: std::path::PathBuf,
     pub inventory_state_cache_path: std::path::PathBuf,
     pub mastery_progress: Arc<Mutex<MasteryProgress>>,
@@ -101,7 +103,7 @@ pub(crate) fn spawn_blob_capture_thread(
 ) {
     std::thread::spawn(move || {
         let BlobCaptureDeps {
-            app, flag, db_path, inventory_state_cache_path, mastery_progress,
+            app, flag, generation, run, db_path, inventory_state_cache_path, mastery_progress,
             shared_quantities, blob_log_enabled, blob_log_dir, blob_sync_pending,
             force_pid_check, blob_rx, blob_tx, ..
         } = &deps;
@@ -172,7 +174,7 @@ pub(crate) fn spawn_blob_capture_thread(
         let mut prev_game_running = false;
         let mut last_not_running_emit: Option<std::time::Instant> = None;
 
-        while flag.load(Ordering::SeqCst) {
+        while monitor::monitor_run_is_current(flag, generation, *run) {
             {
                 let sq = shared_quantities.lock().unwrap_or_else(|e| e.into_inner());
                 let local_has_data = !inv.known.is_empty() || !inv.unique_quantities.is_empty() || !inv.known_mods.is_empty();
@@ -377,8 +379,6 @@ pub(crate) fn spawn_blob_capture_thread(
                     });
                 }
             }
-
-            std::thread::sleep(std::time::Duration::from_secs(2));
 
             std::thread::sleep(std::time::Duration::from_secs(2));
         }

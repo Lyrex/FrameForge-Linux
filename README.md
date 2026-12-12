@@ -8,7 +8,7 @@ A desktop companion for Warframe — live inventory, market prices, trading, tim
 
 ## About this fork
 
-This is the Linux fork of [WyrmStudios/FrameForge](https://github.com/WyrmStudios/FrameForge). It exists because the Linux port was declined upstream, not because of a disagreement: upstream is the project, this is its platform branch, and fixes that are not Linux-specific are still sent upstream as individual pull requests. The app, its name and its bundle identifier are unchanged from upstream. Versions here are plain semver and count this repository's own releases; they do not track upstream's numbering.
+This is the Linux fork of [WyrmStudios/FrameForge](https://github.com/WyrmStudios/FrameForge). It exists because the Linux port was declined upstream, not because of a disagreement: upstream is the project, this is its platform branch, and fixes that are not Linux-specific are still sent upstream as individual pull requests. The app, its name and its bundle identifier are unchanged from upstream. Versions follow upstream's release numbering, and fork-only fixes between upstream releases bump the patch.
 
 Releases carry `.deb`, `.rpm` and `.AppImage` packages for Linux. **On Windows, use [upstream's releases](https://github.com/WyrmStudios/FrameForge/releases)**.
 
