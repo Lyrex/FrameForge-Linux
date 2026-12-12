@@ -18,6 +18,8 @@ export interface MasterySource {
   unique_name: string;
   name: string;
   category: string;
+  /** The Collection's group within the category: a variant such as Prime or Zaw, an Intrinsic system, or a star chart row's planet. */
+  group: string;
   image_name: string | null;
   mastery_req: number | null;
   cap: number;

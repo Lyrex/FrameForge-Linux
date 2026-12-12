@@ -53,6 +53,9 @@ pub(crate) struct MasterySource {
     pub(crate) unique_name: String,
     pub(crate) name: String,
     pub(crate) category: String,
+    /// The Collection's group within the category: a variant, an Intrinsic
+    /// system, or a star chart row's planet.
+    pub(crate) group: &'static str,
     pub(crate) image_name: Option<String>,
     pub(crate) mastery_req: Option<u32>,
     pub(crate) cap: u32,
@@ -75,8 +78,10 @@ pub(crate) struct MasterySource {
 
 impl MasterySource {
     fn new(unique_name: impl Into<String>, name: impl Into<String>, category: impl Into<String>, cap: u32) -> Self {
+        let (unique_name, name) = (unique_name.into(), name.into());
         Self {
-            unique_name: unique_name.into(), name: name.into(), category: category.into(), image_name: None, mastery_req: None, cap,
+            group: mastery_rules::collection_group(&unique_name, &name),
+            unique_name, name, category: category.into(), image_name: None, mastery_req: None, cap,
             earned_rank: None, remaining_mastery: None, state: MasteryState::Unknown, unobtainable: None, excluded: false,
             node: None, route: None, needed_for: vec![],
         }
@@ -1422,6 +1427,7 @@ pub(crate) fn build_mastery_overview(
                 remaining_mastery: cleared.map(|done| if done { 0 } else { node.amount }),
                 state: match cleared { Some(true) => MasteryState::Mastered, Some(false) => MasteryState::Missing, None => MasteryState::Unknown },
                 node: Some(NodeInfo { key: node.key, planet: node.planet.name, mode, junction: node.junction, amount: node.amount }),
+                group: node.planet.name,
                 ..MasterySource::new(unique_name, node.name, STAR_CHART, 1)
             };
             chart.counts.add(&source);
@@ -1680,6 +1686,7 @@ mod tests {
         assert_eq!((e_prime.name.as_str(), e_prime.category.as_str(), e_prime.earned_rank, e_prime.state), ("E Prime", "Star Chart", Some(1), MasteryState::Mastered));
         let node = e_prime.node.as_ref().expect("node info");
         assert_eq!((node.key, node.planet, node.mode, node.junction), ("SolNode27", "Earth", Mode::Normal, false));
+        assert_eq!(e_prime.group, "Earth");
         let steel = source(&overview, "SolNode27/steel_path");
         assert_eq!((steel.earned_rank, steel.state, steel.node.as_ref().map(|n| n.mode)), (Some(1), MasteryState::Mastered, Some(Mode::SteelPath)));
         for (key, tier) in [("SolNode1", 2), ("SolNode2", 8)] {
