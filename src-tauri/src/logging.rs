@@ -64,7 +64,7 @@ pub fn init(state_dir: &std::path::Path) {
         // scanner and OCR timings surface.
         .with_span_events(fmt::format::FmtSpan::CLOSE)
         .with_writer(writer)
-        .with_filter(filter("warn,warframe_companion_lib=debug"));
+        .with_filter(filter(FILE_FILTER));
 
     let console_layer = fmt::layer()
         .compact()
@@ -145,6 +145,47 @@ fn migrate_legacy_logs(log_dir: &std::path::Path) {
     );
 }
 
+// `frameforge::*` targets (blob capture/parse, wfm whisper) are outside the
+// crate's module path, so they need their own directive.
+const FILE_FILTER: &str = "warn,warframe_companion_lib=debug,frameforge=debug";
+
 fn filter(default: &str) -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn file_filter_keeps_frameforge_targets() {
+        let buf = Buf::default();
+        let w = buf.clone();
+        let sub = tracing_subscriber::registry().with(
+            fmt::layer()
+                .with_writer(move || w.clone())
+                .with_filter(EnvFilter::new(FILE_FILTER)),
+        );
+        tracing::subscriber::with_default(sub, || {
+            tracing::info!(target: "frameforge::blob_capture", "capture done");
+            tracing::debug!(target: "frameforge::blob_parse", "parsed");
+            tracing::debug!(target: "other_crate", "noise");
+        });
+        let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(out.contains("capture done") && out.contains("parsed"));
+        assert!(!out.contains("noise"));
+    }
 }

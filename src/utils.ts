@@ -13,6 +13,15 @@ export function toggle<T>(arr: T[], val: T): T[] {
   return arr.includes(val) ? arr.filter(x => x !== val) : [...arr, val];
 }
 
+export function moveBy<T>(arr: T[], val: T, delta: -1 | 1): T[] | null {
+  const from = arr.indexOf(val);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= arr.length) return null;
+  const next = [...arr];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
 export function normalizeForWfm(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 }

@@ -1,15 +1,14 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "../ItemImg";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { TAURI_COMMANDS } from "../constants/tauri";
 import type { WfmItemInfo, WfmItemOrders, WfmPublicOrder, WfmStatPoint } from "../types/market";
 import type { WfmCreateOrderArgs } from "../types/tauri";
 
 // ── Tailwind class constants (formerly ItemMarketPopup.css) ───────────────────
 
-const IMP_OVERLAY =
-  "fixed inset-0 size-auto max-h-none max-w-none bg-black/65 flex items-center justify-center z-200 p-4 text-inherit backdrop:bg-transparent";
+const IMP_OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/65 p-4`;
 const IMP_MODAL =
   "bg-surface border border-border/80 rounded-10 w-full max-w-170 max-h-[calc(85vh_/_var(--ff-scale,1))] flex flex-col overflow-hidden";
 
