@@ -36,12 +36,13 @@ tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2.7.3"
 tauri-plugin-updater = "2.12"
 
-# Incremental codegen units follow modules, and lib.rs is one 10k-line module:
-# an edit anywhere in it rebuilds in 16 s at opt-level 1, 4 s at 0. Deps stay
-# at 1 so scans and OCR remain usable in dev.
+# Opt-level 1 keeps scans and OCR usable in dev. From opt-level 1 up, rustc
+# also runs ThinLTO across a crate's own codegen units, so a one-line edit sends
+# units it never touched back through LLVM. Setting `lto = "off"` turns off only that.
 [profile.dev]
-opt-level = 0
+opt-level = 1
 debug = "line-tables-only"
+lto = "off"
 
 [profile.dev.package."*"]
 opt-level = 1
