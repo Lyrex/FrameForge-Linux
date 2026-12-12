@@ -73,8 +73,8 @@ pub(crate) struct CachedItem {
     /// Present only for mods and arcanes. Sum of values equals `amount`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mod_ranks: Option<HashMap<String, i64>>,
-    /// Forma on the last copy the scan listed. The Foundry reads this one.
-    // TODO: derive from `owned_forma` so several copies never disagree.
+    /// Forma on the last copy listed, from a cache written before
+    /// `owned_forma` existed. Scans no longer set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) forma_count: Option<u32>,
     /// True when this warframe has been fed to the Helminth (subsumed).
@@ -169,6 +169,16 @@ impl InventoryStateCache {
     pub(crate) fn owned_forma(&self) -> HashMap<String, Vec<u32>> {
         self.items.iter().filter(|(_, item)| !item.owned_forma.is_empty())
             .map(|(path, item)| (path.clone(), item.owned_forma.clone())).collect()
+    }
+
+    /// Forma per item for the Foundry: the most on any owned copy.
+    pub(crate) fn forma_counts(&self) -> HashMap<String, u32> {
+        self.items.iter()
+            .filter_map(|(path, item)| {
+                let forma = if item.owned_forma.is_empty() { item.forma_count } else { item.owned_forma.iter().copied().max() };
+                forma.filter(|&n| n > 0).map(|n| (path.clone(), n))
+            })
+            .collect()
     }
 
     pub(crate) fn unique_quantities(&self) -> HashMap<String, i64> {
@@ -303,7 +313,6 @@ pub(crate) fn build_inventory_from_blob(
         item.owned_levels.push(level);
         item.owned_forma.push(entry.polarized);
         item.archon_shards = entry.archon_shards.clone();
-        if entry.polarized > 0 { item.forma_count = Some(entry.polarized); }
         if !entry.modular_parts.is_empty() {
             item.modular_parts = entry.modular_parts.iter()
                 .map(|p| ModularPart {
@@ -640,6 +649,20 @@ mod inventory_quantity_tests {
         assert_eq!(owned.items[KUVA].owned_levels, [0, 30]);
         assert_eq!(owned.items[KUVA].owned_forma, [5, 2]);
         assert_eq!(owned.owned_forma(), [(KUVA.to_string(), vec![5, 2])].into());
+    }
+
+    #[test]
+    fn foundry_forma_is_the_most_forma_on_any_copy() {
+        let copy = |polarized| memory_scanner::BlobUniqueEntry { polarized, ..unique(KUVA, "LongGuns", &[]) };
+        for order in [[5, 2], [2, 5]] {
+            let mut blob = memory_scanner::BlobInventory::default();
+            blob.unique_items.extend(order.map(copy));
+            assert_eq!(cache(&blob).forma_counts(), [(KUVA.to_string(), 5)].into(), "{order:?}");
+        }
+        let legacy: InventoryStateCache = serde_json::from_str(&format!(
+            r#"{{"items":{{"{KUVA}":{{"unique_name":"{KUVA}","amount":1,"forma_count":3}}}}}}"#
+        )).expect("legacy cache loads");
+        assert_eq!(legacy.forma_counts(), [(KUVA.to_string(), 3)].into());
     }
 
     #[test]

@@ -354,9 +354,7 @@ pub(crate) fn init_monitor_startup_state(
         .filter(|(_, v)| !v.archon_shards.is_empty())
         .map(|(k, v)| (k.clone(), v.archon_shards.clone()))
         .collect();
-    let current_forma_counts: HashMap<String, u32> = startup_cache.items.iter()
-        .filter_map(|(k, v)| v.forma_count.map(|n| (k.clone(), n)))
-        .collect();
+    let current_forma_counts = startup_cache.forma_counts();
     let current_companions = startup_cache.companions.clone();
     let cached_scanned_at = startup_cache.last_scanned_at;
 

@@ -468,9 +468,7 @@ fn process_blob(
         .filter(|(_, item)| !item.archon_shards.is_empty())
         .map(|(path, item)| (path.clone(), item.archon_shards.clone()))
         .collect());
-    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.items.iter()
-        .filter_map(|(path, item)| item.forma_count.map(|count| (path.clone(), count)))
-        .collect());
+    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.forma_counts());
     for path in carry_missed_uniques(&mut inv.unique_quantities, previous_unique, unique_misses) {
         if let Some(shards) = previous_shards.get(&path) { inv.current_socketed_shards.insert(path.clone(), shards.clone()); }
         if let Some(&forma) = previous_forma.get(&path) { inv.current_forma_counts.insert(path, forma); }
