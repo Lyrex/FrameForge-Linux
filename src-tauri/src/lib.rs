@@ -65,6 +65,8 @@ mod wfm_commands;
 mod wfm_queue;
 mod wfm_top;
 mod worldstate;
+#[cfg(test)]
+mod test_corpus;
 
 // ─── Structs ──────────────────────────────────────────────────────────────────
 
