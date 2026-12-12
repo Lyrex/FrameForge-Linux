@@ -17,27 +17,32 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
   let reloadedFile: Settings | null = null;
   let queued: Settings | null = null;
   let chain: Promise<void> = Promise.resolve();
+  // The write that carries the queued patch. A save that joins the queue shares its outcome.
+  let flush: Promise<boolean> = Promise.resolve(true);
   let pending = 0;
 
-  const save = (patch: Settings): Promise<void> => {
+  /** Resolves to whether the write carrying `patch` landed. */
+  const save = (patch: Settings): Promise<boolean> => {
     if (baseline) baseline = { ...baseline, ...patch };
     const startsFlush = queued === null;
     queued = { ...queued, ...patch };
     // One write in flight at a time, so a later value can never land first.
     if (startsFlush) {
       pending++;
-      chain = chain.then(() => {
+      flush = chain.then(() => {
         const sending = queued!;
         queued = null;
-        return send(JSON.stringify(sending)).then(() => {}, e => {
+        return send(JSON.stringify(sending)).then(() => true, e => {
           console.error("save_settings failed:", e);
           notices.error(`Settings could not be saved: ${errorMessage(e)}`);
           // Forget the keys so the next commit sends them again.
           if (baseline) for (const key of Object.keys(sending)) delete baseline[key];
+          return false;
         }).finally(() => { pending--; });
       });
+      chain = flush.then(() => {});
     }
-    return chain;
+    return flush;
   };
 
   return {
@@ -60,7 +65,7 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
       for (const key of Object.keys(current)) {
         if (!NOT_DIFFED.has(key) && !same(current[key], baseline[key])) patch[key] = current[key];
       }
-      return Object.keys(patch).length ? save(patch) : chain;
+      return Object.keys(patch).length ? save(patch).then(() => {}) : chain;
     },
 
     /**

@@ -63,7 +63,7 @@ import { type FilterPresetModule } from "./types/filterPresets";
 import type { ViewMode } from "./types/ui";
 import type { CatalogItem, CraftingJob, InventoryItem } from "./types/items";
 import type { ChangeLogEntry, ModCopy } from "./types/inventory";
-import type { BlobStatusPayload, SettingsFile, SettingsPatch, WfmCredentials, WfmSession } from "./types/tauri";
+import type { BlobStatusPayload, SettingsFile, WfmCredentials, WfmSession } from "./types/tauri";
 
 const _winLabel = getCurrentWindow().label;
 // Support all URL formats: query string (?overlay), hash (#overlay), or window label.
@@ -163,7 +163,7 @@ export default function App() {
     arbOverlayEnabled, setArbOverlayEnabled,
     applySettings: applyArbitrationSettings,
   } = arbitrationPreferences;
-  const arbitrationAlerts = useArbitrationAlerts(arbFavorites, arbAlertTiers, arbLeadMins, settings.settingsLoadedRef);
+  const arbitrationAlerts = useArbitrationAlerts(arbFavorites, arbAlertTiers, arbLeadMins, settings.settingsLoadedRef, saveSettings);
 
   const {
     catalog, quantities, scannerMods,
@@ -372,12 +372,10 @@ export default function App() {
       if (t) clearTimeout(t);
       t = setTimeout(() => {
         Promise.all([win.outerPosition(), win.outerSize()]).then(([pos, size]) => {
-          const patch: SettingsPatch = {
+          void saveSettings({
             windowX: pos.x, windowY: pos.y,
             windowWidth: size.width, windowHeight: size.height,
-          };
-          // A lost geometry save only reopens the window where it last saved.
-          invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) }).catch(() => {});
+          });
         }).catch(() => {});
       }, 400);
     };
@@ -388,7 +386,7 @@ export default function App() {
       unlistenMove.then(fn => fn());
       unlistenResize.then(fn => fn());
     };
-  }, []);
+  }, [saveSettings]);
 
   // The launch check fires at most once, so opening the dialog here cannot nag:
   // dismissing it leaves only the header badge until the next launch or a

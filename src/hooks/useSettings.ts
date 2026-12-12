@@ -89,7 +89,7 @@ interface UseSettingsReturn {
   wfmInvisibleOnCloseRef: React.MutableRefObject<boolean>;
 
   // Callbacks
-  saveSettings: (patch: SettingsPatch) => Promise<void>;
+  saveSettings: (patch: SettingsPatch) => Promise<boolean>;
   settingsLoaded: () => void;
   settingsReloaded: (file: SettingsFile) => boolean;
   settingsIdle: () => Promise<void>;
@@ -187,7 +187,7 @@ export function useSettings(): UseSettingsReturn {
   const saveSettings = useCallback((patch: SettingsPatch) => {
     if (!settingsLoadedRef.current) {
       console.error("save_settings skipped: settings not loaded yet, saving now would clobber the file");
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
     return persister.save(patch);
   }, [persister]);

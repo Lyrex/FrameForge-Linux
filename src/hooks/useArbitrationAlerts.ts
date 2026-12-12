@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { runAlertPass, DEFAULT_LEAD_MINS, EVAL_INTERVAL_MS, type AlertRule, type ScheduleEntry } from "../arbitration/arbitrationAlerts";
 import { useArbitrationSchedule } from "../arbitration/arbitrationSchedule";
 import type { TierKey } from "../arbitration/arbitrationTiers";
-import { TAURI_COMMANDS } from "../constants/tauri";
 import { notify, permissionGranted } from "../lib/notify";
 import { fmtMs } from "../TimerHelper";
 import type { SettingsFile, SettingsPatch } from "../types/tauri";
@@ -15,6 +13,7 @@ export function useArbitrationAlerts(
   alertTiers: TierKey[],
   leadMins: number,
   settingsLoadedRef: React.MutableRefObject<boolean>,
+  saveSettings: (patch: SettingsPatch) => Promise<boolean>,
 ) {
   // Persisted, so a restart inside the lead window does not alert a second
   // time for the same hour.
@@ -100,9 +99,7 @@ export function useArbitrationAlerts(
         // Keep successful handoffs in memory even if saving fails, then retry
         // persistence on the next pass without raising the same alert again.
         if (firedDirtyRef.current) {
-          const patch: SettingsPatch = { arbitrationAlertsFired: firedRef.current };
-          await invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) });
-          firedDirtyRef.current = false;
+          if (await saveSettings({ arbitrationAlertsFired: firedRef.current })) firedDirtyRef.current = false;
         }
       } catch (e) {
         console.error("saving arbitration alert state failed", e);
@@ -115,7 +112,7 @@ export function useArbitrationAlerts(
     void check();
     const poll = setInterval(check, EVAL_INTERVAL_MS);
     return () => clearInterval(poll);
-  }, [alertsOn, settingsLoadedRef]);
+  }, [alertsOn, settingsLoadedRef, saveSettings]);
 
   return { permissionDenied, setPermissionDenied, restoreFired };
 }
