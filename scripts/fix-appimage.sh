@@ -25,28 +25,13 @@ workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 cd "$workdir"
 
-# Everything before the squashfs is the runtime, reused byte-for-byte except
-# its .upd_info ELF section, which Tauri leaves zeroed. Updaters
-# (shelly, AppImageUpdate) read that section to learn where updates live; a
-# zeroed section means "not updatable". Patch the string in with dd at the
-# section's file offset rather than objcopy: the section already exists at a
-# fixed size, so an in-place write cannot disturb the ELF layout.
+# Everything before the squashfs is the runtime, reused byte-for-byte. Its
+# .upd_info ELF section stays zeroed as Tauri leaves it, which tells external
+# updaters such as AppImageUpdate and shelly that the AppImage cannot be
+# updated. They would replace it without checking the signature that the
+# in-app updater verifies.
 offset=$("$appimage" --appimage-offset)
 head -c "$offset" "$appimage" > runtime
-
-updinfo='gh-releases-zsync|Lyrex|FrameForge-Linux|latest|FrameForge_*_amd64.AppImage.zsync'
-sections=$(readelf -S runtime)
-updinfo_offset=$(awk '/\.upd_info/{print $NF}' <<< "$sections")
-updinfo_size=$(awk 'found{print $1; exit} /\.upd_info/{found=1}' <<< "$sections")
-updinfo_offset=$((16#$updinfo_offset))
-updinfo_size=$((16#$updinfo_size))
-[ ${#updinfo} -lt "$updinfo_size" ]
-# Zero the whole section first so a rerun over an already-patched image
-# cannot leave a tail of a longer previous string behind.
-dd if=/dev/zero of=runtime bs=1 seek="$updinfo_offset" count="$updinfo_size" \
-  conv=notrunc status=none
-printf '%s' "$updinfo" | dd of=runtime bs=1 seek="$updinfo_offset" \
-  conv=notrunc status=none
 
 "$appimage" --appimage-extract > /dev/null
 
@@ -107,6 +92,7 @@ grep -q '^Name=FrameForge$' squashfs-root/FrameForge.desktop
 grep -q "^X-AppImage-Version=v$version\$" squashfs-root/FrameForge.desktop
 [ -s squashfs-root/.DirIcon ] && [ ! -L squashfs-root/.DirIcon ]
 objcopy -O binary --only-section=.upd_info "$appimage" updinfo.bin
-grep -q 'gh-releases-zsync' updinfo.bin
+[ -s updinfo.bin ]
+[ "$(tr -d '\0' < updinfo.bin | wc -c)" -eq 0 ]
 
 echo "repacked: $appimage"

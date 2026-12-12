@@ -675,10 +675,12 @@ fn mastered_sources(overview: &MasteryOverview) -> HashSet<&str> {
 
 /// Picks the copy with the highest level cap, since it needs the fewest
 /// Forma, and among equal caps the highest level, since it has the least
-/// left to earn. Returns the level and the cap.
+/// left to earn. Returns the level and the cap. A cache written before
+/// Forma was recorded per copy can hold a level past the cap its Forma
+/// count gives. The cap is then raised to that level.
 fn levelled_copy(levels: &[u32], forma: &[u32], rank_cap: u32) -> Option<(u32, u32)> {
     levels.iter().enumerate()
-        .map(|(i, &level)| (level, mastery_rules::level_cap(forma.get(i).copied().unwrap_or(0), rank_cap)))
+        .map(|(i, &level)| (level, mastery_rules::level_cap(forma.get(i).copied().unwrap_or(0), rank_cap).max(level)))
         .max_by_key(|&(level, cap)| (cap, level))
 }
 
@@ -2346,6 +2348,18 @@ mod tests {
         let plan = overview.opportunities[1].craft.as_ref().expect("Forma is a requirement of levelling");
         assert_eq!((plan.requirements[0].from_stock, plan.requirements[0].short), (2, 0));
         assert!(plan.craftable_now());
+    }
+
+    #[test]
+    fn a_copy_levelled_past_its_forma_cap_counts_forma_from_its_level() {
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![35])].into();
+        let (recipes, offers) = (HashMap::new(), HashMap::new());
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 245_000)]);
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(),
+            &observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)));
+        let kuva = overview.opportunities.iter().find(|o| o.source.unique_name == KUVA).expect("Kuva Karak is levelled");
+        assert_eq!(kuva.forma.as_ref().map(|f| (f.level_cap, f.forma)), Some((35, 3)));
     }
 
     /// Voidrig and the Kuva Karak both need five Forma from a stock of five,
