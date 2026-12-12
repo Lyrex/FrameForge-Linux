@@ -1257,7 +1257,7 @@ pub(crate) fn stitch_blobs(
             scan.latch.search(&scan.data);
             let Some(end_pos) = scan.latch.blob_end(&scan.data) else {
                 if exceeds_limit {
-                    warn!(scan_id = scan.id, max_mb = MAX_SCAN / 1024 / 1024, "scan exceeded size limit without end — dropped");
+                    warn!(target: "frameforge::blob_capture", scan_id = scan.id, max_mb = MAX_SCAN / 1024 / 1024, "scan exceeded size limit without end — dropped");
                     return false; // drop oversized scan
                 }
                 return true; // keep waiting for end
@@ -1266,6 +1266,7 @@ pub(crate) fn stitch_blobs(
             match parse_full_account_blob(&scan.data) {
                 Some(inv) => {
                     info!(
+                        target: "frameforge::blob_capture",
                         scan_id = scan.id,
                         addr = format_args!("0x{:012x}", scan.seed_addr),
                         unique = inv.unique_items.len(),
@@ -1288,7 +1289,7 @@ pub(crate) fn stitch_blobs(
                     }
                 }
                 None => {
-                    warn!(scan_id = scan.id, "end marker found but JSON parse failed — dropped");
+                    warn!(target: "frameforge::blob_capture", scan_id = scan.id, "end marker found but JSON parse failed — dropped");
                 }
             }
             false // remove completed (or failed) scan
@@ -1390,6 +1391,7 @@ pub(crate) fn stitch_blobs(
             starts_found += 1;
             let pre_bytes = combined.len() - n;
             debug!(
+                target: "frameforge::blob_capture",
                 scan_id = id,
                 addr = format_args!("0x{region_addr:012x}"),
                 start_off,
@@ -1455,7 +1457,7 @@ pub(crate) fn stitch_blobs(
         }
     }
 
-    debug!(
+    info!(
         target: "frameforge::blob_capture",
         regions_read,
         starts_found,
