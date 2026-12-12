@@ -24,7 +24,6 @@ export const TAURI_EVENTS = {
   RIVEN_SCREEN_CLOSE: "riven-screen-close",
   RIVEN_UNVEILED: "riven-unveiled",
   INVENTORY_UPDATE: "inventory-update",
-  INVENTORY_REWARD: "inventory-reward",
   CATALOGUE_UPDATED: "catalogue-updated",
   BULK_PRICES_UPDATED: "bulk-prices-updated",
   TRADE_COMPLETED: "trade-completed",
