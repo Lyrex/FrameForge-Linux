@@ -85,9 +85,10 @@ pub(crate) fn begin_monitor_run(active: &AtomicBool, generation: &AtomicU64) -> 
     if active.swap(true, Ordering::SeqCst) {
         return None;
     }
-    // Reading before the swap lets a stop in between retire this run before
-    // its loop starts, leaving the monitor reported on with no loop running.
-    Some(generation.load(Ordering::SeqCst))
+    // Claimed after the swap, so a stop in between cannot retire this run
+    // before its loop starts and leave the monitor on with no loop running. A
+    // fresh id keeps two starts that race a stop from sharing a run.
+    Some(generation.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
 pub(crate) fn end_monitor_run(active: &AtomicBool, generation: &AtomicU64) {
@@ -387,6 +388,23 @@ mod run_tests {
         let run = begin_monitor_run(&active, &generation).expect("monitor was off");
         assert_eq!(begin_monitor_run(&active, &generation), None);
         assert!(monitor_run_is_current(&active, &generation, run));
+    }
+
+    /// Two starts racing a stop could both read the generation the stop left
+    /// behind, and then both loops passed `monitor_run_is_current`.
+    #[test]
+    fn concurrent_starts_and_stops_never_share_a_run() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let runs: Vec<u64> = std::thread::scope(|scope| {
+            let starters: Vec<_> = (0..3).map(|_| scope.spawn(|| {
+                (0..100_000).filter_map(|_| begin_monitor_run(&active, &generation)).collect::<Vec<_>>()
+            })).collect();
+            scope.spawn(|| for _ in 0..100_000 { end_monitor_run(&active, &generation) });
+            starters.into_iter().flat_map(|s| s.join().unwrap()).collect()
+        });
+        let distinct: std::collections::HashSet<u64> = runs.iter().copied().collect();
+        assert_eq!(distinct.len(), runs.len());
     }
 
     #[test]
