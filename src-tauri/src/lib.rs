@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use tracing::{info, warn};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 use app_state::{load_corrections, AppState};
@@ -65,6 +65,8 @@ mod wfm_commands;
 mod wfm_queue;
 mod wfm_top;
 mod worldstate;
+#[cfg(test)]
+mod test_corpus;
 
 // ─── Structs ──────────────────────────────────────────────────────────────────
 
@@ -84,9 +86,9 @@ pub struct OcrParams<'a> {
 
 #[tauri::command]
 async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if state.monitor_active.swap(true, Ordering::SeqCst) {
+    let Some(run) = monitor::begin_monitor_run(&state.monitor_active, &state.monitor_generation) else {
         return Ok(()); // already running
-    }
+    };
 
     let catalog = {
         let items = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -99,6 +101,8 @@ async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
     blob_capture::spawn_blob_capture_thread(blob_capture::BlobCaptureDeps {
         app: app.clone(),
         flag: state.monitor_active.clone(),
+        generation: state.monitor_generation.clone(),
+        run,
         db_path: state.db_path.clone(),
         inventory_state_cache_path: state.inventory_state_cache_path.clone(),
         mastery_progress: state.mastery_progress.clone(),
@@ -317,6 +321,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             last_ocr_frame: Arc::new(Mutex::new(None)),
             current_crafting: Arc::new(Mutex::new(vec![])),
             monitor_active: Arc::new(AtomicBool::new(false)),
+            monitor_generation: Arc::new(AtomicU64::new(0)),
             raw_scan_active: Arc::new(AtomicBool::new(false)),
             raw_scan_path,
             blob_sync_pending: Arc::new(AtomicBool::new(false)),

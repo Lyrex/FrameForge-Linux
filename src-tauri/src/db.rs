@@ -129,16 +129,23 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.pragma_update(None, "user_version", 3)?;
     }
 
-    if version < 4 {
-        // Pragma inside the transaction: a crash after the ALTER but before
-        // the version write would make every later launch re-add the column.
+    // Upstream spends versions 4 and 5 on other steps, so a database it
+    // created arrives past 4 without `uid` and this step checks for the
+    // column. The column and its index commit together.
+    let has_uid: bool = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('trades') WHERE name = 'uid'",
+        [],
+        |r| r.get::<_, i64>(0).map(|n| n > 0),
+    )?;
+    if !has_uid {
         conn.execute_batch(&format!(
             "BEGIN;
              ALTER TABLE trades ADD COLUMN uid TEXT NOT NULL DEFAULT '';
              {BACKFILL_UIDS}
              CREATE UNIQUE INDEX trades_uid ON trades(uid);
-             PRAGMA user_version = 4;
-             COMMIT;"
+             PRAGMA user_version = {};
+             COMMIT;",
+            version.max(4)
         ))?;
     }
 
@@ -375,7 +382,7 @@ pub fn get_trades(conn: &Connection) -> Result<Vec<Trade>> {
     let mut stmt = conn.prepare(
         "SELECT id, uid, timestamp, with_player, direction, item_name, item_url,
                 quantity, platinum, source, notes, session_id, trade_type
-         FROM trades ORDER BY timestamp DESC",
+         FROM trades ORDER BY timestamp DESC, id DESC",
     )?;
     let rows = stmt.query_map([], |row| Ok(Trade {
         id: row.get(0)?,
@@ -808,12 +815,14 @@ pub fn export_document(conn: &Connection) -> Result<ExportDocument> {
     let mut tracked_items = get_tracked_items(conn)?;
     tracked_items.sort_by(|a, b| a.unique_name.cmp(&b.unique_name));
 
+    // The export format has no deleted flag, so a deleted run in the file
+    // would come back live on import.
     let mut stmt = conn.prepare(
         "SELECT uid, started_at, run_start_sec, run_end_sec, mission_name, node,
                 sol_node, mission_type, mission_type_raw, end_reason, duration_sec,
                 rotations, waves, waves_per_rotation, kills, drone_kills,
                 host_telemetry, vitus_mean, vitus_std, vitus_per_minute
-         FROM arbitration_runs ORDER BY uid",
+         FROM arbitration_runs WHERE deleted = 0 ORDER BY uid",
     )?;
     let arbitration_runs = stmt.query_map([], |row| Ok(ArbitrationRunRow {
         uid:                row.get(0)?,
@@ -1391,6 +1400,18 @@ mod export_import_tests {
     }
 
     #[test]
+    fn trades_at_the_same_time_list_newest_insert_first_on_every_read() {
+        let conn = db("same-timestamp");
+        add_trade(&conn, &trade(1, "Nikana Prime Blade")).expect("insert succeeds");
+        add_trade(&conn, &trade(1, "Nikana Prime Hilt")).expect("insert succeeds");
+
+        let first = get_trades(&conn).expect("read succeeds");
+        let names: Vec<&str> = first.iter().map(|t| t.item_name.as_str()).collect();
+        assert_eq!(names, ["Nikana Prime Hilt", "Nikana Prime Blade"]);
+        assert_eq!(get_trades(&conn).expect("read succeeds"), first);
+    }
+
+    #[test]
     fn trades_from_another_install_survive_colliding_ids() {
         let source = db("collide-source");
         add_trade(&source, &trade(1, "Mag Prime Chassis")).expect("insert succeeds");
@@ -1442,6 +1463,22 @@ mod export_import_tests {
     }
 
     #[test]
+    fn a_deleted_run_is_not_exported_and_an_import_does_not_bring_it_back() {
+        let source = db("deleted-run-source");
+        populate(&source);
+        let uid = export_document(&source).expect("export succeeds").arbitration_runs[0].uid.clone();
+        assert!(delete_arbitration_run(&source, &uid).expect("delete succeeds"));
+
+        let doc = export_document(&source).expect("export succeeds");
+        assert!(doc.arbitration_runs.iter().all(|r| r.uid != uid));
+
+        let mut target = db("deleted-run-target");
+        let counts = import_document(&mut target, &doc).expect("import succeeds");
+        assert_eq!(counts.runs_added, 0);
+        assert!(list_arbitration_runs(&target).expect("read succeeds").is_empty());
+    }
+
+    #[test]
     fn a_database_with_no_runs_exports_an_empty_runs_section() {
         let conn = db("no-runs");
         assert!(export_document(&conn).expect("export succeeds").arbitration_runs.is_empty());
@@ -1459,15 +1496,15 @@ mod export_import_tests {
         assert_eq!(counts.tracked_added, 1);
     }
 
-    fn pre_uid_db(name: &str) -> Connection {
+    fn pre_uid_db(name: &str, version: i32) -> Connection {
         let conn = db(name);
-        conn.execute_batch(
+        conn.execute_batch(&format!(
             "DROP INDEX trades_uid;
              ALTER TABLE trades DROP COLUMN uid;
              INSERT INTO trades (timestamp, item_name) VALUES ('2026-01-01T00:00:00Z', 'Boar Prime Stock');
              INSERT INTO trades (timestamp, item_name) VALUES ('2026-01-01T00:00:00Z', 'Boar Prime Stock');
-             PRAGMA user_version = 3;",
-        ).expect("the current schema can be wound back one version");
+             PRAGMA user_version = {version};",
+        )).expect("the current schema can be wound back to a schema without uids");
         conn
     }
 
@@ -1477,7 +1514,7 @@ mod export_import_tests {
 
     #[test]
     fn the_migration_gives_pre_existing_trades_an_id_and_can_run_again() {
-        let conn = pre_uid_db("migrate");
+        let conn = pre_uid_db("migrate", 3);
         migrate(&conn).expect("migration succeeds on a populated database");
         migrate(&conn).expect("a second launch migrates nothing");
 
@@ -1487,10 +1524,42 @@ mod export_import_tests {
         assert_ne!(uids[0], uids[1]);
     }
 
+    /// Upstream's version 4 adds `quantity_changes.rank` and its version 5
+    /// adds `arbitration_runs`. Neither adds `trades.uid`.
+    #[test]
+    fn a_database_created_by_upstream_opens_and_gets_trade_ids() {
+        let current: i64 = db("upstream-reference")
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("version reads");
+        for version in [4, 5] {
+            let conn = pre_uid_db(&format!("upstream-v{version}"), version);
+            if version == 4 {
+                conn.execute_batch("DROP TABLE arbitration_runs;").expect("table drops");
+            }
+            migrate(&conn).expect("an upstream database migrates");
+            migrate(&conn).expect("a second launch migrates nothing");
+
+            let uids = uids(&conn);
+            assert_eq!(uids.len(), 2);
+            assert!(uids.iter().all(|u| !u.is_empty()));
+            assert_ne!(uids[0], uids[1]);
+            let index: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM pragma_index_list('trades') WHERE name = 'trades_uid' AND \"unique\" = 1",
+                [], |r| r.get(0),
+            ).expect("indexes read");
+            assert_eq!(index, 1, "upstream v{version}");
+            assert_eq!(
+                conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).expect("version reads"),
+                current,
+            );
+            list_arbitration_runs(&conn).expect("the runs table is usable");
+        }
+    }
+
     #[test]
     fn two_installs_with_the_same_old_history_migrate_to_the_same_ids() {
-        let desktop = pre_uid_db("migrate-desktop");
-        let laptop = pre_uid_db("migrate-laptop");
+        let desktop = pre_uid_db("migrate-desktop", 3);
+        let laptop = pre_uid_db("migrate-laptop", 3);
         migrate(&desktop).expect("migration succeeds");
         migrate(&laptop).expect("migration succeeds");
 
