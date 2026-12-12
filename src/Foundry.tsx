@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, memo, startTransition, useRef, type Dispatch, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "./ItemImg";
-import { useModal } from "./shared/useModal";
+import { MODAL_OVERLAY, useModal } from "./shared/useModal";
 import { HelpTip } from "./shared/HelpTip";
 import { SecondaryButton } from "./shared/ui/ActionButton";
 import { CategoryButton, CAT_COUNT, CAT_TOTAL } from "./shared/ui/CategoryButton";
@@ -170,8 +170,7 @@ const FY_CB_BADGE = "shrink-0 rounded-3 px-1 py-px text-9 font-black leading-1.4
 const FY_CB_OWNED = `${FY_CB_BADGE} border border-ducat/40 bg-ducat/20 text-ducat`;
 const FY_CB_READY = `${FY_CB_BADGE} border border-accent/40 bg-accent/20 text-wiki-link`;
 
-// The extra resets undo the browser's default <dialog> box, so the overlay fills the top layer.
-const FY_MODAL_OVERLAY = "fixed inset-0 z-200 flex size-auto max-h-none max-w-none items-center justify-center bg-black/72 p-5 text-inherit backdrop:bg-transparent";
+const FY_MODAL_OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/72 p-5`;
 const FY_MODAL = "flex max-h-[calc(82vh_/_var(--ff-scale,1))] w-[min(680px,95vw)] flex-col overflow-hidden rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,.6)]";
 const FY_MODAL_HEADER = "flex shrink-0 items-center gap-2.5 border-b border-border px-4.5 py-3.5";
 const FY_MODAL_TITLE = "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-15 font-semibold";

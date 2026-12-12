@@ -17,7 +17,7 @@ import { TAURI_COMMANDS, TAURI_EVENTS } from "./constants/tauri";
 import type { ArchonShard, QuantityMap } from "./types/items";
 import type { ChangeLogEntry } from "./types/inventory";
 import type { ClockFormat } from "./lib/clockFormat";
-import { useModal } from "./shared/useModal";
+import { MODAL_OVERLAY, useModal } from "./shared/useModal";
 import type { FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority, SettingsSnapshot } from "./types/settings";
 import { OVERLAY_OFFSET_LIMIT, clampOverlayOffset } from "./types/settings";
 import type { FilterPresetModule, FilterPresetSettings } from "./types/filterPresets";
@@ -205,7 +205,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   };
 
   return (
-      <dialog className="fixed inset-0 z-300 flex size-auto max-h-none max-w-none items-center justify-center bg-black/60 p-5 text-inherit backdrop:bg-transparent" {...modal}>
+      <dialog className={`${MODAL_OVERLAY} z-300 bg-black/60 p-5`} {...modal}>
         <div
           className="flex w-[min(849px,95vw)] flex-col rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,.6)]"
           style={{ height: "calc(90vh / var(--ff-scale, 1))", maxHeight: "calc(90vh / var(--ff-scale, 1))" }}
