@@ -73,8 +73,8 @@ pub(crate) struct CachedItem {
     /// Present only for mods and arcanes. Sum of values equals `amount`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mod_ranks: Option<HashMap<String, i64>>,
-    /// Forma on the last copy listed, from a cache written before
-    /// `owned_forma` existed. Scans no longer set it.
+    /// Holds the Forma on the last copy listed. Only a cache written before
+    /// `owned_forma` existed carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) forma_count: Option<u32>,
     /// True when this warframe has been fed to the Helminth (subsumed).
@@ -171,7 +171,7 @@ impl InventoryStateCache {
             .map(|(path, item)| (path.clone(), item.owned_forma.clone())).collect()
     }
 
-    /// Forma per item for the Foundry: the most on any owned copy.
+    /// The Foundry shows the most Forma on any owned copy.
     pub(crate) fn forma_counts(&self) -> HashMap<String, u32> {
         self.items.iter()
             .filter_map(|(path, item)| {

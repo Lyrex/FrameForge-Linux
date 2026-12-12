@@ -565,7 +565,9 @@ fn planning_inventory(inventory: InventoryStateCache) -> Option<InventoryStateCa
 /// Prime parts carry a ducat value; the catalogue's `tradable` flag covers
 /// whole items players sell, such as Baro and syndicate weapons. WFCD marks
 /// some untradeable items `tradable: true`, and the corrections table holds
-/// those back.
+/// those back. Orokin Ducats are a currency, and Ignis Wraith is a bound
+/// reward even as a blueprint, while the other Wraith and Vandal clantech
+/// weapons do trade.
 fn market_items(items: &[WfcdItem], corrections: &HashMap<String, CorrectionEntry>) -> HashSet<String> {
     items.iter()
         .filter(|i| corrections.get(&i.unique_name).and_then(|c| c.tradeable_wfm) != Some(false))

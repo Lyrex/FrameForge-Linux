@@ -543,10 +543,10 @@ mod tests {
     }
 
     /// Bolto's blueprint sits inside the built Bolto, which is not sold, so
-    /// the walk descends, and both Boltos merge into one line. Stock plays no
+    /// the walk descends and takes one blueprint per Bolto. Stock plays no
     /// part, since the count is what the whole recipe takes.
     #[test]
-    fn purchasable_parts_stop_at_what_the_market_sells_and_merge_duplicates() {
+    fn purchasable_parts_stop_at_what_the_market_sells() {
         let sold: HashSet<&str> = [AKBOLTO_BP, BOLTO_BP, CELL].into();
         let parts = purchasable(&akbolto(), &|path| sold.contains(path));
         assert_eq!(parts.iter().map(|p| (p.unique_name.as_str(), p.needed)).collect::<Vec<_>>(),

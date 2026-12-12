@@ -13,7 +13,7 @@ export interface CatalogItem {
 }
 
 export interface CraftingJob {
-  /** The blueprint in the Foundry. */
+  /** Holds the path of the blueprint in the Foundry. */
   unique_name: string;
   item_name: string;
   completion_ms: number;

@@ -13,7 +13,7 @@ use crate::memory_scanner;
 
 #[derive(serde::Serialize, Clone)]
 pub struct CraftingJob {
-    /// The blueprint in the Foundry.
+    /// Holds the path of the blueprint in the Foundry.
     pub unique_name: String,
     pub item_name: String,
     pub completion_ms: i64,
