@@ -1117,7 +1117,9 @@ pub(crate) async fn capture_reward_items(
     squad_names: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     own_item: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) -> Option<RewardOcrResult> {
-    let frame = std::sync::Arc::clone(&app.state::<AppState>().last_ocr_frame);
+    let state = app.state::<AppState>();
+    let frame = std::sync::Arc::clone(&state.last_ocr_frame);
+    let debug_root = state.debug_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (pixels, width, capture_height, game_height, capture_info) =
             crate::ocr::capture_warframe_reward_area()?;
@@ -1138,6 +1140,7 @@ pub(crate) async fn capture_reward_items(
             hint_squad_size,
             player_names: &player_names,
             own_item: own_item.as_deref(),
+            debug_dir: &debug_root,
         }))
     })
     .await
