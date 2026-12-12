@@ -43,7 +43,6 @@ pub(crate) struct DismissState<'a> {
     pub(crate) active_since: &'a mut Option<std::time::Instant>,
     pub(crate) last_dismiss_at: &'a mut Option<std::time::Instant>,
     pub(crate) session_relics: &'a mut Vec<String>,
-    pub(crate) projection_state: &'a mut VoidProjectionState,
 }
 
 // ── Trade dialog parser ───────────────────────────────────────────────────────
@@ -845,7 +844,6 @@ pub(crate) fn dismiss_relic_rewards(
         active_since,
         last_dismiss_at,
         session_relics,
-        projection_state,
     } = state;
     let lower = text.to_lowercase();
     let is_dismiss = lower.contains("relic reward screen shut down")
@@ -1969,8 +1967,6 @@ mod void_projection_tests {
 
     #[test]
     fn a_completed_sequence_sets_the_squad_size_and_fires_once() {
-        let dir = tempfile::tempdir().expect("system temp dir is writable");
-        let session_log = dir.path().join("session.txt");
         let squad_size = Arc::new(Mutex::new(Some(SquadHint { size: 4, source: HintSource::RelicCount })));
         let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();

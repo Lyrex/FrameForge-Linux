@@ -255,7 +255,6 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         active_since: &mut active_since,
                         last_dismiss_at: &mut last_dismiss_at,
                         session_relics: &mut session_relics,
-                        projection_state: &mut vp_state,
                     },
                 );
 
