@@ -130,7 +130,7 @@ export default function Collection({ overview }: { overview: MasteryOverview }) 
       </div>
 
       <div className={MST_BODY}>
-        {categories.length === 0 && <div className={MST_EMPTY}>Item catalogue not loaded yet.</div>}
+        {!categories.some(c => c.category !== "Star Chart") && <div className={MST_EMPTY}>Loading item catalogue…</div>}
         {categories.length > 0 && sections.length === 0 && (
           <div className={MST_EMPTY}>{isFiltered ? "Nothing matches." : "Nothing in this category."}</div>
         )}

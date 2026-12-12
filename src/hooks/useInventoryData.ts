@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mark } from "../startupMark";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
+import { applyKeyed, nextLastScanAt } from "../inventoryScan";
 import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
 import type { ChangeLogEntry, InventoryUpdate, ResolvedCompanion } from "../types/inventory";
@@ -176,7 +177,7 @@ export function useInventoryData(): UseInventoryDataReturn {
   useEffect(() => {
     const unlisten = listen<InventoryUpdate>(TAURI_EVENTS.INVENTORY_UPDATE, (e) => {
       const p = e.payload;
-      setLastInventoryScanAt(p.scanned_at);
+      setLastInventoryScanAt(prev => nextLastScanAt(prev, p));
       if (!inventoryReadyRef.current) {
         inventoryReadyRef.current = true;
         setInventoryReady(true);
@@ -234,19 +235,11 @@ export function useInventoryData(): UseInventoryDataReturn {
             return { type: colorInfo.type, tauforged, color, boost };
           });
         }
-        if (p.is_full_pass) {
-          setArchonShards(parsed);
-        } else if (Object.keys(parsed).length > 0) {
-          setArchonShards(prev => ({ ...prev, ...parsed }));
-        }
+        setArchonShards(prev => applyKeyed(prev, parsed, p.is_full_pass));
       }
       if (p.companions) setCompanions(p.companions);
       if (p.forma_counts) {
-        if (p.is_full_pass) {
-          setFormaData(p.forma_counts);
-        } else if (Object.keys(p.forma_counts).length > 0) {
-          setFormaData(prev => ({ ...prev, ...p.forma_counts }));
-        }
+        setFormaData(prev => applyKeyed(prev, p.forma_counts!, p.is_full_pass));
       }
       if (p.changes.length > 0) {
         setChangeLog(prev => [...p.changes, ...prev].slice(0, 200));

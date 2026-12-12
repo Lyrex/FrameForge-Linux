@@ -2909,6 +2909,54 @@ mod tests {
     }
 
     #[test]
+    fn curated_drop_sources_locate_parts_the_fetched_data_lost() {
+        const FOLLIE: &str = "/Lotus/Powersuits/Inkblot/Inkblot";
+        const FOLLIE_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieBlueprint";
+        const FOLLIE_CHASSIS: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisComponent";
+        const FOLLIE_CHASSIS_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisBlueprint";
+        const MESA: &str = "/Lotus/Powersuits/Cowgirl/Cowgirl";
+        const MESA_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/GunslingerBlueprint";
+        const MESA_CHASSIS: &str = "/Lotus/Types/Recipes/WarframeRecipes/GunslingerChassisComponent";
+        const MESA_CHASSIS_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/GunslingerChassisBlueprint";
+        const FEVERSPINE: &str = "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBDeck";
+        const FEVERSPINE_BP: &str = "/Lotus/Types/Vehicles/Hoverboard/HoverboardParts/PartComponents/HoverboardInfestedB/HoverboardInfestedBDeckBlueprint";
+        let component = |unique_name: &str, count: u32, credits: Option<u32>, components: Vec<RecipeComponent>| RecipeComponent {
+            unique_name: unique_name.into(), name: String::new(), count, result_count: 1, components, credits, reusable: false,
+        };
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [
+            (FOLLIE.to_string(), vec![
+                component(FOLLIE_BP, 1, Some(25_000), vec![]),
+                component(FOLLIE_CHASSIS, 1, None, vec![component(FOLLIE_CHASSIS_BP, 1, Some(15_000), vec![]), component(FERRITE, 100, None, vec![])]),
+            ]),
+            (MESA.to_string(), vec![
+                component(MESA_BP, 1, Some(25_000), vec![]),
+                component(MESA_CHASSIS, 1, None, vec![component(MESA_CHASSIS_BP, 1, Some(15_000), vec![]), component(FERRITE, 100, None, vec![])]),
+            ]),
+            (FEVERSPINE.to_string(), vec![component(FEVERSPINE_BP, 1, Some(10_000), vec![]), component(FERRITE, 50, None, vec![])]),
+        ].into();
+        let mut items = catalog();
+        items.push(item("Follie", FOLLIE, "Warframe", "Suits", "Warframes", Some(true)));
+        let mut mesa = item("Mesa", MESA, "Warframe", "Suits", "Warframes", Some(true));
+        mesa.bp_cost = Some(30_000);
+        items.push(mesa);
+        items.push(item("Feverspine", FEVERSPINE, "K-Drive Component", "Pistols", "Resources", Some(true)));
+        let (owned, levels, offers) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
+        let stock: HashMap<String, i64> = [(FERRITE, 1_000), (CREDITS_PATH, 200_000)]
+            .into_iter().map(|(path, n)| (path.to_string(), n)).collect();
+        let drops = crate::catalogue::patch_drop_locations(HashMap::new());
+        let observed_stock = Observed { stock: &stock, drops: &drops, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
+        let overview = with_suggestions(&items, &corrections(), &progress, &HashSet::new(), &observed_stock);
+        // The Market sells Mesa's main blueprint, so the row keeps its Market route.
+        let market = RouteKind::MarketCredits { credits: 30_000, blueprint: true };
+        for (name, part, route) in [("Follie", FOLLIE_CHASSIS_BP, RouteKind::Drop), ("Mesa", MESA_CHASSIS_BP, market), ("Feverspine", FEVERSPINE_BP, RouteKind::Drop)] {
+            let row = overview.opportunities.iter().find(|o| o.source.name == name).expect("listed");
+            assert_eq!((row.action, row.access, row.blockers.clone(), row.source.route.clone()), (Action::Farm, Access::Available, vec![], Some(route)), "{name}");
+            assert!(row.drop.as_ref().is_some_and(|d| d.parts.iter().any(|p| p.unique_name == part && !p.locations.is_empty())), "{name}: {part} has no drop route");
+        }
+    }
+
+    #[test]
     fn relic_farms_draw_last_land_in_acquire_and_carry_their_chance() {
         use crate::mastery_relics::Coverage;
         use crate::wfcd::RelicReward;

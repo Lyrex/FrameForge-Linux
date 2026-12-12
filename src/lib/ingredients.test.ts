@@ -55,6 +55,7 @@ test("the title is the name, the whole stock over the need, and a third line onl
   assert.equal(ingredientTitle(icon("buildable")), "Bolto\nAvailable: 0 / 2\nBuildable");
   assert.equal(ingredientTitle(icon("blocked")), "Bolto\nAvailable: 0 / 2\nBlocked by a missing ingredient");
   assert.equal(ingredientTitle(icon("master_first")), "Bolto\nAvailable: 0 / 2\nMaster first");
+  assert.equal(ingredientTitle({ ...icon("master_first"), owned: 1 }), "Bolto\nAvailable: 1 / 2\nMaster first");
   assert.equal(ingredientTitle(icon("building")), "Bolto\nAvailable: 0 / 2\nBuilding in the Foundry");
   assert.equal(ingredientTitle(ingredients(plan())[0]), "Credits\nAvailable: 25,000 / 40,000");
   assert.equal(ingredientTitle(ingredients(plan({ credits_short: 40_000, credit_balance: 0 }))[0]), "Credits\nAvailable: 0 / 40,000");
