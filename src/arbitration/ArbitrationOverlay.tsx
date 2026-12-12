@@ -43,14 +43,14 @@ export default function ArbitrationOverlay() {
   const hide = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setRun(null);
-    getCurrentWindow().hide().catch(() => {});
+    getCurrentWindow().hide().catch(() => {}); // The effect below hides it again once the run clears.
   }, []);
 
   // The backend shows the window before it emits. An event that lands before
   // this listener exists, or one that fails validation, would otherwise leave
   // an empty window over the game with nothing to ever hide it.
   useEffect(() => {
-    if (!run) getCurrentWindow().hide().catch(() => {});
+    if (!run) getCurrentWindow().hide().catch(() => {}); // Retried whenever the run changes.
   }, [run]);
 
   useEffect(() => {

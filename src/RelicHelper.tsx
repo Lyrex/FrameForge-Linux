@@ -592,9 +592,9 @@ function PlannerTab({
             }
             setPlatPrices(m);
           })
-          .catch(() => {});
+          .catch(() => {}); // Prices only annotate relics, which render without them.
       })
-      .catch(() => {});
+      .catch(() => {}); // Without the lookup there are no prices to annotate with.
     return () => { cancelled = true; };
   }, []);
 

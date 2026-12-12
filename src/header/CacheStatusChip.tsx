@@ -6,6 +6,7 @@ import type { CacheStatuses } from "../types/cache";
 import { useClickOutside } from "../shared/useClickOutside";
 import { formatAge } from "../lib/formatters";
 import { CONN_CHIP, CONN_DOT, CONN_LABEL, CONN_STATUS } from "./connStatus";
+import { notifyFailure } from "../lib/notices";
 
 function overall(statuses: CacheStatuses): "online" | "warn" | "offline" {
   const values = Object.values(statuses);
@@ -42,6 +43,7 @@ export default function CacheStatusChip() {
   useEffect(() => {
     // The backend only pushes after a refresh finishes, so a running one is
     // invisible without polling.
+    // The next poll retries; the chip keeps the last statuses meanwhile.
     const poll = () => invoke<CacheStatuses>("get_cache_statuses").then(setStatuses).catch(() => {});
     poll();
     const timer = setInterval(poll, 5000);
@@ -56,7 +58,7 @@ export default function CacheStatusChip() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await invoke("refresh_all_caches").catch(() => {});
+    await invoke("refresh_all_caches").catch(notifyFailure("Could not refresh the caches"));
     setTimeout(() => setRefreshing(false), 2000);
   };
 

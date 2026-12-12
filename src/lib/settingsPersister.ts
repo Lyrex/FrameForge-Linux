@@ -1,3 +1,5 @@
+import { errorMessage, notices } from "./notices.ts";
+
 type Settings = Record<string, unknown>;
 
 // Changes on every frame of a width drag; its owner saves it on release.
@@ -29,6 +31,7 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
         queued = null;
         return send(JSON.stringify(sending)).then(() => {}, e => {
           console.error("save_settings failed:", e);
+          notices.error(`Settings could not be saved: ${errorMessage(e)}`);
           // Forget the keys so the next commit sends them again.
           if (baseline) for (const key of Object.keys(sending)) delete baseline[key];
         }).finally(() => { pending--; });

@@ -2,6 +2,7 @@ export const TAURI_EVENTS = {
   SETTINGS_UPDATED: "settings-updated",
   RELIC_TRIGGER: "relic-trigger",
   RELIC_REWARDS: "relic-rewards",
+  RELIC_REWARD_READ_FAILED: "relic-reward-read-failed",
   RELIC_SCREEN: "relic-screen",
   RELIC_PICK_OPEN: "relic-pick-open",
   RELIC_PICK_CLOSE: "relic-pick-close",

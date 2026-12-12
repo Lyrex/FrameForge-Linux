@@ -456,6 +456,9 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
         // 45 s timeout: after a few extra retries the stable partial is shown.
         let mut incomplete_stable_at: Option<usize> = None;
         const INCOMPLETE_STABLE_GRACE: usize = 4;
+        // Healthy reads confirm an item by the first to third attempt. Six attempts
+        // also outlast the switch to the full catalog after three no-match reads.
+        const READ_FAILED_AFTER: u32 = 6;
         loop {
             attempt += 1;
             // Rebuild catalog if WFCD hadn't loaded when this OCR session started.
@@ -656,6 +659,10 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                     log_watcher::log_reward_capture_failed(&app, attempt, &ts, &slog, &lpath)
                 }
             };
+
+            if attempt == READ_FAILED_AFTER && best_payload.is_none() && active.load(Ordering::SeqCst) {
+                log_watcher::publish_relic_read_failed(&app);
+            }
 
             if std::time::Instant::now() >= deadline {
                 log_watcher::finalize_reward_ocr_timeout(

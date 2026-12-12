@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { ColorSwatch, ResolvedCompanion, TraitValue } from "../types/inventory";
 import type { InventoryItem } from "../types/items";
 import ItemImg from "../ItemImg";
+import { notifyFailure } from "../lib/notices";
 
 const COMPANIONS_CLASS = "flex min-h-0 flex-1 flex-col overflow-hidden";
 const SUB_TABS_CLASS = "flex shrink-0 gap-0.5 border-b border-border px-3 py-1.5";
@@ -59,7 +60,7 @@ function useCopyPath(path: string) {
     navigator.clipboard.writeText(path).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
+    }).catch(notifyFailure("Could not copy to the clipboard"));
   };
   return { copied, copy };
 }

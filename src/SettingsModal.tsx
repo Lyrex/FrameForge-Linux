@@ -2,6 +2,7 @@ import { useEffect, useState, type Dispatch, type MutableRefObject, type SetStat
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { notify, ensurePermission } from "./lib/notify";
+import { notices, notifyFailure } from "./lib/notices";
 import EeLogSettings from "./EeLogSettings";
 import StatsDataTransfer from "./statistics/StatsDataTransfer";
 import UpdateCheckRow from "./update/UpdateCheck";
@@ -73,7 +74,7 @@ function FactoryResetButton() {
   const [confirm, setConfirm] = useState(false);
   const [resetting, setResetting] = useState(false);
   if (!confirm) return <DangerButton onClick={() => setConfirm(true)}>Factory Reset</DangerButton>;
-  return <div className="flex items-center gap-2"><span className="text-12 text-danger">Are you sure? This cannot be undone.</span><DangerButton disabled={resetting} onClick={() => { setResetting(true); invoke(TAURI_COMMANDS.FACTORY_RESET).catch(() => setResetting(false)); }}>{resetting ? "Resetting…" : "Yes, reset"}</DangerButton><SecondaryButton onClick={() => setConfirm(false)}>Cancel</SecondaryButton></div>;
+  return <div className="flex items-center gap-2"><span className="text-12 text-danger">Are you sure? This cannot be undone.</span><DangerButton disabled={resetting} onClick={() => { setResetting(true); invoke(TAURI_COMMANDS.FACTORY_RESET).catch(e => { setResetting(false); notifyFailure("Factory reset failed")(e); }); }}>{resetting ? "Resetting…" : "Yes, reset"}</DangerButton><SecondaryButton onClick={() => setConfirm(false)}>Cancel</SecondaryButton></div>;
 }
 
 // Marks every cache due at once; the background scheduler picks the work up on
@@ -115,6 +116,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   const [probeSize, setProbeSize] = useState(0);
   const [unmatchedPathsSize, setUnmatchedPathsSize] = useState(0);
   const [diagFolderSize, setDiagFolderSize] = useState(0);
+  // The sizes only label the Clear buttons, so a failed read keeps the last value.
   const reloadDebugSizes = () => {
     invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "blobs"           }).then(setBlobLogSize).catch(() => {});
     invoke<number>(TAURI_COMMANDS.GET_DEBUG_DATA_SIZE, { which: "raw_scan"        }).then(setRawScanSize).catch(() => {});
@@ -135,7 +137,9 @@ export default function SettingsModal(props: SettingsModalProps) {
   const [rivenShown,    setRivenShown]    = useState(false);
   const [notifPermissionDenied, setNotifPermissionDenied] = useState(false);
   const [wfmWhisperLogCopied, setWfmWhisperLogCopied] = useState(false);
+  const [logView, setLogView] = useState<{ title: string; text: string } | null>(null);
   const closePreviews = () => {
+    // Live game data replaces a stuck preview anyway.
     if (rewardShown) hideRewardOverlay().catch(() => {});
     if (pickShown) hidePickOverlay().catch(() => {});
     if (rivenShown) hideRivenOverlay().catch(() => {});
@@ -163,7 +167,7 @@ export default function SettingsModal(props: SettingsModalProps) {
         if (rewardShown) await showRewardOverlay();
         if (pickShown)   await placePickOverlay();
         if (rivenShown)  await showRivenOverlay();
-      } catch {}
+      } catch (e) { notifyFailure("Could not move the overlay preview")(e); }
     };
     const setAxis = (key: keyof OverlayOffsets, n: number) => {
       void saveOffsets({ ...overlayOffsets, [key]: clampOverlayOffset(n) });
@@ -336,9 +340,10 @@ export default function SettingsModal(props: SettingsModalProps) {
                       localStorage.setItem(PREFERENCE_KEYS.OVERLAYS_ENABLED, String(next));
                       if (!next) {
                         closePreviews();
+                        // Emit only fails once the webview is tearing down.
                         emit(TAURI_EVENTS.OVERLAYS_DISABLED, {}).catch(() => {});
                       }
-                      await invoke(TAURI_COMMANDS.SET_OVERLAYS_ENABLED, { enabled: next }).catch(() => {});
+                      await invoke(TAURI_COMMANDS.SET_OVERLAYS_ENABLED, { enabled: next }).catch(notifyFailure("Could not change the overlay setting"));
                       if (!next) emit(TAURI_EVENTS.OVERLAYS_DISABLED, {}).catch(() => {});
                     }}>{overlaysEnabled ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -349,16 +354,16 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <SecondaryButton className={toggleButtonClass(rewardShown && pickShown && rivenShown)} onClick={() => {
                       if (rewardShown && pickShown && rivenShown) {
-                        hideRewardOverlay().catch(() => {});
-                        hidePickOverlay().catch(() => {});
-                        hideRivenOverlay().catch(() => {});
+                        hideRewardOverlay().catch(notifyFailure("Could not hide the overlay preview"));
+                        hidePickOverlay().catch(notifyFailure("Could not hide the overlay preview"));
+                        hideRivenOverlay().catch(notifyFailure("Could not hide the overlay preview"));
                         setRewardShown(false);
                         setPickShown(false);
                         setRivenShown(false);
                       } else {
-                        showRewardOverlay().catch(() => {});
-                        showPickOverlay().catch(() => {});
-                        showRivenDummy().catch(() => {});
+                        showRewardOverlay().catch(notifyFailure("Could not show the overlay preview"));
+                        showPickOverlay().catch(notifyFailure("Could not show the overlay preview"));
+                        showRivenDummy().catch(notifyFailure("Could not show the overlay preview"));
                         setRewardShown(true);
                         setPickShown(true);
                         setRivenShown(true);
@@ -387,6 +392,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                         setOverlayEnabled(next);
                         localStorage.setItem(PREFERENCE_KEYS.OVERLAY_ENABLED, String(next));
                         if (!next) {
+                          // Emit only fails once the webview is tearing down.
                           emit(TAURI_EVENTS.RELIC_SCREEN, true).catch(() => {});
                         }
                       }}
@@ -420,8 +426,8 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <SecondaryButton className={toggleButtonClass(rewardShown)}
                       onClick={() => {
-                        if (rewardShown) { hideRewardOverlay().catch(() => {}); setRewardShown(false); }
-                        else { showRewardOverlay().catch(() => {}); setRewardShown(true); }
+                        if (rewardShown) { hideRewardOverlay().catch(notifyFailure("Could not hide the overlay preview")); setRewardShown(false); }
+                        else { showRewardOverlay().catch(notifyFailure("Could not show the overlay preview")); setRewardShown(true); }
                       }}>{rewardShown ? "Hide" : "Show"}</SecondaryButton>
                   </div>
                 </div>
@@ -483,8 +489,8 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <SecondaryButton className={toggleButtonClass(pickShown)}
                       onClick={() => {
-                        if (pickShown) { hidePickOverlay().catch(() => {}); setPickShown(false); }
-                        else { showPickOverlay().catch(() => {}); setPickShown(true); }
+                        if (pickShown) { hidePickOverlay().catch(notifyFailure("Could not hide the overlay preview")); setPickShown(false); }
+                        else { showPickOverlay().catch(notifyFailure("Could not show the overlay preview")); setPickShown(true); }
                       }}>{pickShown ? "Hide" : "Show"}</SecondaryButton>
                   </div>
                 </div>
@@ -514,8 +520,8 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <SecondaryButton className={toggleButtonClass(rivenShown)}
                       onClick={() => {
-                        if (rivenShown) { hideRivenOverlay().catch(() => {}); setRivenShown(false); }
-                        else { showRivenDummy().catch(() => {}); setRivenShown(true); }
+                        if (rivenShown) { hideRivenOverlay().catch(notifyFailure("Could not hide the overlay preview")); setRivenShown(false); }
+                        else { showRivenDummy().catch(notifyFailure("Could not show the overlay preview")); setRivenShown(true); }
                       }}>{rivenShown ? "Hide" : "Show"}</SecondaryButton>
                   </div>
                 </div>
@@ -823,6 +829,17 @@ export default function SettingsModal(props: SettingsModalProps) {
               {/* ════════════ DEBUGGING ════════════ */}
               {settingsTab === "debugging" && <>
 
+                {logView && (
+                  <div className={SECTION_CLASS}>
+                    <div className="flex items-center justify-between">
+                      <div className={SECTION_TITLE_CLASS}>{logView.title}</div>
+                      <ModalCloseButton aria-label="Close log" onClick={() => setLogView(null)}>✕</ModalCloseButton>
+                    </div>
+                    <textarea key={logView.title + logView.text.length} readOnly autoFocus aria-label={logView.title} value={logView.text}
+                      className="h-60 w-full resize-y rounded-4 border border-border bg-background p-2 font-mono text-11 text-foreground" />
+                  </div>
+                )}
+
                 <div className={SECTION_CLASS}>
                   <div className={SECTION_TITLE_CLASS}>Loggers</div>
                   <div className={DEBUG_TABLE_CLASS}>
@@ -833,14 +850,14 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_DESC_CLASS}>Saves a JSON snapshot on each memory scan.</span>
                     </div>
                     <SecondaryButton className={disabledClass(!memoryScannerEnabled, true)}
-                      onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "blobs" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                      onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "blobs" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton
                       className={toggleButtonClass(blobLogEnabled) + disabledClass(!memoryScannerEnabled, true)}
                         onClick={() => setBlobLogEnabled(v => !v)}>{blobLogEnabled ? "On" : "Off"}</SecondaryButton>
                     <SecondaryButton
                       className={clearButtonClass(blobLogSize > 0) + disabledClass(!memoryScannerEnabled, true)}
                       disabled={blobLogSize === 0}
-                      onClick={async () => { await invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "blobs" }); setBlobLogSize(0); }}
+                      onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "blobs" }).then(() => setBlobLogSize(0)).catch(notifyFailure("Could not clear the data"))}
                     >{blobLogSize > 0 ? "Clear (" + formatBytes(blobLogSize) + ")" : "Clear"}</SecondaryButton>
 
                     {/* WFM Whisper Log */}
@@ -852,8 +869,8 @@ export default function SettingsModal(props: SettingsModalProps) {
                       className={toggleButtonClass(wfmWhisperLogEnabled)}
                       onClick={() => setWfmWhisperLogEnabled(v => !v)}>{wfmWhisperLogEnabled ? "On" : "Off"}</SecondaryButton>
                     <SecondaryButton onClick={async () => {
-                      try { alert(await invoke<string>(TAURI_COMMANDS.GET_WFM_WHISPER_DEBUG_LOG)); }
-                      catch (e) { alert("Error: " + e); }
+                      try { setLogView({ title: "WFM Whisper Log", text: await invoke<string>(TAURI_COMMANDS.GET_WFM_WHISPER_DEBUG_LOG) }); }
+                      catch (e) { notifyFailure("Could not read the log")(e); }
                     }}>View</SecondaryButton>
                     <SecondaryButton onClick={async () => {
                       try {
@@ -861,9 +878,9 @@ export default function SettingsModal(props: SettingsModalProps) {
                         navigator.clipboard.writeText(log).then(() => {
                           setWfmWhisperLogCopied(true);
                           setTimeout(() => setWfmWhisperLogCopied(false), 1500);
-                        }).catch(() => {});
+                        }).catch(notifyFailure("Could not copy to the clipboard"));
                       }
-                      catch (e) { alert("Error: " + e); }
+                      catch (e) { notifyFailure("Could not read the log")(e); }
                     }}>{wfmWhisperLogCopied ? "✓ Copied" : "Copy"}</SecondaryButton>
 
                   </div>
@@ -891,8 +908,8 @@ export default function SettingsModal(props: SettingsModalProps) {
                     </div>
                     <div />{/* Go To Folder placeholder */}
                     <SecondaryButton onClick={async () => {
-                      try { alert(await invoke<string>(TAURI_COMMANDS.GET_OVERLAY_SESSION_LOG)); }
-                      catch (e) { alert("Error: " + e); }
+                      try { setLogView({ title: "Overlay Log", text: await invoke<string>(TAURI_COMMANDS.GET_OVERLAY_SESSION_LOG) }); }
+                      catch (e) { notifyFailure("Could not read the log")(e); }
                     }}>View</SecondaryButton>
                     <SecondaryButton onClick={async () => {
                       try {
@@ -900,9 +917,9 @@ export default function SettingsModal(props: SettingsModalProps) {
                         navigator.clipboard.writeText(log).then(() => {
                           setOverlayLogCopied(true);
                           setTimeout(() => setOverlayLogCopied(false), 1500);
-                        }).catch(() => {});
+                        }).catch(notifyFailure("Could not copy to the clipboard"));
                       }
-                      catch (e) { alert("Error: " + e); }
+                      catch (e) { notifyFailure("Could not read the log")(e); }
                     }}>{overlayLogCopied ? "✓ Copied" : "Copy"}</SecondaryButton>
 
                     {/* Auto-capture */}
@@ -910,7 +927,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Auto-capture</span>
                       <span className={ROW_DESC_CLASS}>Automatically saves a screenshot and OCR session log for every relic reward screen. One folder is created per relic in the diagnostics directory.</span>
                     </div>
-                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "diag" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "diag" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton
                       className={toggleButtonClass(autoDiagEnabled)}
                       onClick={() => {
@@ -921,7 +938,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                     <SecondaryButton
                       className={clearButtonClass(diagFolderSize > 0)}
                       disabled={diagFolderSize === 0}
-                      onClick={async () => { await invoke(TAURI_COMMANDS.CLEAR_DIAG_FOLDER); setDiagFolderSize(0); }}
+                      onClick={() => invoke(TAURI_COMMANDS.CLEAR_DIAG_FOLDER).then(() => setDiagFolderSize(0)).catch(notifyFailure("Could not clear the data"))}
                     >{diagFolderSize > 0 ? "Clear (" + formatBytes(diagFolderSize) + ")" : "Clear"}</SecondaryButton>
 
                     {/* Manual Capture */}
@@ -932,7 +949,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                         {diagPath && <span className="mt-0.5 block text-11 text-success">Saved.</span>}
                       </span>
                     </div>
-                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "manual_capture" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "manual_capture" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton disabled={diagCapturing}
                       onClick={async () => {
                         setDiagCapturing(true); setDiagPath(null);
@@ -947,21 +964,21 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Memory Probe</span>
                       <span className={ROW_DESC_CLASS}>Dumps inventory strings from Warframe's memory.</span>
                     </div>
-                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "probe" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "probe" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton disabled={memoryProbing} onClick={() => {
                       setMemoryProbing(true);
                       invoke<string>(TAURI_COMMANDS.DUMP_MEMORY_PROBE)
                         .then(result => {
-                          alert(`Probe complete — ${result.split("\n").filter(l => l.trim()).length} entries written.`);
+                          notices.info(`Probe complete — ${result.split("\n").filter(l => l.trim()).length} entries written.`);
                           reloadDebugSizes();
                         })
-                        .catch(e => alert("Probe failed: " + String(e)))
+                        .catch(notifyFailure("Memory probe failed"))
                         .finally(() => setMemoryProbing(false));
                     }}>{memoryProbing ? "Running…" : "Run"}</SecondaryButton>
                     <SecondaryButton
                       className={clearButtonClass(probeSize > 0)}
                       disabled={probeSize === 0}
-                      onClick={async () => { await invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "probe" }); setProbeSize(0); }}
+                      onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "probe" }).then(() => setProbeSize(0)).catch(notifyFailure("Could not clear the data"))}
                     >{probeSize > 0 ? "Clear (" + formatBytes(probeSize) + ")" : "Clear"}</SecondaryButton>
 
                     {/* Raw Memory Record */}
@@ -969,17 +986,17 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Raw Memory Record</span>
                       <span className={ROW_DESC_CLASS}>{rawScanning ? "Recording — navigate in-game, then click Stop." : "Records all readable memory strings while you navigate in-game."}</span>
                     </div>
-                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "raw_scan" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                    <SecondaryButton onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "raw_scan" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <ActionButton variant={rawScanning ? "danger" : "secondary"}
                       onClick={() => {
                         invoke<string>(TAURI_COMMANDS.TOGGLE_RAW_SCAN)
                           .then(status => { const active = status === "started"; setRawScanning(active); if (!active) reloadDebugSizes(); })
-                          .catch(e => alert("Error: " + String(e)));
+                          .catch(notifyFailure("Raw memory record failed"));
                       }}>{rawScanning ? "Stop" : "Record"}</ActionButton>
                     <SecondaryButton
                       className={clearButtonClass(rawScanSize > 0)}
                       disabled={rawScanSize === 0 || rawScanning}
-                      onClick={async () => { await invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "raw_scan" }); setRawScanSize(0); }}
+                      onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "raw_scan" }).then(() => setRawScanSize(0)).catch(notifyFailure("Could not clear the data"))}
                     >{rawScanSize > 0 ? "Clear (" + formatBytes(rawScanSize) + ")" : "Clear"}</SecondaryButton>
 
 
@@ -1083,16 +1100,16 @@ export default function SettingsModal(props: SettingsModalProps) {
                       </span>
                     </div>
                     <SecondaryButton
-                      onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "unmatched_paths" }).catch(() => {})}>Go To Folder</SecondaryButton>
+                      onClick={() => invoke(TAURI_COMMANDS.OPEN_DEBUG_FOLDER, { which: "unmatched_paths" }).catch(notifyFailure("Could not open the folder"))}>Go To Folder</SecondaryButton>
                     <SecondaryButton
                       className={toggleButtonClass(debugCatEnabled)}
-                      onClick={() => invoke<boolean>(TAURI_COMMANDS.TOGGLE_DEBUG_CATEGORIZATION).then(setDebugCatEnabled).catch(() => {})}>
+                      onClick={() => invoke<boolean>(TAURI_COMMANDS.TOGGLE_DEBUG_CATEGORIZATION).then(setDebugCatEnabled).catch(notifyFailure("Could not toggle categorization debugging"))}>
                       {debugCatEnabled ? "On" : "Off"}
                     </SecondaryButton>
                     <SecondaryButton
                       className={clearButtonClass(unmatchedPathsSize > 0)}
                       disabled={unmatchedPathsSize === 0}
-                      onClick={async () => { await invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "unmatched_paths" }); setUnmatchedPathsSize(0); }}>
+                      onClick={() => invoke(TAURI_COMMANDS.CLEAR_DEBUG_DATA, { which: "unmatched_paths" }).then(() => setUnmatchedPathsSize(0)).catch(notifyFailure("Could not clear the data"))}>
                       {unmatchedPathsSize > 0 ? "Clear (" + formatBytes(unmatchedPathsSize) + ")" : "Clear"}
                     </SecondaryButton>
                   </div>

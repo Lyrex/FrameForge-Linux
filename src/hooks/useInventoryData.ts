@@ -8,6 +8,7 @@ import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
 import type { ChangeLogEntry, InventoryUpdate, ResolvedCompanion } from "../types/inventory";
 import type { ItemListStatus } from "../types/tauri";
+import { notifyFailure } from "../lib/notices";
 
 interface UseInventoryDataReturn {
   // State
@@ -100,7 +101,7 @@ export function useInventoryData(): UseInventoryDataReturn {
     setItemCount(status.count);
     setRecipeCount(status.recipe_count);
     setItemsRefreshKey(k => k + 1);
-    invoke("prewarm_image_cache").catch(() => {});
+    invoke("prewarm_image_cache").catch(() => {}); // Images load from the CDN until the cache is warm.
     return status;
   };
 
@@ -133,13 +134,14 @@ export function useInventoryData(): UseInventoryDataReturn {
   useEffect(() => {
     invoke<string[]>("get_saved_consumed_suits")
       .then(suits => { if (suits.length > 0) setSubsummedWarframes(new Set(suits)); })
-      .catch(() => {});
+      .catch(notifyFailure("Could not load subsumed warframes"));
 
+    // The header simply omits a name it could not read.
     invoke<string | null>("get_player_name").then(name => { if (name) setPlayerName(name); }).catch(() => {});
-    loadCatalog().then(items => { setCatalog(items); catalogRef.current = items; }).catch(() => {});
+    loadCatalog().then(items => { setCatalog(items); catalogRef.current = items; }).catch(notifyFailure("Could not load the item catalog"));
     invoke<QuantityMap>(TAURI_COMMANDS.GET_CURRENT_QUANTITIES)
       .then(setQuantities)
-      .catch(() => {})
+      .catch(notifyFailure("Could not load your inventory"))
       .finally(() => {
         if (!inventoryReadyRef.current) {
           inventoryReadyRef.current = true;
@@ -157,8 +159,8 @@ export function useInventoryData(): UseInventoryDataReturn {
       setRecipeCount(s.recipe_count);
     });
 
-    invoke<string>("get_img_cache_dir").then(setImgCacheDir).catch(() => {});
-    invoke("prewarm_image_cache").catch(() => {});
+    invoke<string>("get_img_cache_dir").then(setImgCacheDir).catch(() => {}); // Without the cache dir, images load from the CDN.
+    invoke("prewarm_image_cache").catch(() => {}); // Images load from the CDN until the cache is warm.
   }, []);
 
   // ── Background catalogue refresh ────────────────────────────────────────────

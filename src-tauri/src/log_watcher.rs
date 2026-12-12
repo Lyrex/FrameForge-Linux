@@ -1319,6 +1319,13 @@ pub(crate) fn publish_relic_rewards(
     let _ = app.emit(events::RELIC_REWARDS, payload);
 }
 
+/// A later successful read still publishes rewards and replaces the failed state.
+pub(crate) fn publish_relic_read_failed(app: &tauri::AppHandle) {
+    if app.state::<AppState>().overlays_enabled.load(Ordering::SeqCst) {
+        let _ = app.emit(events::RELIC_REWARD_READ_FAILED, ());
+    }
+}
+
 /// Emit the best partial result after OCR timed out, hide the overlay, and
 /// persist the session log to the diagnostic folder.
 pub(crate) fn finalize_reward_ocr_timeout(
