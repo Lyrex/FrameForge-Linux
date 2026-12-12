@@ -58,14 +58,6 @@ export function addable(candidates: Opportunity[], plan: MasteryPlan): Opportuni
   return candidates.filter(o => !selected.has(o.unique_name));
 }
 
-export function moved(selections: string[], index: number, by: -1 | 1): string[] {
-  const to = index + by;
-  if (to < 0 || to >= selections.length) return selections;
-  const next = [...selections];
-  [next[index], next[to]] = [next[to], next[index]];
-  return next;
-}
-
 /** A selection's name and the selections it needs levelled before it. A row the evaluation cannot show needs nothing. */
 export type Needs = Map<string, { name: string; first: { unique_name: string; name: string }[] }>;
 

@@ -1,8 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { DEFAULT_LEAD_MINS } from "../arbitration/arbitrationAlerts";
-import { DEFAULT_SCHEDULE_DAYS } from "../arbitration/arbitrationSchedule";
-import { TIER_KEYS } from "../arbitration/arbitrationTiers";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import { TAURI_COMMANDS } from "../constants/tauri";
 import {
@@ -20,7 +17,7 @@ import {
   RELIC_PICK_PRIORITY_OPTIONS,
   RELIC_PICK_REFINEMENT_OPTIONS,
 } from "../constants/settings";
-import type { FissureWatch, FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority, RelicRefinement, SettingsSnapshot } from "../types/settings";
+import type { FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority, RelicRefinement, SettingsSnapshot } from "../types/settings";
 import { DEFAULT_OVERLAY_OFFSETS, parseOverlayOffsets } from "../types/settings";
 import type { ClockFormat } from "../lib/clockFormat";
 import type { FilterPresetSettings } from "../types/filterPresets";
@@ -139,46 +136,8 @@ export function useSettings(): UseSettingsReturn {
 
   // ── Refs ────────────────────────────────────────────────────────────────────
   const settingsLoadedRef = useRef(false);
-  const settingsRef = useRef<SettingsSnapshot>({
-    overlaysEnabled: true,
-    arbitrationFavorites: [],
-    arbitrationLeadMins: DEFAULT_LEAD_MINS,
-    arbitrationOverlayEnabled: false,
-    arbitrationTierFilter: [...TIER_KEYS],
-    arbitrationAlertTiers: [],
-    arbitrationScheduleDays: DEFAULT_SCHEDULE_DAYS,
-    overlayEnabled: true,
-    overlayPriority: DEFAULT_RELIC_OVERLAY_PRIORITY,
-    overlayOffsets: DEFAULT_OVERLAY_OFFSETS,
-    rivenEnabled: true,
-    textScale: 1,
-    colorblindMode: false,
-    clockFormat: DEFAULT_CLOCK_FORMAT,
-    memoryScannerEnabled: false,
-    blobLogEnabled: false,
-    wfmWhisperLogEnabled: false,
-    autoDiagEnabled: false,
-    tracked: [] as string[],
-    favorites: [] as string[],
-    timerFavorites: [] as string[],
-    fissureWatches: [] as FissureWatch[],
-    fissureNotifications: true,
-    modularWidth: 240,
-    modularSectionOrder: ["tracking", "favorites", "timers"] as string[],
-    modularPopout: false,
-    wfmInvisibleOnStart: false,
-    wfmInvisibleOnClose: false,
-    wfmAutoInvisible: false,
-    wfmAutoInvisibleMins: 30,
-    wfmRecordSales: false,
-    relicPickEnabled: true,
-    relicPickPriority: DEFAULT_RELIC_PICK_PRIORITY,
-    relicPickRefinement: DEFAULT_RELIC_PICK_REFINEMENT,
-    relicPickLines: DEFAULT_RELIC_PICK_LINES,
-    foundryPageSize: DEFAULT_FOUNDRY_PAGE_SIZE,
-    masteryExclude: DEFAULT_MASTERY_EXCLUDE,
-    filterPresets: { presets: [], restorePreviousFiltersOnPresetClick: false },
-  });
+  // App assigns the snapshot during every render, before the commit effect reads it.
+  const settingsRef = useRef<SettingsSnapshot>(null!);
   const wfmInvisibleOnStartRef = useRef(false);
   const wfmInvisibleOnCloseRef = useRef(false);
 

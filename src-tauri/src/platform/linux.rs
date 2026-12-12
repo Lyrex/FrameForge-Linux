@@ -129,8 +129,6 @@ impl From<LinuxRegion> for MemoryRegionInfo {
         Self {
             base_address: region.start,
             region_size: region.len,
-            is_committed: true,
-            is_readable: true,
             is_executable: region.executable,
             backing: region.backing(),
         }

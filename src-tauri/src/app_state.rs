@@ -76,7 +76,6 @@ pub struct AppState {
     pub riven_log: PathBuf,
     pub overlay_log: PathBuf,
     pub db_path: PathBuf,
-    pub quantities_cache_path: PathBuf,
     pub inventory_state_cache_path: PathBuf,
     pub mastery_progress: Arc<Mutex<MasteryProgress>>,
     pub settings_path: PathBuf,

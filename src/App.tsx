@@ -179,7 +179,7 @@ export default function App() {
     setItemsRefreshKey, setMonitoring,
   } = inv;
 
-  const overlays = useOverlays(setQuantities);
+  const overlays = useOverlays();
   const { overlayStatus } = overlays;
 
   // ── Memory scanner toggle ───────────────────────────────────────────────────

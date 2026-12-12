@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addable, addToPlan, candidates, moveBlock, moved, needsOf, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, strandedBy, summaryText } from "./plan.ts";
+import { addable, addToPlan, candidates, moveBlock, needsOf, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, strandedBy, summaryText } from "./plan.ts";
 import { DEFAULT_CONTROLS } from "./suggestions.ts";
+import { moved } from "../utils.ts";
 import type { MasteryPlan, MasteryTotal, Opportunity, PlanEntry, PlanEvaluation } from "../types/mastery.ts";
 
 const opportunity = (name: string, remaining_mastery: number | null, over: Partial<Opportunity> = {}): Opportunity => ({

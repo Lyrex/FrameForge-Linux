@@ -194,6 +194,7 @@ const RETIRED_CACHE_FILES: &[&str] = &[
     "wfm_top_cache.json",
     "syndicate_catalog.json",
     "relics_run_prices.json",
+    "quantities_cache.json",
 ];
 
 const LEGACY_CACHE_DIRS: &[&str] = &["img_cache", "ocr_models"];
@@ -201,7 +202,6 @@ const LEGACY_CACHE_DIRS: &[&str] = &["img_cache", "ocr_models"];
 /// Only a live game scan can produce these again, so they live in the state
 /// root: backup tools skip the cache root and cache cleaners may wipe it.
 const SCAN_STATE_FILES: &[&str] = &[
-    "quantities_cache.json",
     "inventory_state_cache.json",
     "section_baseline.json",
 ];
@@ -480,7 +480,6 @@ mod tests {
         write(old.join("auction_ids.json"), "[]");
         write(old.join("corrections.json"), "[]");
         write(old.join("inventory_state_cache.json"), "inv");
-        write(old.join("quantities_cache.json"), "qty");
         write(old.join("data.db"), "db");
         write(old.join("data.db-wal"), "wal");
         write(old.join("items_cache.json"), "[]");
@@ -505,10 +504,6 @@ mod tests {
         assert_eq!(
             fs::read_to_string(state.join("inventory_state_cache.json")).unwrap(),
             "inv"
-        );
-        assert_eq!(
-            fs::read_to_string(state.join("quantities_cache.json")).unwrap(),
-            "qty"
         );
         assert!(!old.join("items_cache.json").exists());
         assert!(!old.join("img_cache").exists());
@@ -616,16 +611,16 @@ mod tests {
     fn scan_state_in_the_state_dir_wins_over_the_cache_copy() {
         let dir = scratch("scan-state-both");
         let (cache, state) = (dir.join("cache"), dir.join("state"));
-        write(cache.join("quantities_cache.json"), "stale");
-        write(state.join("quantities_cache.json"), "current");
+        write(cache.join("section_baseline.json"), "stale");
+        write(state.join("section_baseline.json"), "current");
 
         move_scan_state(&cache, &state);
 
         assert_eq!(
-            fs::read_to_string(state.join("quantities_cache.json")).unwrap(),
+            fs::read_to_string(state.join("section_baseline.json")).unwrap(),
             "current"
         );
-        assert!(!cache.join("quantities_cache.json").exists());
+        assert!(!cache.join("section_baseline.json").exists());
     }
 
     #[test]
@@ -646,12 +641,12 @@ mod tests {
         let dir = scratch("failed-move");
         let (old, config, data) = (dir.join("old"), dir.join("config"), dir.join("data"));
         write(old.join("settings.json"), "{}");
-        write(old.join("quantities_cache.json"), "qty");
+        write(old.join("section_baseline.json"), "qty");
 
         // A state root that does not exist makes every move into it fail.
         migrate_into(&old, &config, &data, &dir.join("missing-state"));
 
-        assert!(old.join("quantities_cache.json").exists());
+        assert!(old.join("section_baseline.json").exists());
         assert!(!dir.join("old.migrated").exists());
     }
 
@@ -660,7 +655,7 @@ mod tests {
     #[test]
     fn a_copy_that_fails_partway_leaves_no_file_at_the_destination() {
         let dir = scratch("partial-copy");
-        let dst = dir.join("state").join("quantities_cache.json");
+        let dst = dir.join("state").join("section_baseline.json");
 
         assert!(!move_file(Path::new("/proc/self/mem"), &dst));
 
@@ -700,7 +695,7 @@ mod tests {
     fn sweep_drops_old_catalogues_and_retired_caches_only() {
         let cache = scratch("sweep").join("cache");
         let current = crate::catalogue::CATALOGUE_CACHE;
-        for name in ["catalogue-v1.json", "catalogue-v7.json", current, "quantities_cache.json", "catalogue-vx.json"]
+        for name in ["catalogue-v1.json", "catalogue-v7.json", current, "section_baseline.json", "catalogue-vx.json"]
             .iter()
             .chain(RETIRED_CACHE_FILES)
         {
@@ -713,7 +708,7 @@ mod tests {
         assert!(!cache.join("catalogue-v7.json").exists());
         assert!(RETIRED_CACHE_FILES.iter().all(|name| !cache.join(name).exists()));
         assert!(cache.join(current).exists());
-        assert!(cache.join("quantities_cache.json").exists());
+        assert!(cache.join("section_baseline.json").exists());
         assert!(cache.join("catalogue-vx.json").exists());
     }
 

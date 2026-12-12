@@ -181,7 +181,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     paths::sweep_retired_caches(cache_dir, catalogue::CATALOGUE_CACHE, &wfcd::source_names());
 
     let db_path = data_dir.join("data.db");
-    let quantities_cache_path = state_dir.join("quantities_cache.json");
     let inventory_state_cache_path = state_dir.join("inventory_state_cache.json");
     let mastery_progress_path = cache_dir.join("mastery-progress-v1.json");
     let mastery_plan_path = data_dir.join(mastery_progress::PLAN_FILE);
@@ -322,7 +321,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             overlay_log: roots.state.join("frameforge_overlay_session.txt"),
             roots,
             db_path,
-            quantities_cache_path,
             inventory_state_cache_path,
             mastery_progress: Arc::new(Mutex::new(mastery_progress)),
             settings_path,

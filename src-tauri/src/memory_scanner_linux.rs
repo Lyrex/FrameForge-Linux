@@ -499,8 +499,6 @@ mod tests {
         MemoryRegionInfo {
             base_address: start,
             region_size: len,
-            is_committed: true,
-            is_readable: true,
             is_executable: false,
             backing: RegionBacking::Anonymous,
         }

@@ -161,10 +161,6 @@ impl ProcessRegions {
             if self.expired() { return None; }
             let region = self.regions.as_mut()?.next()?;
 
-            if !region.is_committed || !region.is_readable {
-                self.stats.regions_skipped.set(self.stats.regions_skipped.get() + 1);
-                continue;
-            }
             if let Some(ref f) = self.filter {
                 if !f(&region) {
                     self.stats.regions_skipped.set(self.stats.regions_skipped.get() + 1);
@@ -317,8 +313,6 @@ mod tests {
             Box::new(std::iter::once(MemoryRegionInfo {
                 base_address: 0x1000,
                 region_size: 3,
-                is_committed: true,
-                is_readable: true,
                 is_executable: false,
                 backing: RegionBacking::Anonymous,
             }))

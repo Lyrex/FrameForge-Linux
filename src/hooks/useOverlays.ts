@@ -19,16 +19,12 @@ import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import type { AddTradeArgs, AnalyzeRivenArgs, OcrRivenScreenResult, OverlayWindowBounds, RelicRewardsPayload, WarframeWindowRect } from "../types/tauri";
 import type { RivenAnalysis, RivenAnalysisUpdate } from "../types/rivens";
 import type { TradeCompletedEvent } from "../types/trades";
-import type { QuantityMap } from "../types/items";
 
 interface UseOverlaysReturn {
   overlayStatus: string;
-  setQuantities: React.Dispatch<React.SetStateAction<QuantityMap>>;
 }
 
-export function useOverlays(
-  setQuantities: React.Dispatch<React.SetStateAction<QuantityMap>>,
-): UseOverlaysReturn {
+export function useOverlays(): UseOverlaysReturn {
   const [overlayStatus, setOverlayStatus] = useState("");
 
   // ── Riven overlay ─────────────────────────────────────────────────────────
@@ -203,7 +199,7 @@ export function useOverlays(
       unsubStatus.then(fn => fn());
       parkRelicOverlay();
     };
-  }, [setQuantities]);
+  }, []);
 
   // ── In-game trade detection ───────────────────────────────────────────────
   useEffect(() => {
@@ -278,6 +274,5 @@ export function useOverlays(
 
   return {
     overlayStatus,
-    setQuantities,
   };
 }
