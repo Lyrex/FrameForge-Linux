@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { MODULAR_SECTION_ORDER_DEFAULT } from "../constants/settings";
 import ModularWindow from "./ModularWindow";
@@ -114,29 +113,6 @@ export default function ModularWindowPage() {
     }
     void persister.save(patch);
   }, [persister]);
-
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let t: ReturnType<typeof setTimeout> | null = null;
-    const save = () => {
-      if (t) clearTimeout(t);
-      t = setTimeout(() => {
-        Promise.all([win.outerPosition(), win.outerSize()]).then(([pos, size]) => {
-          saveModularSettings({
-            modularWinX: pos.x, modularWinY: pos.y,
-            modularWinWidth: size.width, modularWinHeight: size.height,
-          });
-        }).catch(() => {});
-      }, 400);
-    };
-    const unlistenMove = win.onMoved(save);
-    const unlistenResize = win.onResized(save);
-    return () => {
-      if (t) clearTimeout(t);
-      unlistenMove.then(fn => fn());
-      unlistenResize.then(fn => fn());
-    };
-  }, [saveModularSettings]);
 
   const handleTrackedChange = (next: string[]) => {
     setTracked(next);

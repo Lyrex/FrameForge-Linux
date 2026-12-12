@@ -30,6 +30,9 @@ pub(crate) async fn factory_reset(app: tauri::AppHandle, state: State<'_, AppSta
     // Delete user state that isn't the DB.
     let _ = std::fs::remove_file(data_dir.join("auction_ids.json"));
     let _ = std::fs::remove_file(data_dir.join(crate::mastery_progress::PLAN_FILE));
+    // The scanned inventory lives in the state root, which keeps its logs.
+    let _ = std::fs::remove_file(&state.inventory_state_cache_path);
+    let _ = std::fs::remove_file(state.inventory_state_cache_path.with_file_name("section_baseline.json"));
     // Wipe the entire cache tree — everything in it refetches on next launch.
     let _ = std::fs::remove_dir_all(cache_dir);
 
@@ -45,6 +48,7 @@ pub(crate) async fn factory_reset(app: tauri::AppHandle, state: State<'_, AppSta
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn force_quit() {
+    flush_window_state();
     std::process::exit(0);
 }
 

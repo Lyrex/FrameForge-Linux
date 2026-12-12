@@ -364,30 +364,6 @@ export default function App() {
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
-  // ── Persist main window geometry on move/resize ───────────────────────────
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let t: ReturnType<typeof setTimeout> | null = null;
-    const save = () => {
-      if (t) clearTimeout(t);
-      t = setTimeout(() => {
-        Promise.all([win.outerPosition(), win.outerSize()]).then(([pos, size]) => {
-          void saveSettings({
-            windowX: pos.x, windowY: pos.y,
-            windowWidth: size.width, windowHeight: size.height,
-          });
-        }).catch(() => {});
-      }, 400);
-    };
-    const unlistenMove = win.onMoved(save);
-    const unlistenResize = win.onResized(save);
-    return () => {
-      if (t) clearTimeout(t);
-      unlistenMove.then(fn => fn());
-      unlistenResize.then(fn => fn());
-    };
-  }, [saveSettings]);
-
   // The launch check fires at most once, so opening the dialog here cannot nag:
   // dismissing it leaves only the header badge until the next launch or a
   // manual check.
