@@ -356,11 +356,25 @@ pub(crate) fn move_file(src: &Path, dst: &Path) -> bool {
 }
 
 fn copy_then_delete(src: &Path, dst: &Path) -> io::Result<()> {
-    fs::copy(src, dst)?;
-    // The delete below makes the copy the only remaining version, so it has to
-    // be on the platter before then, directory entry included: a power loss
-    // right after the unlink would lose the file despite its synced contents.
-    fs::OpenOptions::new().write(true).open(dst)?.sync_all()?;
+    // The copy only takes `dst`'s name once complete. A copy cut short at `dst`
+    // (a full disk) would count as moved on the next launch and lose the
+    // source.
+    let mut partial = dst.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let staged = (|| {
+        fs::copy(src, &partial)?;
+        // The delete below makes the copy the only remaining version, so it
+        // has to be on the platter before then, directory entry included: a
+        // power loss right after the unlink would lose the file despite its
+        // synced contents.
+        fs::OpenOptions::new().write(true).open(&partial)?.sync_all()?;
+        fs::rename(&partial, dst)
+    })();
+    if staged.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    staged?;
     #[cfg(unix)]
     if let Some(dir) = dst.parent() {
         fs::File::open(dir)?.sync_all()?;
@@ -637,6 +651,18 @@ mod tests {
 
         assert!(old.join("quantities_cache.json").exists());
         assert!(!dir.join("old.migrated").exists());
+    }
+
+    /// Reading /proc/self/mem from offset 0 fails with EIO after the copy has
+    /// created its target, like a disk filling up partway through.
+    #[test]
+    fn a_copy_that_fails_partway_leaves_no_file_at_the_destination() {
+        let dir = scratch("partial-copy");
+        let dst = dir.join("state").join("quantities_cache.json");
+
+        assert!(!move_file(Path::new("/proc/self/mem"), &dst));
+
+        assert_eq!(fs::read_dir(dir.join("state")).unwrap().count(), 0);
     }
 
     #[test]
