@@ -4,7 +4,7 @@ Date: 2026-09-03
 
 ## Status
 
-Accepted. Supersedes ADR-9.
+Superseded by ADR-14.
 
 ## Context
 

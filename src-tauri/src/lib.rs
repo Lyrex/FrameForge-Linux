@@ -183,6 +183,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let changes_log_path = state_dir.join("inventory_changes.txt");
     let debug_root = state_dir.join("Debugging");
     let blob_log_dir = debug_root.join("Inventory Snapshots");
+    let api_log_dir = debug_root.join("Api Responses");
     let auto_capture_dir = debug_root.join("Auto-Capture");
     let manual_capture_dir = debug_root.join("Manual Capture");
     let memory_probe_dir = debug_root.join("Memory Probe");
@@ -190,7 +191,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let unmatched_paths_dir = debug_root.join("Unmatched Paths");
     let raw_scan_path = raw_scan_dir.join("raw_scan.txt");
     let memory_probe_path = memory_probe_dir.join("memory_probe.txt");
-    for dir in &[&blob_log_dir, &auto_capture_dir, &manual_capture_dir,
+    for dir in &[&blob_log_dir, &api_log_dir, &auto_capture_dir, &manual_capture_dir,
                  &memory_probe_dir, &raw_scan_dir, &unmatched_paths_dir] {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -331,6 +332,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             blob_sync_pending: Arc::new(AtomicBool::new(false)),
             blob_log_enabled: Arc::new(AtomicBool::new(false)),
             blob_log_dir,
+            api_log_enabled: Arc::new(AtomicBool::new(false)),
+            api_log_dir,
+            companion_api_enabled: Arc::new(AtomicBool::new(false)),
             wfm_whisper_log_enabled: Arc::new(AtomicBool::new(false)),
             wfm: {
                 let w = Arc::new(Wfm::new());
@@ -511,6 +515,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             diagnostics::dump_memory_probe,
             diagnostics::toggle_raw_scan,
             diagnostics::set_blob_log,
+            diagnostics::set_api_log,
+            diagnostics::set_companion_api_enabled,
             diagnostics::set_auto_capture_enabled,
             diagnostics::set_wfm_whisper_log,
             diagnostics::get_wfm_whisper_debug_log,
@@ -581,6 +587,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             wfm_commands::wfm_set_auction_visible,
             inventory_state::get_saved_consumed_suits,
             companion_api::get_rivens,
+            companion_api::scan_warframe_credentials,
+            companion_api::scan_warframe_api_urls,
+            companion_api::fetch_warframe_inventory,
+            companion_api::save_mastery_data,
+            companion_api::get_api_inventory,
+            companion_api::save_api_inventory,
+            companion_api::log_api_changes,
             rivens::get_weapon_dispositions,
             syndicates::get_syndicate_stores,
             syndicates::get_research_lab_stores,
