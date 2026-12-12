@@ -15,7 +15,6 @@ use std::collections::{HashMap, HashSet};
 use crate::app_state::AppState;
 use crate::inventory_state::{load_inventory_state_cache, InventoryStateCache, CREDITS_PATH};
 use crate::mastery_rules;
-use crate::monitor::CraftingJob;
 use crate::wfcd::{RecipeComponent, WfcdItem};
 use tauri::Manager;
 
@@ -208,19 +207,19 @@ impl<'a> Ledger<'a> {
         (Self { stock, unmastered }, rejected)
     }
 
-    pub(crate) fn plan(&mut self, target: &str, components: &'a [RecipeComponent]) -> CraftPlan {
-        self.plan_with(target, components, true)
+    pub(crate) fn plan(&mut self, components: &'a [RecipeComponent]) -> CraftPlan {
+        self.plan_with(components, true)
     }
 
     /// Plans a need that no blueprint prices, such as the Forma a level cap
     /// takes, so the credits are those of the builds alone.
-    pub(crate) fn plan_ingredients(&mut self, target: &str, components: &'a [RecipeComponent]) -> CraftPlan {
-        self.plan_with(target, components, false)
+    pub(crate) fn plan_ingredients(&mut self, components: &'a [RecipeComponent]) -> CraftPlan {
+        self.plan_with(components, false)
     }
 
-    fn plan_with(&mut self, target: &str, components: &'a [RecipeComponent], priced_by_blueprint: bool) -> CraftPlan {
+    fn plan_with(&mut self, components: &'a [RecipeComponent], priced_by_blueprint: bool) -> CraftPlan {
         let mut plan = CraftPlan { credits: Some(0), ..Default::default() };
-        self.expand(target, components, 1, &mut plan, priced_by_blueprint);
+        self.expand(components, 1, &mut plan, priced_by_blueprint);
         if let (Some(cost), Some(&balance)) = (plan.credits, self.stock.get(CREDITS_PATH)) {
             let taken = cost.min(balance.max(0) as u64);
             self.stock.insert(CREDITS_PATH, balance - taken as i64);
@@ -240,12 +239,10 @@ impl<'a> Ledger<'a> {
         }
     }
 
-    fn expand(&mut self, target: &str, components: &'a [RecipeComponent], crafts: u32, plan: &mut CraftPlan, priced_by_blueprint: bool) -> bool {
+    fn expand(&mut self, components: &'a [RecipeComponent], crafts: u32, plan: &mut CraftPlan, priced_by_blueprint: bool) -> bool {
         let mut priced = !priced_by_blueprint;
         let mut ready = true;
-        for (count, component) in merged(components) {
-            // A recipe occasionally lists its own result among the ingredients.
-            if component.unique_name == target { continue; }
+        for component in components {
             let blueprint = is_blueprint(component);
             if blueprint {
                 plan.credits = match (plan.credits, component.credits) {
@@ -255,7 +252,7 @@ impl<'a> Ledger<'a> {
                 priced = true;
             }
             let keep = blueprint && component.reusable;
-            let needed = if keep { 1 } else { count * crafts };
+            let needed = if keep { 1 } else { component.count * crafts };
             let path = component.unique_name.as_str();
             let have = u32::try_from(self.stock.get(path).copied().unwrap_or(0).max(0)).unwrap_or(u32::MAX);
             let from_stock = needed.min(have);
@@ -277,7 +274,7 @@ impl<'a> Ledger<'a> {
                 let surplus = builds * per_craft - missing;
                 if surplus > 0 { *self.stock.entry(path).or_insert(0) += i64::from(surplus); }
                 plan.build(component, builds);
-                let built = self.expand(target, &component.components, builds, plan, true);
+                let built = self.expand(&component.components, builds, plan, true);
                 plan.settle_build(component, built);
                 ready &= built;
             } else {
@@ -301,7 +298,6 @@ impl<'a> Ledger<'a> {
 pub(crate) fn recipe_consumers(recipes: &HashMap<String, Vec<RecipeComponent>>) -> HashMap<String, Vec<String>> {
     fn record(result: &str, components: &[RecipeComponent], index: &mut HashMap<String, Vec<String>>) {
         for component in components {
-            if component.unique_name == result { continue; }
             index.entry(component.unique_name.clone()).or_default().push(result.into());
             record(result, &component.components, index);
         }
@@ -331,7 +327,7 @@ pub(crate) fn plan_targets(inventory: &InventoryStateCache, recipes: &HashMap<St
     let (mut ledger, _) = Ledger::new(&stock, &owned, &mastered_by_rank(inventory), &HashMap::new());
     targets.iter().map(|target| {
         let recipe: &[RecipeComponent] = recipes.get(target).map_or(&[], Vec::as_slice);
-        if standalone { ledger.clone().plan(target, recipe) } else { ledger.plan(target, recipe) }
+        if standalone { ledger.clone().plan(recipe) } else { ledger.plan(recipe) }
     }).collect()
 }
 
@@ -350,9 +346,8 @@ pub(crate) async fn plan_crafts(app: tauri::AppHandle, unique_names: Vec<String>
         let mut plans = plan_targets(&inventory, &recipes, &unique_names, standalone.unwrap_or(false));
         let catalogue = catalogue_index(&state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()));
         let jobs = state.current_crafting.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let building = building_results(&jobs, &recipes);
         for plan in &mut plans {
-            plan.decorate(&catalogue, |path| building.contains(path));
+            plan.decorate(&catalogue, |path| jobs.iter().any(|job| job.result == path));
         }
         plans
     }).await.map_err(|e| e.to_string())
@@ -369,12 +364,6 @@ pub(crate) fn catalogue_index(items: &[WfcdItem]) -> HashMap<String, Art> {
     items.iter().map(|i| (i.unique_name.clone(), Art { image_name: i.image_name.clone(), category: i.category.clone() })).collect()
 }
 
-/// A Foundry job carries its blueprint path, while the plan lists the result.
-pub(crate) fn building_results<'a>(jobs: &'a [CraftingJob], recipes: &'a HashMap<String, Vec<RecipeComponent>>) -> HashSet<&'a str> {
-    let results = blueprint_results(recipes);
-    jobs.iter().map(|job| results.get(job.unique_name.as_str()).copied().unwrap_or(&job.unique_name)).collect()
-}
-
 /// Names a recipe ingredient the market sells, and the count the whole
 /// recipe takes regardless of stock.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -387,23 +376,22 @@ pub(crate) struct Part {
 /// Walks the recipe without a ledger and stops at each ingredient the market
 /// sells, since a bought part covers its own recipe. A prime blueprint sits
 /// one level down, inside the built component the recipe lists.
-pub(crate) fn purchasable(target: &str, components: &[RecipeComponent], tradeable: &dyn Fn(&str) -> bool) -> Vec<Part> {
+pub(crate) fn purchasable(components: &[RecipeComponent], tradeable: &dyn Fn(&str) -> bool) -> Vec<Part> {
     let mut parts = vec![];
-    collect_purchasable(target, components, 1, tradeable, &mut parts);
+    collect_purchasable(components, 1, tradeable, &mut parts);
     parts
 }
 
-fn collect_purchasable(target: &str, components: &[RecipeComponent], crafts: u32, tradeable: &dyn Fn(&str) -> bool, parts: &mut Vec<Part>) {
-    for (count, component) in merged(components) {
-        if component.unique_name == target { continue; }
-        let needed = count * crafts;
+fn collect_purchasable(components: &[RecipeComponent], crafts: u32, tradeable: &dyn Fn(&str) -> bool, parts: &mut Vec<Part>) {
+    for component in components {
+        let needed = component.count * crafts;
         if tradeable(&component.unique_name) {
             match parts.iter_mut().find(|p| p.unique_name == component.unique_name) {
                 Some(part) => part.needed += needed,
                 None => parts.push(Part { unique_name: component.unique_name.clone(), name: component.name.clone(), needed }),
             }
         } else if !component.components.is_empty() {
-            collect_purchasable(target, &component.components, needed.div_ceil(component.result_count.max(1)), tradeable, parts);
+            collect_purchasable(&component.components, needed.div_ceil(component.result_count.max(1)), tradeable, parts);
         }
     }
 }
@@ -423,16 +411,27 @@ pub(crate) fn blueprint_results(recipes: &HashMap<String, Vec<RecipeComponent>>)
     }).collect()
 }
 
-/// Akbolto lists Bolto twice rather than once with count 2.
-fn merged(components: &[RecipeComponent]) -> Vec<(u32, &RecipeComponent)> {
-    let mut out: Vec<(u32, &RecipeComponent)> = vec![];
-    for component in components {
-        match out.iter_mut().find(|(_, seen)| seen.unique_name == component.unique_name) {
-            Some((count, _)) => *count += component.count,
-            None => out.push((component.count, component)),
+/// WFCD lists some recipes with their result as an ingredient, and some
+/// with a duplicated component (Akbolto lists Bolto twice). Every walker
+/// reads the recipe map after this pass, so none of them guards against
+/// either. A merged duplicate keeps the first listing's own recipe.
+pub(crate) fn normalize_recipes(mut recipes: HashMap<String, Vec<RecipeComponent>>) -> HashMap<String, Vec<RecipeComponent>> {
+    fn normalize(result: &str, components: &mut Vec<RecipeComponent>) {
+        let mut out: Vec<RecipeComponent> = Vec::with_capacity(components.len());
+        for mut component in components.drain(..) {
+            if component.unique_name == result { continue; }
+            match out.iter_mut().find(|seen| seen.unique_name == component.unique_name) {
+                Some(seen) => seen.count += component.count,
+                None => {
+                    normalize(result, &mut component.components);
+                    out.push(component);
+                }
+            }
         }
+        *components = out;
     }
-    out
+    for (result, components) in recipes.iter_mut() { normalize(result, components); }
+    recipes
 }
 
 #[cfg(test)]
@@ -454,7 +453,6 @@ mod tests {
     const BOLTO: &str = "/Lotus/Weapons/Tenno/Pistol/CrossBow";
     const BOLTO_BP: &str = "/Lotus/Types/Recipes/Weapons/BoltoBlueprint";
     const LATO: &str = "/Lotus/Weapons/Tenno/Pistol/Pistol";
-    const BALLA: &str = "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOne";
     const BALLA_BP: &str = "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOneBlueprint";
     const IRADITE: &str = "/Lotus/Types/Items/Gameplay/Eidolon/Resources/IraditeItem";
     const PAIR: &str = "/Lotus/Types/Items/MiscItems/Pair";
@@ -493,9 +491,10 @@ mod tests {
         ]
     }
 
+    /// WFCD lists Bolto twice, which the normalised recipe merges.
     fn akbolto() -> Vec<RecipeComponent> {
-        let bolto = || part(BOLTO, 1, 1, vec![blueprint(BOLTO_BP, Some(20_000), false), leaf(LATO, 1), cell(2)]);
-        vec![blueprint(AKBOLTO_BP, Some(20_000), false), bolto(), bolto(), cell(1)]
+        let boltos = part(BOLTO, 2, 1, vec![blueprint(BOLTO_BP, Some(20_000), false), leaf(LATO, 1), cell(2)]);
+        vec![blueprint(AKBOLTO_BP, Some(20_000), false), boltos, cell(1)]
     }
 
     fn stock_of(entries: &[(&str, i64)]) -> HashMap<String, i64> {
@@ -520,6 +519,15 @@ mod tests {
         plan.requirements.iter().find(|r| r.unique_name == path).unwrap_or_else(|| panic!("{path} listed"))
     }
 
+    #[test]
+    fn normalising_drops_self_references_and_merges_duplicates() {
+        let bolto = || part(BOLTO, 1, 1, vec![blueprint(BOLTO_BP, Some(20_000), false), leaf(LATO, 1), cell(2)]);
+        let raw = vec![blueprint(AKBOLTO_BP, Some(20_000), false), bolto(), leaf(AKBOLTO, 1), bolto(), cell(1)];
+        let recipes = normalize_recipes([(AKBOLTO.to_string(), raw)].into());
+        assert_eq!(recipes[AKBOLTO], akbolto());
+        assert_eq!(recipes[AKBOLTO][1].count, 2);
+    }
+
     /// Forma lists its blueprint after its resources, and Akbolto's part
     /// blueprints sit inside the built Boltos, so neither the first component
     /// nor every `Blueprint` path names the result.
@@ -535,15 +543,15 @@ mod tests {
     }
 
     /// Bolto's blueprint sits inside the built Bolto, which is not sold, so
-    /// the walk descends, and both Boltos merge into one line. Stock plays no
+    /// the walk descends and takes one blueprint per Bolto. Stock plays no
     /// part, since the count is what the whole recipe takes.
     #[test]
-    fn purchasable_parts_stop_at_what_the_market_sells_and_merge_duplicates() {
+    fn purchasable_parts_stop_at_what_the_market_sells() {
         let sold: HashSet<&str> = [AKBOLTO_BP, BOLTO_BP, CELL].into();
-        let parts = purchasable(AKBOLTO, &akbolto(), &|path| sold.contains(path));
+        let parts = purchasable(&akbolto(), &|path| sold.contains(path));
         assert_eq!(parts.iter().map(|p| (p.unique_name.as_str(), p.needed)).collect::<Vec<_>>(),
             [(AKBOLTO_BP, 1), (BOLTO_BP, 2), (CELL, 5)]);
-        assert!(purchasable(AKBOLTO, &akbolto(), &|_| false).is_empty());
+        assert!(purchasable(&akbolto(), &|_| false).is_empty());
     }
 
     /// Levelling has no blueprint of its own. The plan still prices the
@@ -555,19 +563,19 @@ mod tests {
         let recipes: HashMap<String, Vec<RecipeComponent>> = [(FORMA.to_string(), forma)].into();
         let five = forma_ingredient(5, &recipes);
         let stock = stock_of(&[(FORMA, 3), (FORMA_BP, 1), (CELL, 5), (FERRITE, 1_000), (CREDITS_PATH, 100_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan_ingredients(KUVA, &five);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan_ingredients(&five);
         assert_eq!((line(&plan, FORMA).needed, line(&plan, FORMA).from_stock, line(&plan, FORMA).short), (5, 3, 0));
         assert_eq!(builds(&plan), [(FORMA, 2)]);
         assert_eq!(short(&plan), [(FORMA_BP, 1)]);
         assert_eq!((plan.credits, plan.credits_short), (Some(70_000), 0));
 
         let stock = stock_of(&[(FORMA, 5)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan_ingredients(KUVA, &five);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan_ingredients(&five);
         assert!(plan.craftable_now());
         assert_eq!(plan.credits, Some(0));
 
         let five = forma_ingredient(5, &HashMap::new());
-        let plan = ledger(&stock_of(&[]), &NO_EQUIPMENT).plan_ingredients(KUVA, &five);
+        let plan = ledger(&stock_of(&[]), &NO_EQUIPMENT).plan_ingredients(&five);
         assert_eq!(short(&plan), [(FORMA, 5)]);
     }
 
@@ -575,27 +583,27 @@ mod tests {
     fn an_owned_intermediate_is_taken_as_is_and_only_the_missing_remainder_expands() {
         let recipe = frost();
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS, 1), (CELL, 1), (CREDITS_PATH, 100_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert!(plan.craftable_now());
         assert_eq!((plan.credits, plan.credits_short), (Some(25_000), 0));
         assert!(!plan.requirements.iter().any(|r| r.unique_name == FERRITE));
 
         let recipe = akbolto();
         let stock = stock_of(&[(AKBOLTO_BP, 1), (BOLTO_BP, 1), (CELL, 3), (CREDITS_PATH, 100_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(AKBOLTO, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(builds(&plan), [(BOLTO, 2)]);
         assert_eq!(short(&plan), [(BOLTO_BP, 1), (LATO, 2), (CELL, 2)]);
         assert_eq!(plan.credits, Some(60_000));
         assert!(!plan.craftable_now() && !plan.buildable());
 
         let stock = stock_of(&[(AKBOLTO_BP, 1), (BOLTO_BP, 1), (LATO, 1), (CELL, 3), (CREDITS_PATH, 100_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(AKBOLTO, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(short(&plan), [(BOLTO_BP, 1), (LATO, 1), (CELL, 2)]);
         let bolto = line(&plan, BOLTO);
         assert_eq!((bolto.needed, bolto.from_stock, bolto.short), (2, 0, 0));
 
         let stock = stock_of(&[(AKBOLTO_BP, 1), (BOLTO, 1), (BOLTO_BP, 1), (LATO, 1), (CELL, 3), (CREDITS_PATH, 100_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(AKBOLTO, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(builds(&plan), [(BOLTO, 1)]);
         assert!(plan.buildable());
         assert_eq!(plan.credits, Some(40_000));
@@ -608,8 +616,8 @@ mod tests {
         let (frost, akbolto) = (frost(), akbolto());
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS, 1), (AKBOLTO_BP, 1), (BOLTO, 2), (CELL, 1), (CREDITS_PATH, 30_000)]);
         let mut ledger = ledger(&stock, &NO_EQUIPMENT);
-        let first = ledger.plan(FROST, &frost);
-        let second = ledger.plan(AKBOLTO, &akbolto);
+        let first = ledger.plan(&frost);
+        let second = ledger.plan(&akbolto);
         assert!(first.craftable_now());
         assert_eq!(short(&second), [(CELL, 1)]);
         assert_eq!((second.credits, second.credits_short), (Some(20_000), 15_000));
@@ -622,10 +630,10 @@ mod tests {
         let (three, one) = (recipe(3), recipe(1));
         let stock = stock_of(&[(TARGET_BP, 2), (PAIR_BP, 2), (FERRITE, 20)]);
         let mut ledger = ledger(&stock, &NO_EQUIPMENT);
-        let first = ledger.plan(TARGET, &three);
+        let first = ledger.plan(&three);
         assert_eq!(builds(&first), [(PAIR, 2)]);
         assert!(first.buildable());
-        let second = ledger.plan(TARGET, &one);
+        let second = ledger.plan(&one);
         assert!(second.craftable_now());
         assert_eq!((line(&second, PAIR).from_stock, line(&second, PAIR).short), (1, 0));
     }
@@ -636,13 +644,13 @@ mod tests {
         let (first, second) = (strike(), strike());
         let stock = stock_of(&[(BALLA_BP, 1), (IRADITE, 40), (CREDITS_PATH, 5_000)]);
         let mut shared = ledger(&stock, &NO_EQUIPMENT);
-        assert!(shared.plan(BALLA, &first).craftable_now());
-        let plan = shared.plan(BALLA, &second);
+        assert!(shared.plan(&first).craftable_now());
+        let plan = shared.plan(&second);
         assert!(plan.craftable_now());
         assert_eq!(plan.requirements[0], Requirement { unique_name: BALLA_BP.into(), name: "TipOneBlueprint".into(), image_name: None, category: None, needed: 1, owned: 1, from_stock: 1, short: 0, state: IngredientState::Owned, reusable: true, part_blueprint: false });
 
         let stock = stock_of(&[(IRADITE, 40)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(BALLA, &first);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&first);
         assert_eq!(short(&plan), [(BALLA_BP, 1)]);
     }
 
@@ -650,12 +658,12 @@ mod tests {
     fn a_resource_behind_a_reusable_blueprint_the_player_lacks_stays_a_shortage() {
         let recipe = frost();
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS, 1), (ALLOY, 1_000_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(short(&plan), [(CELL, 1)]);
         assert!(builds(&plan).is_empty());
 
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS, 1), (ALLOY, 1_000_000), (CELL_BP, 1)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(builds(&plan), [(CELL, 1)]);
         assert!(plan.buildable());
     }
@@ -665,7 +673,7 @@ mod tests {
         let recipe = akbolto();
         let stock = stock_of(&[(AKBOLTO_BP, 1), (BOLTO_BP, 2), (LATO, 5), (CELL, 5), (CREDITS_PATH, 100_000)]);
         let equipment = stock_of(&[(BOLTO, 2), (LATO, 1)]);
-        let plan = ledger(&stock, &equipment).plan(AKBOLTO, &recipe);
+        let plan = ledger(&stock, &equipment).plan(&recipe);
         assert_eq!(builds(&plan), [(BOLTO, 2)]);
         assert_eq!(short(&plan), [(LATO, 2)]);
 
@@ -673,7 +681,7 @@ mod tests {
         let allowances: HashMap<String, u32> = [(BOLTO.to_string(), 5), (LATO.to_string(), 1), (AKBOLTO.to_string(), 1)].into();
         let (mut ledger, rejected) = Ledger::new(&stock, &equipment, &mastered, &allowances);
         assert_eq!(rejected, [AKBOLTO, LATO]);
-        let plan = ledger.plan(AKBOLTO, &recipe);
+        let plan = ledger.plan(&recipe);
         assert!(plan.craftable_now());
         assert_eq!((line(&plan, BOLTO).needed, line(&plan, BOLTO).from_stock), (2, 2));
     }
@@ -734,18 +742,18 @@ mod tests {
     fn credits_stay_unknown_without_a_price_and_short_only_against_an_observed_balance() {
         let recipe = vec![blueprint(FROST_BP, None, false), leaf(FERRITE, 1)];
         let stock = stock_of(&[(FROST_BP, 1), (FERRITE, 1), (CREDITS_PATH, 10)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!((plan.credits, plan.credits_short), (None, 0));
         assert!(plan.craftable_now());
 
         let recipe = frost();
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS_BP, 1), (FERRITE, 1_000), (CELL, 1)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!((plan.credits, plan.credits_short), (Some(40_000), 0));
         assert!(plan.buildable());
 
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS_BP, 1), (FERRITE, 1_000), (CELL, 1), (CREDITS_PATH, 10_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(plan.credits_short, 30_000);
     }
 
@@ -761,23 +769,23 @@ mod tests {
         use IngredientState::*;
         let recipe = frost();
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS_BP, 1), (FERRITE, 400)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(states(&plan), [(FROST_BP, Owned), (CHASSIS, Blocked), (CHASSIS_BP, Owned), (FERRITE, Partial), (CELL, BlueprintMissing)]);
         assert!(!line(&plan, FROST_BP).part_blueprint && line(&plan, CHASSIS_BP).part_blueprint);
 
         // A consumable part blueprint nobody has is the part's first shortage, whatever else is missing below it.
         let stock = stock_of(&[(FROST_BP, 1), (FERRITE, 400)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(states(&plan), [(FROST_BP, Owned), (CHASSIS, BlueprintMissing), (CHASSIS_BP, Missing), (FERRITE, Partial), (CELL, BlueprintMissing)]);
         assert_eq!(short(&plan), [(CHASSIS_BP, 1), (FERRITE, 600), (CELL, 1)]);
 
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS_BP, 1), (FERRITE, 1_000), (CELL_BP, 1), (ALLOY, 50_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         assert_eq!(states(&plan), [(FROST_BP, Owned), (CHASSIS, Buildable), (CHASSIS_BP, Owned), (FERRITE, Owned), (CELL, Buildable), (CELL_BP, Owned), (ALLOY, Owned)]);
 
         // One of two Boltos in stock reads partial even though the other gets built.
         let stock = stock_of(&[(AKBOLTO_BP, 1), (BOLTO, 1), (BOLTO_BP, 1), (LATO, 1), (CELL, 5)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(AKBOLTO, &akbolto());
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&akbolto());
         assert_eq!(line(&plan, BOLTO).state, Partial);
         assert_eq!(builds(&plan), [(BOLTO, 1)]);
     }
@@ -789,7 +797,7 @@ mod tests {
         let equipment = stock_of(&[(BOLTO, 1), (LATO, 1)]);
         let mastered: HashSet<&str> = [LATO].into();
         let (mut ledger, _) = Ledger::new(&stock, &equipment, &mastered, &HashMap::new());
-        let plan = ledger.plan(AKBOLTO, &recipe);
+        let plan = ledger.plan(&recipe);
         assert_eq!(line(&plan, BOLTO).state, IngredientState::MasterFirst);
         assert_eq!(line(&plan, LATO).state, IngredientState::Missing);
         assert_eq!(line(&plan, BOLTO).owned, 1);
@@ -803,7 +811,7 @@ mod tests {
     fn owned_is_the_whole_stock_before_the_recipe_took_its_share() {
         let counts = |plan: &CraftPlan, path| { let l = line(plan, path); (l.owned, l.from_stock, l.needed, l.reusable) };
         let stock = stock_of(&[(FROST_BP, 1), (CHASSIS_BP, 3), (FERRITE, 5_000), (CELL_BP, 1), (CREDITS_PATH, 100_000)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &frost());
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&frost());
         assert_eq!(counts(&plan, FERRITE), (5_000, 1_000, 1_000, false));
         assert_eq!(counts(&plan, CHASSIS_BP), (3, 1, 1, false));
         assert_eq!(counts(&plan, CELL_BP), (1, 1, 1, true));
@@ -811,7 +819,7 @@ mod tests {
         assert_eq!(plan.credit_balance, Some(100_000));
 
         let stock = stock_of(&[(AKBOLTO_BP, 1), (BOLTO_BP, 2), (LATO, 2), (CELL, 6)]);
-        let plan = ledger(&stock, &NO_EQUIPMENT).plan(AKBOLTO, &akbolto());
+        let plan = ledger(&stock, &NO_EQUIPMENT).plan(&akbolto());
         assert_eq!(counts(&plan, CELL), (6, 5, 5, false));
         assert_eq!(plan.credit_balance, None);
     }
@@ -820,7 +828,7 @@ mod tests {
     fn decorating_marks_foundry_jobs_and_looks_up_the_catalogue() {
         let recipe = frost();
         let stock = stock_of(&[(FROST_BP, 1)]);
-        let mut plan = ledger(&stock, &NO_EQUIPMENT).plan(FROST, &recipe);
+        let mut plan = ledger(&stock, &NO_EQUIPMENT).plan(&recipe);
         let catalogue = [(CHASSIS.to_string(), Art { image_name: Some("chassis.png".into()), category: "Warframes".into() })].into();
         plan.decorate(&catalogue, |path| path == CELL);
         let facts = |path| { let l = line(&plan, path); (l.image_name.as_deref(), l.category.as_deref(), l.state) };

@@ -180,7 +180,7 @@ const SetCard = memo(function SetCard({ setKey, parts, parentItem, setPrice, set
   const isComplete   = satisfiedCount === parts.length;
   const hasDupes     = parts.some(p => p.qty > p.required_count);
   const isCrafting   = crafting.some(c =>
-    c.unique_name === parentItem?.unique_name ||
+    c.result === parentItem?.unique_name ||
     parts.some(p => p.item.unique_name === c.unique_name)
   );
 

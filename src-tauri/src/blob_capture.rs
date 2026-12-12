@@ -281,7 +281,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     &inv.current_recipes.iter()
                         .map(|r| (r.unique_name.clone(), r.completion_ms))
                         .collect::<Vec<_>>(),
-                    &catalog.display_names, &catalog.unique_names,
+                    &catalog,
                 );
                 // Skip mastery_data on heartbeats — it hasn't changed and spreading 17k
                 // entries into React state on every tick is expensive.
@@ -409,8 +409,8 @@ fn process_blob(
         path_to_name, path_to_ducat, path_to_vaulted, path_to_tradable,
         path_to_masterable, path_to_max_level_cap, path_to_category,
         path_to_item_type, path_to_product_category, path_to_wfcd_cat,
-        alias_excluded, ignored_paths, unique_names, display_names,
-        relic_drops_snapshot,
+        alias_excluded, ignored_paths,
+        relic_drops_snapshot, ..
     } = catalog;
 
     let existing_wfm: HashMap<String, u32> =
@@ -468,9 +468,7 @@ fn process_blob(
         .filter(|(_, item)| !item.archon_shards.is_empty())
         .map(|(path, item)| (path.clone(), item.archon_shards.clone()))
         .collect());
-    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.items.iter()
-        .filter_map(|(path, item)| item.forma_count.map(|count| (path.clone(), count)))
-        .collect());
+    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.forma_counts());
     for path in carry_missed_uniques(&mut inv.unique_quantities, previous_unique, unique_misses) {
         if let Some(shards) = previous_shards.get(&path) { inv.current_socketed_shards.insert(path.clone(), shards.clone()); }
         if let Some(&forma) = previous_forma.get(&path) { inv.current_forma_counts.insert(path, forma); }
@@ -661,7 +659,7 @@ fn process_blob(
         &blob.pending_recipes.iter()
             .map(|r| (r.item_type.clone(), r.completion_ms))
             .collect::<Vec<_>>(),
-        display_names, unique_names,
+        catalog,
     );
     *shared_crafting.lock().unwrap_or_else(|e| e.into_inner()) = crafting.clone();
     let _ = app.emit(events::INVENTORY_UPDATE, InventoryUpdate {

@@ -79,7 +79,7 @@ pub(crate) fn camel_to_words(s: &str) -> String {
 
 /// Determine the correct display category for an item, using all three WFCD fields
 /// in priority order: type → productCategory → category (display) → name/path heuristics.
-pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, wfcd_cat: &str, path: &str) -> String {
+pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, display_cat: &str, path: &str) -> String {
     // ── Tier 0: explicit exclusions ────────────────────────────────────────────
     // Exalted Weapons are frame abilities, not player inventory items.
     if matches!(item_type, "Exalted Weapon" | "Node") {
@@ -95,8 +95,8 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     // ── Tier 1: Mods and Arcanes ───────────────────────────────────────────────
     // Checked BEFORE the Blueprint name rule — some mods/arcanes have "Blueprint"
     // in their display name (e.g. "Balefire Surge Blueprint") and must not flip.
-    if wfcd_cat == "Mods"    { return "Mods".to_string(); }
-    if wfcd_cat == "Arcanes" { return "Arcanes".to_string(); }
+    if display_cat == "Mods"    { return "Mods".to_string(); }
+    if display_cat == "Arcanes" { return "Arcanes".to_string(); }
 
     // ── Tier 2: Blueprint name rule ────────────────────────────────────────────
     if name.contains("Blueprint") { return "Blueprints".to_string(); }
@@ -104,7 +104,7 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     // ── Tier 3: type field — most reliable, covers all 17 000 items ───────────
     match item_type {
         // Venari carries type Warframe; the game's profile files it with Kavats.
-        "Warframe" => return if wfcd_cat == "Companions" { "Companions" } else { "Warframes" }.to_string(),
+        "Warframe" => return if display_cat == "Companions" { "Companions" } else { "Warframes" }.to_string(),
 
         // Companion weapons MUST come before Primary/Secondary checks — WFCD stores
         // Sentinel weapons (Akaten, Sweeper, Verglas, etc.) with category=Primary.
@@ -189,8 +189,8 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
         _ => {}
     }
 
-    // ── Tier 5: wfcd_cat display-category fallback ─────────────────────────────
-    match wfcd_cat {
+    // ── Tier 5: display-category fallback ─────────────────────────────────────
+    match display_cat {
         "Companions"  => return "Companions".to_string(),
         "Archwing"    => return "Archwing".to_string(),
         "Railjack"    => return "Railjack".to_string(),
@@ -241,7 +241,7 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     }
 
     // WFCD mis-tags some direct-drop components as "Blueprints" (no "Blueprint" in name).
-    if wfcd_cat == "Blueprints" {
+    if display_cat == "Blueprints" {
         return "Parts".to_string();
     }
 
@@ -634,8 +634,8 @@ const CATALOGUE_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3
 /// Corrections that live in the code rather than in the payload, so they are
 /// reapplied on every load and a new build never needs the cache cleared.
 #[tracing::instrument(level = "info", skip_all)]
-pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>) -> Vec<WfcdItem> {
-    dedup_known_aliases(
+pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+    with_table_only(dedup_known_aliases(
         items
             .into_iter()
             .map(|mut i| {
@@ -644,7 +644,29 @@ pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>) -> Vec<WfcdItem> {
                 i
             })
             .collect(),
-    )
+    ), corrections)
+}
+
+/// The Plexus has no WFCD entry. A masterable, named corrections row the
+/// catalogue lacks joins the item list as a stand-in carrying the row's
+/// name and category.
+pub(crate) fn with_table_only(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+    let catalogued: std::collections::HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
+    let mut table_only: Vec<WfcdItem> = corrections.values()
+        .filter(|c| !catalogued.contains(c.path.as_str())
+            && c.name.as_deref().is_some_and(|n| !n.is_empty())
+            && mastery_rules::masterable(Some(c), None, &c.path) == Some(true))
+        .map(|c| WfcdItem {
+            unique_name: c.path.clone(),
+            name: c.name.clone().unwrap_or_default(),
+            category: c.category.clone().unwrap_or_default(),
+            masterable: Some(true),
+            ..Default::default()
+        })
+        .collect();
+    table_only.sort_by(|a, b| a.unique_name.cmp(&b.unique_name));
+    items.extend(table_only);
+    items
 }
 
 #[tracing::instrument(level = "info", skip_all)]
@@ -711,7 +733,8 @@ fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem])
 #[tracing::instrument(level = "info", skip_all)]
 fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     let count = result.items.len();
-    let deduped = patch_catalogue_items(result.items);
+    let recipes = mastery_recipe::normalize_recipes(result.recipes);
+    let deduped = patch_catalogue_items(result.items, &state.corrections);
 
     // Write mod_max_rank into inventory_state_cache.json for every mod/arcane so it is
     // available at startup without requiring wfcd_items to be loaded first.
@@ -736,8 +759,8 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     });
 
     *state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()) = deduped;
-    *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&result.recipes));
-    *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.recipes);
+    *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&recipes));
+    *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(recipes);
     *state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_drops;
     *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(patch_drop_locations(result.drop_locations));
     *state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_rewards;
@@ -763,7 +786,7 @@ const FOUNDERS_ITEMS: [&str; 3] = [
 fn acquired_source_label(name: &str, path: &str) -> &'static str {
     if FOUNDERS_ITEMS.contains(&path) { return "founders"; }
     if name.ends_with(" Prisma") || name.starts_with("Prisma ") { return "baro"; }
-    if name.ends_with(" Wraith") || name.ends_with(" Vandal") || name.starts_with("MK1-") { return "event"; }
+    if name.ends_with(" Wraith") || name.ends_with(" Vandal") || name.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("mk1-")) { return "event"; }
     if name.starts_with("Coda ") { return "duviri"; }
     if path.contains("/ZawWeapon") || path.contains("Zaw/") { return "zaw"; }
     if path.contains("/Amp/") { return "amp"; }
@@ -880,17 +903,6 @@ pub(crate) fn get_recipe(state: State<AppState>, unique_name: String) -> Vec<Rec
     recipes.get(&unique_name).cloned().unwrap_or_default()
 }
 
-/// Maps each blueprint path to the item its recipe builds. A Foundry job
-/// carries the blueprint path.
-#[tracing::instrument(level = "debug", skip_all)]
-#[tauri::command]
-pub(crate) fn get_blueprint_results(state: State<AppState>) -> HashMap<String, String> {
-    let recipes = state.recipes.lock().unwrap_or_else(|e| e.into_inner());
-    mastery_recipe::blueprint_results(&recipes).into_iter()
-        .map(|(blueprint, result)| (blueprint.to_string(), result.to_string()))
-        .collect()
-}
-
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn get_recipes_bulk(state: State<AppState>, unique_names: Vec<String>) -> HashMap<String, Vec<RecipeComponent>> {
@@ -980,6 +992,7 @@ mod acquired_source_label_tests {
     fn non_founders_weapons_still_resolve_existing_labels() {
         assert_eq!(acquired_source_label("Soma Prisma", "/Lotus/Weapons/Grineer/SomaPrisma"), "baro");
         assert_eq!(acquired_source_label("Braton Vandal", "/Lotus/Weapons/Corpus/BratonVandal"), "event");
+        assert_eq!(acquired_source_label("Mk1-Braton", "/Lotus/Weapons/MK1Series/MK1Braton"), "event");
         assert_eq!(acquired_source_label("Coda Broadblade", "/Lotus/Weapons/Tenno/CodaBroadblade"), "duviri");
         assert_eq!(acquired_source_label("Plinx", "/Lotus/Weapons/Tenno/ZawWeapon/Plinx"), "zaw");
         assert_eq!(acquired_source_label("Mote Prism", "/Lotus/Weapons/Tenno/Amp/MotePrism"), "amp");
@@ -993,6 +1006,20 @@ mod catalogue_cap_tests {
 
     fn wfcd(path: &str, masterable: Option<bool>) -> WfcdItem {
         WfcdItem { unique_name: path.into(), masterable, ..Default::default() }
+    }
+
+    #[test]
+    fn a_masterable_table_row_the_catalogue_lacks_joins_it_once_with_its_name() {
+        const PLEXUS: &str = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
+        const NEGATOR: &str = "/Lotus/Types/Recipes/Components/VorBoltRemoverFakeItem";
+        const VOIDRIG: &str = "/Lotus/Powersuits/EntratiMech/NechroTech";
+        let row = |path: &str, name: &str, masterable| (path.to_string(), CorrectionEntry {
+            path: path.into(), name: Some(name.into()), category: Some("Railjack".into()), masterable, ..Default::default()
+        });
+        let corrections = [row(PLEXUS, "Plexus", Some(true)), row(NEGATOR, "Ascaris Negator", None), row(VOIDRIG, "Voidrig", Some(true))].into();
+        let items = with_table_only(vec![wfcd(VOIDRIG, Some(true))], &corrections);
+        let listed: Vec<_> = items.iter().map(|i| (i.unique_name.as_str(), i.name.as_str(), i.category.as_str(), i.masterable)).collect();
+        assert_eq!(listed, [(VOIDRIG, "", "", Some(true)), (PLEXUS, "Plexus", "Railjack", Some(true))]);
     }
 
     #[test]

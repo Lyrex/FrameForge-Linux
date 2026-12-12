@@ -615,7 +615,6 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
   const { catalog, relicDropMap } = useCatalog();
   const [craftable, setCraftable] = useState<CatalogItem[]>([]);
   const [recipes, setRecipes]     = useState<Map<string, RecipeComponent[]>>(new Map());
-  const [blueprintResults, setBlueprintResults] = useState<Record<string, string>>({});
   const [modalItem, setModalItem] = useState<CatalogItem | null>(null);
   const [inputSearch, setInputSearch] = useState(filters.search);
   const [page, setPage] = useState(0);
@@ -661,9 +660,6 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
     invoke<CatalogItem[]>(TAURI_COMMANDS.GET_CRAFTABLE_ITEMS)
       .then(items => { if (!cancelled) setCraftable(items); })
       .catch(() => { if (!cancelled) setCraftable([]); });
-    invoke<Record<string, string>>(TAURI_COMMANDS.GET_BLUEPRINT_RESULTS)
-      .then(results => { if (!cancelled) setBlueprintResults(results); })
-      .catch(() => {});
     return () => { cancelled = true; };
   }, [refreshKey]);
 
@@ -674,10 +670,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
     return map;
   }, [catalog]);
 
-  // A Foundry job carries the blueprint path, so it is resolved to the item it builds before matching catalog items.
-  const building = useMemo(() =>
-    new Set(crafting.map(c => blueprintResults[c.unique_name] ?? c.unique_name)),
-    [crafting, blueprintResults]);
+  const building = useMemo(() => new Set(crafting.map(c => c.result)), [crafting]);
 
   const candidates = useMemo(() => {
     const searchTerms = splitSearchTerms(search);
