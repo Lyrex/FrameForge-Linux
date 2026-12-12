@@ -387,7 +387,7 @@ pub fn capture_warframe_reward_area() -> Option<(Vec<u8>, u32, u32, u32, String)
     pixels.truncate((width * cap_h * 4) as usize);
     let avg = avg_brightness(&pixels);
     let info =
-        format!("xcap/X11  {width}×{full_h}px (top 80%, cap {cap_h}px)  avg_brightness={avg}");
+        format!("xcb/X11  {width}×{full_h}px (top 80%, cap {cap_h}px)  avg_brightness={avg}");
     Some((pixels, width, cap_h, full_h, info))
 }
 
