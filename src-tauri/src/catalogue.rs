@@ -763,7 +763,7 @@ const FOUNDERS_ITEMS: [&str; 3] = [
 fn acquired_source_label(name: &str, path: &str) -> &'static str {
     if FOUNDERS_ITEMS.contains(&path) { return "founders"; }
     if name.ends_with(" Prisma") || name.starts_with("Prisma ") { return "baro"; }
-    if name.ends_with(" Wraith") || name.ends_with(" Vandal") || name.starts_with("MK1-") { return "event"; }
+    if name.ends_with(" Wraith") || name.ends_with(" Vandal") || name.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("mk1-")) { return "event"; }
     if name.starts_with("Coda ") { return "duviri"; }
     if path.contains("/ZawWeapon") || path.contains("Zaw/") { return "zaw"; }
     if path.contains("/Amp/") { return "amp"; }
@@ -980,6 +980,7 @@ mod acquired_source_label_tests {
     fn non_founders_weapons_still_resolve_existing_labels() {
         assert_eq!(acquired_source_label("Soma Prisma", "/Lotus/Weapons/Grineer/SomaPrisma"), "baro");
         assert_eq!(acquired_source_label("Braton Vandal", "/Lotus/Weapons/Corpus/BratonVandal"), "event");
+        assert_eq!(acquired_source_label("Mk1-Braton", "/Lotus/Weapons/MK1Series/MK1Braton"), "event");
         assert_eq!(acquired_source_label("Coda Broadblade", "/Lotus/Weapons/Tenno/CodaBroadblade"), "duviri");
         assert_eq!(acquired_source_label("Plinx", "/Lotus/Weapons/Tenno/ZawWeapon/Plinx"), "zaw");
         assert_eq!(acquired_source_label("Mote Prism", "/Lotus/Weapons/Tenno/Amp/MotePrism"), "amp");
