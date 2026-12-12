@@ -121,7 +121,7 @@ fn scan_inventory_regions(
         stats.read_ms += tier_stats.read_ms;
     }
 
-    debug!(
+    info!(
         target: "frameforge::blob_capture",
         regions_skipped = stats.regions_skipped,
         enumerate_ms = stats.enumerate_ms,

@@ -8,7 +8,7 @@ use catalogue::{CATALOGUE_CACHE, patch_catalogue_items};
 use inventory_state::load_inventory_state_cache;
 use pricing::{BulkPrices, BULK_PRICES_CACHE};
 use relic_pick::park_overlay_offscreen;
-use settings::{restore_window_state, save_window_state};
+use settings::{flush_window_state, queue_window_state, restore_window_state, WindowGeometry};
 use wfm::{PriceQuote, Wfm};
 
 pub mod arbitration;
@@ -624,20 +624,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let prefix = if label == "main" { "window" } else { "modularWin" };
                 match event {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        // Persist good position/size eagerly so a subsequent minimize-then-close
-                        // doesn't overwrite with sentinel coordinates (-32000,-32000).
-                        let app = window.app_handle();
-                        if let Some(wv) = app.get_webview_window(&label) {
-                            let state = app.state::<AppState>();
-                            save_window_state(&wv, &state.settings_path, prefix);
-                        }
+                        // Capture good position/size as they happen so a later minimize-then-close
+                        // doesn't overwrite them with sentinel coordinates (-32000,-32000).
+                        let state = window.app_handle().state::<AppState>();
+                        queue_window_state(&state.settings_path, prefix, WindowGeometry::capture(window));
                     }
                     tauri::WindowEvent::CloseRequested { .. } => {
-                        // Do NOT call save_window_state here — window position/size methods
-                        // can deadlock when called from within a main-thread event handler.
-                        // State is already saved on every Moved/Resized event.
+                        // Don't capture geometry here. The window position/size methods can
+                        // deadlock when called from within a main-thread event handler, and
+                        // every Moved/Resized event has already captured it.
                     }
                     tauri::WindowEvent::Destroyed if label == "main" => {
+                        flush_window_state();
                         let state = window.app_handle().state::<AppState>();
                         state.wfm.flush_quotes(&state.wfm_quotes_path);
                         // Kill the process only when the main window is destroyed
