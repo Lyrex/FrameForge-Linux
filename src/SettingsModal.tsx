@@ -835,7 +835,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <div className={SECTION_TITLE_CLASS}>{logView.title}</div>
                       <ModalCloseButton aria-label="Close log" onClick={() => setLogView(null)}>✕</ModalCloseButton>
                     </div>
-                    <textarea readOnly autoFocus aria-label={logView.title} value={logView.text}
+                    <textarea key={logView.title + logView.text.length} readOnly autoFocus aria-label={logView.title} value={logView.text}
                       className="h-60 w-full resize-y rounded-4 border border-border bg-background p-2 font-mono text-11 text-foreground" />
                   </div>
                 )}

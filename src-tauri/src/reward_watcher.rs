@@ -456,8 +456,8 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
         // 45 s timeout: after a few extra retries the stable partial is shown.
         let mut incomplete_stable_at: Option<usize> = None;
         const INCOMPLETE_STABLE_GRACE: usize = 4;
-        // Past the switch to the full catalog after three misses, so the overlay
-        // reports a failure only once both catalogs have come up empty.
+        // Healthy reads confirm an item by the first to third attempt. Six attempts
+        // also outlast the switch to the full catalog after three no-match reads.
         const READ_FAILED_AFTER: u32 = 6;
         loop {
             attempt += 1;

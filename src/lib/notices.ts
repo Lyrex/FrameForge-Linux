@@ -26,7 +26,10 @@ export function createNoticeStore() {
     const others = notices.filter(n => !(n.level === level && n.message === message));
     const notice = { id: nextId++, level, message };
     set([...others, notice].slice(-MAX_VISIBLE));
-    timers.set(notice.id, setTimeout(() => dismiss(notice.id), LIFETIME_MS[level]));
+    const timer = setTimeout(() => dismiss(notice.id), LIFETIME_MS[level]);
+    // Under Node (the unit tests) a pending dismiss would otherwise hold the process open.
+    (timer as { unref?: () => void }).unref?.();
+    timers.set(notice.id, timer);
   };
 
   return {
