@@ -8,7 +8,7 @@ use crate::catalogue::sanitize_chat_item_name;
 use crate::diagnostics::write_bmp;
 use crate::monitor::append_to_file;
 use crate::relic_pick::{build_relic_pick_payload, park_overlay_offscreen, relic_pick_hide, relic_pick_show, show_overlay};
-use crate::{db, events, log_parser, ocr, OcrParams};
+use crate::{db, events, log_parser, memory_scanner, ocr, OcrParams};
 
 
 pub(crate) type RewardOcrResult = (bool, bool, Vec<String>, Vec<f32>, String);
@@ -239,8 +239,31 @@ pub(crate) fn record_arbitration_runs(
 /// Separates "the game fetched inventory" from "some unrelated allocation
 /// moved". The blob capture loop uses the flag to decide whether a cache miss
 /// is worth a full memory walk.
+///
+/// The in-memory probe usually reports the same sync about 20 s earlier and
+/// has already walked for it, so a stamp the probe has seen leaves the flag
+/// alone.
+///
+/// shortcut: when two syncs land inside the tail's lag, the older one arms the
+/// flag again, because any stamp change counts as new so that client restarts
+/// still report. Fixing it needs a restart signal that does not come from the
+/// stamps.
 pub(crate) fn note_inventory_sync(text: &str, blob_sync_pending: &AtomicBool) {
-    if text.lines().any(log_parser::is_inventory_sync_line) {
+    let mut unstamped = false;
+    let mut newest: Option<f64> = None;
+    for line in text
+        .lines()
+        .filter(|line| log_parser::is_inventory_sync_line(line))
+    {
+        match memory_scanner::newest_sync_timestamp(line.as_bytes()) {
+            Some(stamp) => newest = Some(newest.map_or(stamp, |best: f64| best.max(stamp))),
+            None => unstamped = true,
+        }
+    }
+    // This runs even when an unstamped line has armed the flag already, so the
+    // stamped sync is recorded and the probe does not report it again.
+    let reported = memory_scanner::sync_marker_is_new(newest);
+    if reported || unstamped {
         blob_sync_pending.store(true, Ordering::SeqCst);
     }
 }
