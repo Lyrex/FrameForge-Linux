@@ -90,7 +90,7 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
   const [opened, setOpened] = useState<{ opportunity: Opportunity; notes?: string[] } | null>(null);
   // Each save rewrites the whole progress file, so typed numbers wait for a pause.
   const [writer] = useState(() => deferredWrite<MasteryPlan>(
-    plan => invoke<void>(TAURI_COMMANDS.SAVE_MASTERY_PLAN, { plan }).catch(e => console.error("save_mastery_plan failed:", e)), 500));
+    plan => invoke<void>(TAURI_COMMANDS.SAVE_MASTERY_PLAN, { plan }).catch(notifyFailure("Could not save the mastery plan")), 500));
   useEffect(() => writer.flush, [writer]);
 
   useEffect(() => {

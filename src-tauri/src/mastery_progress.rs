@@ -146,21 +146,24 @@ impl MasteryProgress {
         Self::with(path, plan_path, PlayerProgress::default(), true)
     }
 
-    /// The plan file wins. Without one, a plan in the progress record moves
-    /// over, and leaves the record only once the new file reads back equal.
+    /// The plan file wins. Without a readable one, a plan in the progress
+    /// record moves over, and leaves the record only once the new file reads
+    /// back equal.
     fn load_plan(&mut self) {
         match std::fs::read_to_string(&self.plan_path) {
             Ok(text) => match serde_json::from_str(&text) {
-                Ok(plan) => self.plan = Some(plan),
-                // Left on disk for the player to recover; a later save replaces it.
-                Err(e) => error!(path = %self.plan_path.display(), error = %e, "mastery plan unreadable"),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if let Some(legacy) = self.record.plan.clone() {
-                    if let Err(e) = self.set_plan(legacy) { error!(error = %e, "mastery plan not moved out of the cache"); }
+                Ok(plan) => return self.plan = Some(plan),
+                Err(e) => {
+                    error!(path = %self.plan_path.display(), error = %e, "mastery plan unreadable; set aside as .bad");
+                    // The Mastery tab saves a prefilled plan as soon as it finds none, over this file.
+                    let _ = std::fs::rename(&self.plan_path, self.plan_path.with_extension("json.bad"));
                 }
-            }
-            Err(e) => error!(path = %self.plan_path.display(), error = %e, "mastery plan unreadable"),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return error!(path = %self.plan_path.display(), error = %e, "mastery plan unreadable"),
+        }
+        if let Some(legacy) = self.record.plan.clone() {
+            if let Err(e) = self.set_plan(legacy) { error!(error = %e, "mastery plan not moved out of the cache"); }
         }
     }
 
@@ -470,6 +473,19 @@ mod tests {
         assert_eq!(moved, plan(12, &[KUVA]));
         assert!(!std::fs::read_to_string(&path).unwrap().contains("\"plan\""), "the record no longer holds it");
         assert_eq!(progress.record().affinity.len(), 1, "the rest of the record is kept");
+    }
+
+    #[test]
+    fn an_unreadable_plan_file_is_set_aside_and_the_old_plan_takes_its_place() {
+        let (_dir, path) = scratch("plan-unreadable");
+        let legacy = serde_json::json!({"affinity": {}, "equipment": {"state": "unknown"}, "plan": plan(12, &[KUVA])});
+        std::fs::write(&path, legacy.to_string()).expect("scratch writable");
+        std::fs::write(plan_of(&path), "{\"target\":").expect("scratch writable");
+
+        let progress = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
+
+        assert_eq!(progress.plan(), Some(&plan(12, &[KUVA])));
+        assert_eq!(std::fs::read_to_string(plan_of(&path).with_extension("json.bad")).unwrap(), "{\"target\":");
     }
 
     #[test]
