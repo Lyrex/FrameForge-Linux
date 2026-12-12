@@ -903,17 +903,6 @@ pub(crate) fn get_recipe(state: State<AppState>, unique_name: String) -> Vec<Rec
     recipes.get(&unique_name).cloned().unwrap_or_default()
 }
 
-/// Maps each blueprint path to the item its recipe builds. A Foundry job
-/// carries the blueprint path.
-#[tracing::instrument(level = "debug", skip_all)]
-#[tauri::command]
-pub(crate) fn get_blueprint_results(state: State<AppState>) -> HashMap<String, String> {
-    let recipes = state.recipes.lock().unwrap_or_else(|e| e.into_inner());
-    mastery_recipe::blueprint_results(&recipes).into_iter()
-        .map(|(blueprint, result)| (blueprint.to_string(), result.to_string()))
-        .collect()
-}
-
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn get_recipes_bulk(state: State<AppState>, unique_names: Vec<String>) -> HashMap<String, Vec<RecipeComponent>> {

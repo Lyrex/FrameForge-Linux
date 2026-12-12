@@ -8,7 +8,7 @@ use crate::inventory_state::{inventory_path_aliases, load_inventory_state_cache,
 use crate::mastery_nodes;
 use crate::mastery_progress::{MasteryPlan, PlayerProgress, PurchaseComparison, Provenance, ProvenanceState};
 use crate::memory_scanner::BlobAffiliation;
-use crate::mastery_recipe::{blueprint_results, catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
+use crate::mastery_recipe::{catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
 use crate::mastery_relics::{Relics, RelicRoute};
 use crate::mastery_rules::{self, Unobtainable};
 use crate::monitor::CraftingJob;
@@ -734,11 +734,9 @@ struct LevelledCopy {
 
 impl<'a> Rows<'a> {
     fn new(by_name: &'a HashMap<&'a str, &'a MasterySource>, observed: &Observed<'a>) -> Self {
-        let blueprint_results = blueprint_results(observed.recipes);
         let mut building: HashMap<&'a str, i64> = HashMap::new();
         for job in observed.crafting {
-            let result = blueprint_results.get(job.unique_name.as_str()).copied().unwrap_or(&job.unique_name);
-            building.entry(result).and_modify(|done| *done = (*done).min(job.completion_ms)).or_insert(job.completion_ms);
+            building.entry(job.result.as_str()).and_modify(|done| *done = (*done).min(job.completion_ms)).or_insert(job.completion_ms);
         }
         let copies: HashMap<&'a str, LevelledCopy> = observed.owned_levels.iter()
             .filter_map(|(path, levels)| {
@@ -1956,8 +1954,8 @@ mod tests {
         }
     }
 
-    fn job(blueprint: &str, completion_ms: i64) -> CraftingJob {
-        CraftingJob { unique_name: blueprint.into(), item_name: String::new(), completion_ms }
+    fn job(blueprint: &str, result: &str, completion_ms: i64) -> CraftingJob {
+        CraftingJob { unique_name: blueprint.into(), item_name: String::new(), completion_ms, result: result.into() }
     }
 
     fn summary(opportunities: &[Opportunity]) -> Vec<(&str, Action, Option<u32>, Access)> {
@@ -2246,7 +2244,7 @@ mod tests {
             (BRATON.to_string(), vec![5, 12]), (GRIMOIRE.to_string(), vec![30]), (EXCALIBUR_PRIME.to_string(), vec![30]),
         ].into();
         let owned: HashMap<String, i64> = [(SIRIUS.to_string(), 1), (BRATON.to_string(), 1)].into();
-        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", 999_000), job("/Lotus/Types/Recipes/Mechs/VoidrigBlueprint", 1_001_000)];
+        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", KUVA, 999_000), job("/Lotus/Types/Recipes/Mechs/VoidrigBlueprint", MECH, 1_001_000)];
         let recipes: HashMap<String, Vec<RecipeComponent>> = [
             recipe(KUVA, "/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint"),
             recipe(MECH, "/Lotus/Types/Recipes/Mechs/VoidrigBlueprint"),
@@ -2440,7 +2438,7 @@ mod tests {
     fn one_result_per_source_keeps_the_other_routes_as_details() {
         let owned = HashMap::new();
         let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![10])].into();
-        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", 0)];
+        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", KUVA, 0)];
         let recipes: HashMap<String, Vec<RecipeComponent>> = [recipe(KUVA, "/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint")].into();
         let offers: HashMap<String, Vec<SyndicateOffer>> = [("Kahl's Garrison".to_string(), vec![offer(KUVA, "Champion", None)])].into();
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 50_000)]);
@@ -3351,7 +3349,7 @@ mod tests {
         let owned = [(bolto.to_string(), 1)].into();
         let levels = [(bolto.to_string(), vec![12])].into();
         let offers = HashMap::new();
-        let jobs = [job(lato, 5_000_000)];
+        let jobs = [job(lato, lato, 5_000_000)];
         let catalogue = [(bolto.to_string(), Art { image_name: Some("bolto.png".into()), category: "Secondary".into() })].into();
         let gear = Observed { catalogue: &catalogue, ..observed_gear(&owned, &levels, &jobs, &recipes, &offers, Some(30)) };
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(bolto, 72_000)]);

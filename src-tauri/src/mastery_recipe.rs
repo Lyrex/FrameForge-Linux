@@ -15,7 +15,6 @@ use std::collections::{HashMap, HashSet};
 use crate::app_state::AppState;
 use crate::inventory_state::{load_inventory_state_cache, InventoryStateCache, CREDITS_PATH};
 use crate::mastery_rules;
-use crate::monitor::CraftingJob;
 use crate::wfcd::{RecipeComponent, WfcdItem};
 use tauri::Manager;
 
@@ -347,9 +346,8 @@ pub(crate) async fn plan_crafts(app: tauri::AppHandle, unique_names: Vec<String>
         let mut plans = plan_targets(&inventory, &recipes, &unique_names, standalone.unwrap_or(false));
         let catalogue = catalogue_index(&state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()));
         let jobs = state.current_crafting.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let building = building_results(&jobs, &recipes);
         for plan in &mut plans {
-            plan.decorate(&catalogue, |path| building.contains(path));
+            plan.decorate(&catalogue, |path| jobs.iter().any(|job| job.result == path));
         }
         plans
     }).await.map_err(|e| e.to_string())
@@ -364,12 +362,6 @@ pub(crate) struct Art {
 
 pub(crate) fn catalogue_index(items: &[WfcdItem]) -> HashMap<String, Art> {
     items.iter().map(|i| (i.unique_name.clone(), Art { image_name: i.image_name.clone(), category: i.category.clone() })).collect()
-}
-
-/// A Foundry job carries its blueprint path, while the plan lists the result.
-pub(crate) fn building_results<'a>(jobs: &'a [CraftingJob], recipes: &'a HashMap<String, Vec<RecipeComponent>>) -> HashSet<&'a str> {
-    let results = blueprint_results(recipes);
-    jobs.iter().map(|job| results.get(job.unique_name.as_str()).copied().unwrap_or(&job.unique_name)).collect()
 }
 
 /// Names a recipe ingredient the market sells, and the count the whole
