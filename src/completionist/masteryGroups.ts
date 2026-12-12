@@ -62,6 +62,11 @@ export function sectionCategories(categories: MasteryCategory[], keep: (source: 
   });
 }
 
+/** Star Chart and Intrinsics come from built-in tables, so only equipment shows the catalogue has loaded. */
+export function catalogueLoading(categories: MasteryCategory[]): boolean {
+  return categories.every(c => c.category === "Star Chart" || c.category === "Intrinsics");
+}
+
 export const EXCLUDED_NOTE = "Not counted toward progress; see Settings › Mastery";
 export const REMAINING_UNKNOWN = "Remaining mastery unknown: no scan yet";
 export const mrRequired = (req: number | null) => req != null && req > 0 ? `Mastery Rank ${req} required` : null;
