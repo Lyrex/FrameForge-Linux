@@ -226,6 +226,7 @@ pub(crate) enum Blocker {
     MasteryRankBelow { required: u32 },
     MasteryRankUnknown,
     CreditsShort { short: u64 },
+    FormaShort { short: u32 },
     CreditCostUnknown,
     CreditsUnknown,
     StandingUnknown,
@@ -728,7 +729,8 @@ impl<'a> Rows<'a> {
             })
             .collect();
         let forma = copies.iter()
-            .filter(|(_, copy)| copy.forma > 0)
+            // A row with no earned rank has no gate, so it gets no plan either.
+            .filter(|&(path, copy)| copy.forma > 0 && by_name[path].earned_rank.is_some())
             .map(|(&path, copy)| (path, forma_ingredient(copy.forma, observed.recipes)))
             .collect();
         let steel_path_locked = !by_name.values().any(|s| s.state == MasteryState::Mastered && s.node.as_ref().is_some_and(|n| n.mode == Mode::SteelPath));
@@ -850,12 +852,13 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     }).collect();
     let rank = |o: &Opportunity| standalone.get(&o.source.unique_name).copied().unwrap_or(0);
     crafting.sort_by(|&a, &b| rank(&opportunities[a]).cmp(&rank(&opportunities[b])).then_with(|| by_mastery_then_name(&opportunities[a], &opportunities[b])));
-    // Level rows are listed first, so the Forma they need comes out of
-    // stock before any craft draws on it.
-    for o in opportunities.iter_mut().filter(|o| o.action == Action::Level) {
-        settle(o, &rows, &mut ledger, observed);
-    }
     for i in crafting {
+        settle(&mut opportunities[i], &rows, &mut ledger, observed);
+    }
+    // Levelling takes what the crafts left, most Forma-free gain first.
+    let mut levelling: Vec<usize> = (0..opportunities.len()).filter(|&i| opportunities[i].action == Action::Level).collect();
+    levelling.sort_by(|&a, &b| by_mastery_then_name(&opportunities[a], &opportunities[b]));
+    for i in levelling {
         settle(&mut opportunities[i], &rows, &mut ledger, observed);
     }
     for o in opportunities.iter_mut().filter(|o| o.craft.is_none()) {
@@ -1261,7 +1264,10 @@ fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
         blockers.push(blocker);
     };
     match o.action {
-        Action::Level => {}
+        Action::Level => if let Some(plan) = &o.craft {
+            if plan.credits_short > 0 { note(Access::Blocked, Blocker::CreditsShort { short: plan.credits_short }); }
+            else if plan.shortages().next().is_some() { note(Access::Blocked, Blocker::FormaShort { short: plan.shortages().map(|r| r.short).sum() }); }
+        },
         Action::Spend | Action::Complete | Action::Unlock => { debug_assert!(false, "settled when the row was built"); }
         Action::Claim => if o.build_completion_ms.is_some_and(|done| done > observed.now_ms) {
             note(Access::Blocked, Blocker::StillBuilding);
@@ -2263,7 +2269,7 @@ mod tests {
             &observed_gear(&owned, &levels, &[], &recipes, &offers, None));
         assert_eq!(summary(sourced(&unconfirmed.opportunities)), [
             ("Braton", Action::Level, Some(1_800), Access::Available),
-            ("Kuva Karak", Action::Level, Some(500), Access::Available),
+            ("Kuva Karak", Action::Level, Some(500), Access::Blocked),
             ("Sirius & Orion", Action::Level, None, Access::Available),
         ]);
     }
@@ -2347,7 +2353,7 @@ mod tests {
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 50_000)]);
         let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(),
             &observed_gear(&owned, &levels, &crafting, &recipes, &offers, Some(30)));
-        assert_eq!(summary(sourced(&overview.opportunities)), [("Kuva Karak", Action::Level, Some(3_000), Access::Available)]);
+        assert_eq!(summary(sourced(&overview.opportunities)), [("Kuva Karak", Action::Level, Some(3_000), Access::Blocked)]);
         let kuva = &overview.opportunities[0];
         assert_eq!((kuva.owned_level, kuva.build_completion_ms, kuva.vendors.len()), (Some(10), Some(0), 1));
     }
@@ -2366,7 +2372,7 @@ mod tests {
         let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(), &bare);
         assert_eq!(summary(sourced(&overview.opportunities)), [
             ("Braton", Action::Level, Some(1_200), Access::Available),
-            ("Kuva Karak", Action::Level, Some(1_600), Access::Available),
+            ("Kuva Karak", Action::Level, Some(1_600), Access::Blocked),
         ]);
         let braton = &overview.opportunities[0];
         assert!(braton.forma.is_none() && braton.craft.is_none(), "a rank-30 row is unchanged");
@@ -2376,6 +2382,7 @@ mod tests {
         let plan = kuva.craft.as_ref().expect("Forma is a requirement of levelling");
         assert_eq!(plan.requirements, [Requirement { unique_name: FORMA.into(), name: "Forma".into(), image_name: None, category: None, needed: 2, owned: 0, from_stock: 0, short: 2, state: IngredientState::Missing, reusable: false, part_blueprint: false }]);
         assert_eq!((plan.credits, kuva.stage), (Some(0), Stage::LevelClaim));
+        assert_eq!((kuva.access, kuva.blockers.as_slice()), (Access::Blocked, [Blocker::FormaShort { short: 2 }].as_slice()));
 
         let stock: HashMap<String, i64> = [(FORMA.to_string(), 2)].into();
         let stocked = Observed { owned_forma: &forma, stock: &stock, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
@@ -2383,6 +2390,55 @@ mod tests {
         let plan = overview.opportunities[1].craft.as_ref().expect("Forma is a requirement of levelling");
         assert_eq!((plan.requirements[0].from_stock, plan.requirements[0].short), (2, 0));
         assert!(plan.craftable_now());
+        assert_eq!((overview.opportunities[1].access, overview.opportunities[1].blockers.is_empty()), (Access::Available, true));
+    }
+
+    fn forma_line(count: u32) -> Vec<RecipeComponent> {
+        vec![RecipeComponent { unique_name: FORMA.into(), name: "Forma".into(), count, result_count: 1, components: vec![], credits: Some(0), reusable: false }]
+    }
+
+    #[test]
+    fn a_craft_takes_forma_before_the_level_rows() {
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![38]), (MECH.to_string(), vec![38])].into();
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [(BRATON.to_string(), forma_line(1))].into();
+        let offers = HashMap::new();
+        let stock: HashMap<String, i64> = [(FORMA.to_string(), 1)].into();
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 722_000), (MECH, 1_444_000)]);
+        let gear = Observed { owned_forma: &NO_FORMA, stock: &stock, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(), &gear);
+        let find = |path: &str| overview.opportunities.iter().find(|o| o.source.unique_name == path).expect("row");
+        assert_eq!(find(BRATON).action, Action::Craft);
+        for path in [KUVA, MECH] {
+            assert_eq!((find(path).access, find(path).blockers.as_slice()), (Access::Blocked, [Blocker::FormaShort { short: 1 }].as_slice()));
+        }
+    }
+
+    #[test]
+    fn level_rows_take_forma_in_mastery_order() {
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![30]), (MECH.to_string(), vec![30])].into();
+        let (recipes, offers) = (HashMap::new(), HashMap::new());
+        let stock: HashMap<String, i64> = [(FORMA.to_string(), 5)].into();
+        // The Voidrig has earned less than its copy's level, so it holds Forma-free gain the Kuva Karak lacks.
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 450_000), (MECH, 400_000)]);
+        let gear = Observed { stock: &stock, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(), &gear);
+        let find = |path: &str| overview.opportunities.iter().find(|o| o.source.unique_name == path).expect("row");
+        assert!(find(MECH).blockers.is_empty());
+        assert_eq!(find(KUVA).blockers, [Blocker::FormaShort { short: 5 }]);
+    }
+
+    #[test]
+    fn an_unknown_earned_rank_leaves_a_level_row_without_gate_or_forma_plan() {
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![30])].into();
+        let (recipes, offers) = (HashMap::new(), HashMap::new());
+        let progress = observed(ProvenanceState::Unknown, None, &[]);
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(),
+            &observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)));
+        let kuva = overview.opportunities.iter().find(|o| o.source.unique_name == KUVA).expect("row");
+        assert!(kuva.forma.is_none() && kuva.craft.is_none());
     }
 
     #[test]
@@ -2484,9 +2540,9 @@ mod tests {
         assert_eq!(summary(sourced(&overview.opportunities)), [
             ("Railjack", Action::Spend, Some(60_000), Access::Available),
             ("Drifter", Action::Spend, Some(4_500), Access::Available),
-            ("Kuva Karak", Action::Level, Some(4_000), Access::Available),
+            ("Kuva Karak", Action::Level, Some(4_000), Access::Blocked),
         ], "a spend sorts by what the points buy, and ties with the Kuva Karak's 3,000 before Forma");
-        assert!(sourced(&overview.opportunities).iter().all(|o| o.stage == Stage::LevelClaim && o.blockers.is_empty() && o.vendors.is_empty()));
+        assert!(sourced(&overview.opportunities).iter().all(|o| o.stage == Stage::LevelClaim && o.vendors.is_empty()));
         let railjack = overview.opportunities[0].spend.as_ref().expect("spend");
         assert_eq!((railjack.ranks, railjack.points, railjack.mastery), (7, 18, 10_500));
         assert_eq!(railjack.tracks, [track("Gunnery", 0, 3), track("Engineering", 0, 3), track("Command", 2, 3)]);

@@ -136,3 +136,12 @@ test("the ring tooltip carries the four numbers and says when the band is unknow
   assert.equal(ringTitle(exact, 8), "Earned 147,200\nProjected 156,200\nMR 8 needs 160,000\n24,700 of 37,500 into MR 7");
   assert.equal(ringTitle(evaluation({ total: null, projected: null }), 8), "Mastery Rank unknown: no scan yet");
 });
+
+test("prefill counts only the Forma-free part of a gated level row", () => {
+  const gated = opportunity("Karak", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 1000 } });
+  const half = opportunity("Tenet", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 400 } });
+  const hek = opportunity("Hek", 3000);
+  assert.deepEqual(prefill([gated, hek], 3000), paths([gated, hek]), "a fully gated row counts zero");
+  assert.deepEqual(prefill([half, hek], 600), paths([half]), "the free part covers the gap");
+  assert.deepEqual(prefill([half, hek], 601), paths([half, hek]));
+});

@@ -7,6 +7,7 @@ export function blockerText(blocker: Blocker): string {
     case "mastery_rank_below": return `Requires MR ${blocker.required}`;
     case "mastery_rank_unknown": return "Mastery Rank unknown";
     case "credits_short": return `Needs ${formatCount(blocker.short)} more credits`;
+    case "forma_short": return `${formatCount(blocker.short)} Forma short`;
     case "credit_cost_unknown": return "Credit cost unknown";
     case "credits_unknown": return "Credits unknown";
     case "standing_unknown": return "Standing unknown";
