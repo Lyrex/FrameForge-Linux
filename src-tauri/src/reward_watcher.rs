@@ -748,4 +748,18 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn the_reward_catalogue_lists_each_reward_once() {
+        const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
+        let table = vec![reward(BARREL, "Braton Prime Barrel"), reward("", "2X Forma Blueprint")];
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeABronze".to_string(), table.clone()),
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeAPlatinum".to_string(), table),
+        ].into();
+        assert_eq!(full_reward_catalog(&tables), [
+            (String::new(), "2 X Forma Blueprint".to_string()),
+            (BARREL.to_string(), "Braton Prime Barrel".to_string()),
+        ]);
+    }
 }

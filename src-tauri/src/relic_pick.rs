@@ -194,7 +194,6 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
     };
 
     let quantities    = state.current_quantities.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // relic_rewards is now keyed by display name ("Lith A1 Intact") after the wfcd.rs fix.
     let relic_rewards = state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let wfcd_items    = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let plat_prices   = state.relics_run_prices.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -255,7 +254,7 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
     ];
 
     // Iterate wfcd_items for the relic catalog.
-    // unique_name ("/Lotus/Upgrades/Relics/...") matches current_quantities keys from the blob.
+    // unique_name ("/Lotus/Types/Game/Projections/...") matches current_quantities keys from the blob.
     let mut relics: Vec<RelicPickRelic> = wfcd_items.iter()
         .filter(|item| item.category == "Relics")
         .filter(|item| era_prefix.is_empty() || item.name.starts_with(era_prefix))
@@ -268,9 +267,8 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
             let refinement = refinement.to_string();
             let base_name  = item.name[..item.name.len() - suffix_cap.len() - 1].to_string();
 
-            // Rewards keyed by display name in relic_rewards (after wfcd.rs fix).
             let reward_list: Vec<RelicPickReward> = relic_rewards
-                .get(&item.name)
+                .get(&item.unique_name)
                 .map(|rewards| rewards.iter().map(|r| {
                     let key       = r.name.to_lowercase();
                     let drop_rate = relic_drop_rate(&r.rarity, &refinement);
