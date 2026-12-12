@@ -286,7 +286,8 @@ export default function FilterPresets<M extends FilterPresetModule>({ module, fi
     const pinnedIds = pinnedPresets.map(candidate => candidate.id);
     const moved = moveBy(preset.pinned ? pinnedIds : savedIds, preset.id, event.key === "ArrowUp" ? -1 : 1);
     if (!moved) return;
-    commitPresetOrder(preset.pinned ? savedIds : moved, preset.pinned ? moved : savedIds);
+    if (preset.pinned) commitPresetOrder(savedIds, moved);
+    else commitPresetOrder(moved, pinnedIds);
     // Reordering can re-insert the row's DOM node, which drops focus.
     const focused = event.target as HTMLElement;
     requestAnimationFrame(() => focused.focus());
