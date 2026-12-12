@@ -13,9 +13,13 @@ use crate::memory_scanner;
 
 #[derive(serde::Serialize, Clone)]
 pub struct CraftingJob {
+    /// Holds the path of the blueprint in the Foundry.
     pub unique_name: String,
     pub item_name: String,
     pub completion_ms: i64,
+    /// The item the blueprint builds. Holds the blueprint path when the
+    /// recipes were not loaded or name no such blueprint.
+    pub result: String,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -142,12 +146,14 @@ pub(crate) struct MonitorCatalog {
     pub unique_names: Vec<String>,
     pub display_names: Vec<String>,
     pub relic_drops_snapshot: HashMap<String, Vec<String>>,
+    pub blueprint_results: HashMap<String, String>,
 }
 
 pub(crate) fn build_monitor_catalog(
     wfcd_items: &[crate::wfcd::WfcdItem],
     corrections: &HashMap<String, crate::app_state::CorrectionEntry>,
     relic_drops: &HashMap<String, Vec<String>>,
+    recipes: &HashMap<String, Vec<crate::wfcd::RecipeComponent>>,
 ) -> MonitorCatalog {
     let mut unique_names: Vec<String> = wfcd_items.iter().map(|i| i.unique_name.clone()).collect();
     let mut display_names: Vec<String> = wfcd_items.iter().map(|i| i.name.clone()).collect();
@@ -191,11 +197,11 @@ pub(crate) fn build_monitor_catalog(
     let path_to_tradable: HashMap<String, bool> = wfcd_items.iter()
         .filter_map(|i| i.tradable.map(|t| (i.unique_name.clone(), t)))
         .collect();
-    let mut path_to_max_level_cap: HashMap<String, u32> = wfcd_items.iter()
+    let path_to_max_level_cap: HashMap<String, u32> = wfcd_items.iter()
         .filter_map(|i| mastery_rules::known_cap(corrections.get(&i.unique_name), i.max_level_cap)
             .map(|cap| (i.unique_name.clone(), cap)))
         .collect();
-    let mut path_to_masterable: HashMap<String, bool> = wfcd_items.iter()
+    let path_to_masterable: HashMap<String, bool> = wfcd_items.iter()
         .filter_map(|i| mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name)
             .map(|m| (i.unique_name.clone(), m)))
         .collect();
@@ -236,15 +242,6 @@ pub(crate) fn build_monitor_catalog(
         if let Some(ref cat) = c.category {
             path_to_category.insert(path.clone(), cat.clone());
         }
-        // The Plexus has no WFCD entry, so its table row is all the rules see.
-        if !path_to_item_type.contains_key(path) {
-            if let Some(masterable) = mastery_rules::masterable(Some(c), None, path) {
-                path_to_masterable.insert(path.clone(), masterable);
-            }
-            if let Some(cap) = mastery_rules::known_cap(Some(c), None) {
-                path_to_max_level_cap.insert(path.clone(), cap);
-            }
-        }
     }
     // Ignored paths are suppressed from the inventory cache just like alias secondaries.
     alias_excluded.extend(ignored_paths.iter().cloned());
@@ -256,20 +253,19 @@ pub(crate) fn build_monitor_catalog(
         path_to_item_type, path_to_product_category, path_to_wfcd_cat,
         alias_excluded, ignored_paths, unique_names, display_names,
         relic_drops_snapshot: relic_drops.clone(),
+        blueprint_results: crate::mastery_recipe::blueprint_results(recipes).into_iter()
+            .map(|(blueprint, result)| (blueprint.to_string(), result.to_string())).collect(),
     }
 }
 
-pub(crate) fn build_crafting_jobs(
-    recipes: &[(String, i64)],
-    display_names: &[String],
-    unique_names: &[String],
-) -> Vec<CraftingJob> {
+pub(crate) fn build_crafting_jobs(recipes: &[(String, i64)], catalog: &MonitorCatalog) -> Vec<CraftingJob> {
     recipes.iter().map(|(unique_name, completion_ms)| {
-        let item_name = display_names.iter().zip(unique_names.iter())
+        let item_name = catalog.display_names.iter().zip(catalog.unique_names.iter())
             .find(|(_, u)| **u == *unique_name)
             .map(|(d, _)| d.clone())
             .unwrap_or_else(|| unique_name.split('/').next_back().unwrap_or("?").to_string());
-        CraftingJob { unique_name: unique_name.clone(), item_name, completion_ms: *completion_ms }
+        let result = catalog.blueprint_results.get(unique_name).unwrap_or(unique_name).clone();
+        CraftingJob { unique_name: unique_name.clone(), item_name, completion_ms: *completion_ms, result }
     }).collect()
 }
 
@@ -354,9 +350,7 @@ pub(crate) fn init_monitor_startup_state(
         .filter(|(_, v)| !v.archon_shards.is_empty())
         .map(|(k, v)| (k.clone(), v.archon_shards.clone()))
         .collect();
-    let current_forma_counts: HashMap<String, u32> = startup_cache.items.iter()
-        .filter_map(|(k, v)| v.forma_count.map(|n| (k.clone(), n)))
-        .collect();
+    let current_forma_counts = startup_cache.forma_counts();
     let current_companions = startup_cache.companions.clone();
     let cached_scanned_at = startup_cache.last_scanned_at;
 
@@ -402,5 +396,27 @@ mod run_tests {
         let run = begin_monitor_run(&active, &generation).expect("monitor was off");
         end_monitor_run(&active, &generation);
         assert!(!monitor_run_is_current(&active, &generation, run));
+    }
+}
+
+#[cfg(test)]
+mod crafting_tests {
+    use super::*;
+    use crate::wfcd::RecipeComponent;
+
+    #[test]
+    fn a_job_carries_the_result_its_blueprint_builds() {
+        const FORMA: &str = "/Lotus/Types/Items/MiscItems/Forma";
+        const FORMA_BP: &str = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+        const UNKNOWN_BP: &str = "/Lotus/Types/Recipes/Weapons/UnknownBlueprint";
+        let blueprint = RecipeComponent {
+            unique_name: FORMA_BP.into(), name: "Forma Blueprint".into(), count: 1, result_count: 1,
+            components: vec![], credits: Some(35_000), reusable: false,
+        };
+        let recipes = [(FORMA.to_string(), vec![blueprint])].into();
+        let catalog = build_monitor_catalog(&[], &HashMap::new(), &HashMap::new(), &recipes);
+        let jobs = build_crafting_jobs(&[(FORMA_BP.into(), 5), (UNKNOWN_BP.into(), 6)], &catalog);
+        let results: Vec<_> = jobs.iter().map(|j| (j.unique_name.as_str(), j.result.as_str())).collect();
+        assert_eq!(results, [(FORMA_BP, FORMA), (UNKNOWN_BP, UNKNOWN_BP)]);
     }
 }

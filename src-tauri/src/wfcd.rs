@@ -36,7 +36,7 @@ pub struct WfcdItem {
     pub bp_cost: Option<u32>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecipeComponent {
     pub unique_name: String,
     pub name: String,
