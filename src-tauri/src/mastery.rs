@@ -1291,6 +1291,7 @@ fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
                     else if !observed.stock.contains_key(CREDITS_PATH) { note(Access::Unknown, Blocker::CreditsUnknown); }
                 }
                 Action::Buy => match observed.affiliations {
+                    None if o.vendors.iter().any(|v| syndicates::is_currency_vendor(&v.syndicate)) => {}
                     None => note(Access::Unknown, Blocker::StandingUnknown),
                     Some(affiliations) => {
                         // One open vendor makes the row available. When none
@@ -1330,6 +1331,9 @@ fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
 /// no tag to look up, so its standing is unknown; a tier the table cannot
 /// place is only checked for cost.
 fn vendor_blocker(vendor: &VendorOffer, affiliations: &HashMap<String, BlobAffiliation>) -> Option<(Access, Blocker)> {
+    // TODO: no catalogue price exists for a currency vendor's stock, so a
+    // Holokey or Pathos Clamp shortfall is never checked.
+    if syndicates::is_currency_vendor(&vendor.syndicate) { return None; }
     let Some(syndicate) = syndicates::syndicate(&vendor.syndicate) else { return Some((Access::Unknown, Blocker::StandingUnknown)) };
     let held = affiliations.get(syndicate.tag).copied().unwrap_or(BlobAffiliation { standing: 0, title: 0 });
     if let Some(required) = vendor.rank.filter(|&rank| i64::from(held.title) < i64::from(rank)) {
@@ -2074,10 +2078,22 @@ mod tests {
             route(SLEDGE, RouteKind::Nightwave),
             route(SICKLE, RouteKind::Vendor { syndicate: Some("The Hex".into()), rank: Some(5) }),
         ]);
+        const AGENDUS: &str = "/Lotus/Weapons/Corpus/Melee/ShieldAndSword/CrpHammerShield/CrpHammerShield";
+        const ENVOY: &str = "/Lotus/Weapons/Sisters/Tenet/Envoy";
+        const RAUTA: &str = "/Lotus/Weapons/Tenno/LongGuns/PaxDuviricusShotgun/PaxDuviricusShotgun";
+        items.extend([
+            item("Tenet Agendus", AGENDUS, "Hammer", "Melee", "Melee", Some(true)),
+            item("Tenet Envoy", ENVOY, "Hammer", "Melee", "Melee", Some(true)),
+            item("Rauta", RAUTA, "Shotgun", "LongGuns", "Primary", Some(true)),
+        ]);
+        corrections.extend([
+            route(AGENDUS, RouteKind::Vendor { syndicate: Some("Ergo Glast".into()), rank: None }),
+            route(RAUTA, RouteKind::Vendor { syndicate: Some("Acrithis".into()), rank: None }),
+        ]);
         let owned = HashMap::new();
         let levels = HashMap::new();
         let recipes: HashMap<String, Vec<RecipeComponent>> = [
-            recipe(DERA, DERA_BP), recipe(THORNBAK, THORNBAK_BP), recipe(SLEDGE, SLEDGE_BP), recipe(SICKLE, SICKLE_BP),
+            recipe(DERA, DERA_BP), recipe(THORNBAK, THORNBAK_BP), recipe(SLEDGE, SLEDGE_BP), recipe(SICKLE, SICKLE_BP), recipe(RAUTA, "/Lotus/Types/Recipes/Weapons/RautaBlueprint"),
         ].into();
         let offers = HashMap::new();
         // Ferrite is a mission drop, so Baro is only asked for the blueprints.
@@ -2111,6 +2127,14 @@ mod tests {
         };
         assert_eq!(ranked(4), (Access::Blocked, vec![Blocker::StandingRankBelow { required: 5, syndicate: "The Hex".into() }]));
         assert_eq!(ranked(5), (Access::Available, vec![]));
+
+        // A currency vendor has no standing to read, even with no affiliations observed.
+        for name in ["Tenet Agendus", "Rauta"] {
+            let currency = row(&overview, name);
+            assert_eq!((currency.action, currency.access, currency.blockers.clone()), (Action::Buy, Access::Available, vec![]), "{name}");
+        }
+        let envoy = row(&overview, "Tenet Envoy");
+        assert_eq!(envoy.source.route, Some(RouteKind::Adversary));
 
         let visit = |activation_ms: i64, expiry_ms: i64, manifest: &[(&str, u32, u32)]| VoidTrader {
             activation_ms, expiry_ms,
