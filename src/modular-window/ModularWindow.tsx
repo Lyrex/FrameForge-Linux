@@ -18,6 +18,7 @@ import { shortId } from "../lib/unknownItem";
 import { buildable, craftableNow, craftRows } from "../lib/craftPlan";
 import { usePlanCrafts } from "../shared/usePlanCrafts";
 import { CraftCounts } from "../shared/CraftCounts";
+import { pressable } from "../shared/pressable";
 
 // ── Tailwind class constants (formerly ModularWindow.css) ─────────────────────
 
@@ -207,10 +208,10 @@ export default function ModularWindow({
 
   const arrows = (idx: number, len: number, move: (i: number, d: -1 | 1) => void) => (
     <div className={MW_ITEM_ARROWS}>
-      <button className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => move(idx, -1)} title="Move up">
+      <button aria-label="Move up" className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => move(idx, -1)} title="Move up">
         <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 5L5 1L9 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
       </button>
-      <button className={MW_ARROW_BTN_ITEM} disabled={idx === len - 1} onClick={() => move(idx, 1)} title="Move down">
+      <button aria-label="Move down" className={MW_ARROW_BTN_ITEM} disabled={idx === len - 1} onClick={() => move(idx, 1)} title="Move down">
         <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
       </button>
     </div>
@@ -231,7 +232,7 @@ export default function ModularWindow({
                   <span className={MW_ITEM_NAME + " italic text-muted"} title={`Unknown item: ${id}`}>{shortId(id)}</span>
                 </div>
                 <span className={MW_ITEM_STATUS} title="Not in the catalogue">?</span>
-                <button className={MW_REMOVE_BTN} onClick={() => onUntrack(id)}>×</button>
+                <button aria-label="Untrack" className={MW_REMOVE_BTN} onClick={() => onUntrack(id)}>×</button>
               </div>
             </div>
           );
@@ -248,15 +249,16 @@ export default function ModularWindow({
             <div key={id} className={MW_GROUP}>
               <div className={MW_TRACKED_ROW}>
                 <div className={MW_ITEM_ARROWS}>
-                  <button className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => moveTracked(idx, -1)} title="Move up">
+                  <button aria-label="Move up" className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => moveTracked(idx, -1)} title="Move up">
                     <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 5L5 1L9 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   </button>
-                  <button className={MW_ARROW_BTN_ITEM} disabled={idx === tracked.length - 1} onClick={() => moveTracked(idx, 1)} title="Move down">
+                  <button aria-label="Move down" className={MW_ARROW_BTN_ITEM} disabled={idx === tracked.length - 1} onClick={() => moveTracked(idx, 1)} title="Move down">
                     <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   </button>
                 </div>
                 <div
                   className={hasNeeds ? MW_NAME_AREA_REQS : MW_NAME_AREA}
+                  {...(hasNeeds && { ...pressable, "aria-expanded": !collapsed })}
                   onClick={() => hasNeeds && toggleCollapsedReqs(id)}
                 >
                   {hasNeeds && (
@@ -271,7 +273,7 @@ export default function ModularWindow({
                 <span className={MW_ITEM_STATUS}>
                   {isOwned ? "✓" : allDone ? "⚡" : allCovered ? <span className="text-success">✓</span> : ""}
                 </span>
-                <button className={MW_REMOVE_BTN} onClick={() => onUntrack(id)}>×</button>
+                <button aria-label="Untrack" className={MW_REMOVE_BTN} onClick={() => onUntrack(id)}>×</button>
               </div>
 
               {hasNeeds && !collapsed && (
@@ -307,23 +309,23 @@ export default function ModularWindow({
               <div key={id} className={MW_FAV_ITEM}>
                 {arrows(idx, favorites.length, moveFavorite)}
                 <span className={MW_FAV_NAME + " italic text-muted"} title={`Unknown item: ${id}`}>{shortId(id)} (unknown)</span>
-                <button className={MW_FAV_STAR} title="Remove from favorites" onClick={() => onUnfavorite(id)}>★</button>
+                <button aria-label="Remove from favorites" className={MW_FAV_STAR} title="Remove from favorites" onClick={() => onUnfavorite(id)}>★</button>
               </div>
             );
             const qty = inventory[id]?.quantity ?? 0;
             return (
               <div key={id} className={MW_FAV_ITEM}>
                 <div className={MW_ITEM_ARROWS}>
-                  <button className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => moveFavorite(idx, -1)} title="Move up">
+                  <button aria-label="Move up" className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => moveFavorite(idx, -1)} title="Move up">
                     <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 5L5 1L9 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   </button>
-                  <button className={MW_ARROW_BTN_ITEM} disabled={idx === favorites.length - 1} onClick={() => moveFavorite(idx, 1)} title="Move down">
+                  <button aria-label="Move down" className={MW_ARROW_BTN_ITEM} disabled={idx === favorites.length - 1} onClick={() => moveFavorite(idx, 1)} title="Move down">
                     <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   </button>
                 </div>
                 <span className={MW_FAV_NAME}>{item.name}</span>
                 <span className={MW_FAV_QTY}>{fmt(qty)}</span>
-                <button className={MW_FAV_STAR} title="Remove from favorites" onClick={() => onUnfavorite(id)}>★</button>
+                <button aria-label="Remove from favorites" className={MW_FAV_STAR} title="Remove from favorites" onClick={() => onUnfavorite(id)}>★</button>
               </div>
             );
           })}
@@ -334,8 +336,8 @@ export default function ModularWindow({
 
   const trackingToggle = (
     <div className={TRACKING_TOGGLE}>
-      <button className={`${TRACKING_TOGGLE_BTN}${trackingView === "need" ? ` ${TRACKING_TOGGLE_ON}` : ""}`} onClick={e => { e.stopPropagation(); setTrackingView("need"); }}>Missing</button>
-      <button className={`${TRACKING_TOGGLE_BTN}${trackingView === "all" ? ` ${TRACKING_TOGGLE_ON}` : ""}`} onClick={e => { e.stopPropagation(); setTrackingView("all"); }}>All</button>
+      <button aria-pressed={trackingView === "need"} className={`${TRACKING_TOGGLE_BTN}${trackingView === "need" ? ` ${TRACKING_TOGGLE_ON}` : ""}`} onClick={e => { e.stopPropagation(); setTrackingView("need"); }}>Missing</button>
+      <button aria-pressed={trackingView === "all"} className={`${TRACKING_TOGGLE_BTN}${trackingView === "all" ? ` ${TRACKING_TOGGLE_ON}` : ""}`} onClick={e => { e.stopPropagation(); setTrackingView("all"); }}>All</button>
     </div>
   );
 
@@ -351,17 +353,17 @@ export default function ModularWindow({
           return (
             <div key={id} className={MW_FAV_ITEM}>
               <div className={MW_ITEM_ARROWS}>
-                <button className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => moveTimer(idx, -1)} title="Move up">
+                <button aria-label="Move up" className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => moveTimer(idx, -1)} title="Move up">
                   <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 5L5 1L9 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                 </button>
-                <button className={MW_ARROW_BTN_ITEM} disabled={idx === timerFavorites.length - 1} onClick={() => moveTimer(idx, 1)} title="Move down">
+                <button aria-label="Move down" className={MW_ARROW_BTN_ITEM} disabled={idx === timerFavorites.length - 1} onClick={() => moveTimer(idx, 1)} title="Move down">
                   <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                 </button>
               </div>
               <span className={MW_FAV_NAME}>{label}</span>
               {info && <span className={MW_TIMER_STATE}>{info.state}</span>}
               <span className={MW_FAV_QTY_CD}>{remaining}</span>
-              <button className={MW_FAV_STAR} title="Remove" onClick={() => onTimerUnfavorite(id)}>★</button>
+              <button aria-label="Remove" className={MW_FAV_STAR} title="Remove" onClick={() => onTimerUnfavorite(id)}>★</button>
             </div>
           );
         })}
@@ -453,7 +455,7 @@ export default function ModularWindow({
                 <span className={MW_SECTION_LABEL}>{sec.label}</span>
                 {sec.headerExtra}
                 <div className={MW_SECTION_ARROWS}>
-                  <button
+                  <button aria-label="Move up"
                     className={MW_ARROW_BTN}
                     disabled={idx === 0}
                     onClick={e => { e.stopPropagation(); moveSectionUp(idx); }}
@@ -463,7 +465,7 @@ export default function ModularWindow({
                       <path d="M1 5L5 1L9 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                     </svg>
                   </button>
-                  <button
+                  <button aria-label="Move down"
                     className={MW_ARROW_BTN}
                     disabled={idx === sectionOrder.length - 1}
                     onClick={e => { e.stopPropagation(); moveSectionDown(idx); }}

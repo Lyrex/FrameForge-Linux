@@ -70,7 +70,7 @@ export default function UpdateDialog({ update, onDismiss }: Props) {
   }
 
   return (
-    <dialog className={OVERLAY} {...modal}>
+    <dialog className={OVERLAY} aria-label={`FrameForge ${update.version} is available`} {...modal}>
       <div className={PANEL} onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 text-14 font-bold text-foreground">
           FrameForge {update.version} is available

@@ -529,16 +529,16 @@ export default function Reports({ dateRange, onDateRangeChange, clockFormat }: P
         {/* ── Controls row (view toggle + date range) ── */}
         <div className={RPT_RANGE_ROW_CLASS}>
           <div className={RPT_VIEW_TOGGLE_CLASS}>
-            <button
+            <button aria-pressed={view === "analytics"}
               className={`${RPT_RANGE_BTN_CLASS} ${view === "analytics" ? RPT_RANGE_ACTIVE_CLASS : RPT_RANGE_IDLE_CLASS}`}
               onClick={() => setView("analytics")}>Analytics</button>
-            <button
+            <button aria-pressed={view === "log"}
               className={`${RPT_RANGE_BTN_CLASS} ${view === "log" ? RPT_RANGE_ACTIVE_CLASS : RPT_RANGE_IDLE_CLASS}`}
               onClick={() => setView("log")}>Log</button>
           </div>
           <span className={RPT_RANGE_LABEL_CLASS}>Period:</span>
           {RANGES.map(r => (
-            <button key={String(r.value)}
+            <button aria-pressed={dateRange === r.value} key={String(r.value)}
               className={`${RPT_RANGE_BTN_CLASS} ${dateRange === r.value ? RPT_RANGE_ACTIVE_CLASS : RPT_RANGE_IDLE_CLASS}`}
               onClick={() => onDateRangeChange(r.value)}>
               {r.label}

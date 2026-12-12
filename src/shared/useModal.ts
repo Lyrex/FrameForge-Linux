@@ -21,18 +21,25 @@ export const subscribeTopModal = (listener: () => void) => {
 };
 export const getTopModal = (): HTMLDialogElement | null => openModals[openModals.length - 1] ?? null;
 
+/** Shows the dialog and returns its close. Closing refocuses the opener. */
+export function openModal(dialog: HTMLDialogElement, opener: Element | null) {
+  dialog.showModal();
+  setOpenModals([...openModals, dialog]);
+  return () => {
+    dialog.close();
+    setOpenModals(openModals.filter(d => d !== dialog));
+    // The dialog is already detached when this runs, so the browser's own focus restore cannot be relied on.
+    if (opener?.isConnected) (opener as HTMLElement).focus?.();
+  };
+}
+
 /** The dialog has no close call: the parent unmounts it. */
 export function useModal(onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    dialog.showModal();
-    setOpenModals([...openModals, dialog]);
-    return () => {
-      dialog.close();
-      setOpenModals(openModals.filter(d => d !== dialog));
-    };
+    return openModal(dialog, document.activeElement);
   }, []);
   return {
     ref,

@@ -25,6 +25,7 @@ import type { ViewMode } from "./types/ui";
 import { ViewToggle } from "./shared/ViewToggle";
 import sentientIcon from "./assets/SentientFactionIcon.webp";
 import formaIcon from "./assets/forma-icon.png";
+import { pressable } from "./shared/pressable";
 
 interface Props {
   inventory: Record<string, InventoryItem>;
@@ -333,6 +334,7 @@ function TreeNode({ node, rows, depth }: {
     <div style={{ marginLeft: depth * 16 }}>
       <div
         className={`${FY_REC_ROW}${row && row.short === 0 ? " opacity-70" : ""} ${hasChildren ? "cursor-pointer" : "cursor-default"}`}
+        {...(hasChildren && { ...pressable, "aria-expanded": open })}
         onClick={() => hasChildren && setOpen(o => !o)}
       >
         {hasChildren
@@ -367,7 +369,7 @@ function RecipeModal({ item, recipe, inventory, isTracked, onTrack, onClose, bui
 
   const modal = useModal(onClose);
   return (
-    <dialog className={FY_MODAL_OVERLAY} {...modal}>
+    <dialog className={FY_MODAL_OVERLAY} aria-label={item.name} {...modal}>
       <div className={FY_MODAL} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
@@ -375,7 +377,7 @@ function RecipeModal({ item, recipe, inventory, isTracked, onTrack, onClose, bui
           <ItemImg imageName={item.image_name} category={item.category} size={36} />
           <span className={FY_MODAL_TITLE}>{item.name}</span>
           {isCrafting && <span className={FY_MODAL_BADGE} title={`Building — ${item.name}`}>⚒ Building</span>}
-          <button className={isTracked ? FY_TRACK_BTN_ON : FY_TRACK_BTN} onClick={onTrack}>
+          <button aria-pressed={isTracked} className={isTracked ? FY_TRACK_BTN_ON : FY_TRACK_BTN} onClick={onTrack}>
             {isTracked ? "★ Tracked" : "☆ Track"}
           </button>
           <ModalCloseButton onClick={onClose}>✕</ModalCloseButton>
@@ -404,8 +406,8 @@ function RecipeModal({ item, recipe, inventory, isTracked, onTrack, onClose, bui
         ) : (
           <>
             <div className={FY_MODAL_TABS}>
-              <button className={`${FY_MODE_TOGGLE} ${mode === "tree" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("tree")}>Full tree</button>
-              <button className={`${FY_MODE_TOGGLE} ${mode === "needs" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("needs")}>What I need</button>
+              <button aria-pressed={mode === "tree"} className={`${FY_MODE_TOGGLE} ${mode === "tree" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("tree")}>Full tree</button>
+              <button aria-pressed={mode === "needs"} className={`${FY_MODE_TOGGLE} ${mode === "needs" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("needs")}>What I need</button>
             </div>
             <div className={FY_MODAL_BODY}>
               {!recipe || !plan ? (
@@ -460,9 +462,10 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
   const ready = isReady(plan);
 
   if (view === "icons") {
+    const label = `${item.name}${isOwned ? " (owned)" : ready ? " (ready)" : ""}`;
     return (
       <div className={isOwned ? FY_ICON_CARD_OWNED : ready ? FY_ICON_CARD_READY : FY_ICON_CARD}
-        title={`${item.name}${isOwned ? " (owned)" : ready ? " (ready)" : ""}`}
+        title={label} {...pressable} aria-label={label}
         onClick={() => onOpen(item)}>
         <ItemImg imageName={item.image_name} category={item.category} size={72} />
         {isOwned && <span className={FY_ICON_BADGE_OWNED}>✓✓</span>}
@@ -475,6 +478,7 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
     return (
       <div
         className={isOwned ? FY_ROW_OWNED : ready ? FY_ROW_READY : FY_ROW_SHELL}
+        {...pressable}
         onClick={() => onOpen(item)}>
         {view === "list" && (
           <div className={FY_ROW_ICON}>
@@ -504,6 +508,7 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
     return (
       <div
         className={isOwned ? FY_TEXT_CARD_OWNED : ready ? FY_TEXT_CARD_READY : FY_TEXT_CARD}
+        {...pressable}
         onClick={() => onOpen(item)}>
         <div className={FY_CTC_NAME}>{item.name}</div>
         <div className={FY_CTC_META}>
@@ -531,11 +536,11 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
       {/* Col 1, rows 1-4: image block with star/wiki/name overlaid */}
       <div className={FY_CC_IMAGE}>
         <ItemImg imageName={item.image_name} category={item.category} size={78} />
-        <button className={isTracked ? FY_CC_STAR_TRACKED : FY_CC_STAR}
+        <button aria-label="Track" aria-pressed={isTracked} className={isTracked ? FY_CC_STAR_TRACKED : FY_CC_STAR}
           onClick={e => { e.stopPropagation(); onTrack(item); }}>{isTracked ? "★" : "☆"}</button>
         <button className={FY_CC_WIKI}
           onClick={e => { e.stopPropagation(); invoke(TAURI_COMMANDS.OPEN_URL, { url:`${WARFRAME_WIKI_BASE}/${item.name.replace(" Blueprint","").replace(/\s+/g,"_")}` }).catch(()=>{}); }}>wiki</button>
-        <span className={FY_CC_NAME}>{item.name}</span>
+        <span className={FY_CC_NAME} {...pressable}>{item.name}</span>
       </div>
 
       {/* Col 1, row 5: MR requirement + subsumed indicator */}
@@ -801,7 +806,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       {/* ── Col 1: Category sidebar ── */}
       <div className={FY_SIDEBAR}>
         <div className={FY_SEARCH_WRAP}>
-          <FoundrySearch placeholder="Search (comma-separated)…" value={inputSearch}
+          <FoundrySearch aria-label="Search foundry" placeholder="Search (comma-separated)…" value={inputSearch}
             onChange={e => setInputSearch(e.target.value)} />
         </div>
         {CRAFT_CATEGORIES.map(cat => (
@@ -857,7 +862,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
             <div key={u.id} className={FY_TEXT_CARD} title={u.id}>
               <div className={FY_CTC_NAME}>{u.name}</div>
               <div className={FY_CTC_META}><span className="italic text-muted">Recipe unknown</span></div>
-              <button className="ml-auto text-muted hover:text-foreground cursor-pointer" title="Untrack" onClick={() => onTrackToggle(u.id)}>★</button>
+              <button aria-label="Untrack" className="ml-auto text-muted hover:text-foreground cursor-pointer" title="Untrack" onClick={() => onTrackToggle(u.id)}>★</button>
             </div>
           ))}
           {pagedItems.map(item => (

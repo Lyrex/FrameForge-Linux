@@ -215,7 +215,7 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
               const controlsFor = (
                 <span className={MST_PLAN_CONTROLS}>
                   {o?.craft && !o.owned && (
-                    <button className={planBtnClass(tracked.includes(path))} title={tracked.includes(path) ? "Tracked in Foundry" : "Track in Foundry"} onClick={() => onTrackToggle(path)}>
+                    <button aria-label="Track in Foundry" aria-pressed={tracked.includes(path)} className={planBtnClass(tracked.includes(path))} title={tracked.includes(path) ? "Tracked in Foundry" : "Track in Foundry"} onClick={() => onTrackToggle(path)}>
                       {tracked.includes(path) ? "★" : "☆"}
                     </button>
                   )}

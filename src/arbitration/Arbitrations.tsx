@@ -38,8 +38,8 @@ export default function Arbitrations(props: Props) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 gap-0.5 border-b border-border px-3 py-1.5">
-        <button className={`cursor-pointer rounded-4 border border-border/60 bg-transparent px-3.5 py-0.75 text-12 text-muted transition-[background,color,border-color] duration-100 hover:bg-white/6 hover:text-foreground ${tab === "schedule" ? "border-accent bg-accent/15 text-accent" : ""}`} onClick={() => setTab("schedule")}>Schedule</button>
-        <button className={`cursor-pointer rounded-4 border border-border/60 bg-transparent px-3.5 py-0.75 text-12 text-muted transition-[background,color,border-color] duration-100 hover:bg-white/6 hover:text-foreground ${tab === "history" ? "border-accent bg-accent/15 text-accent" : ""}`} onClick={() => setTab("history")}>Run history</button>
+        <button aria-pressed={tab === "schedule"} className={`cursor-pointer rounded-4 border border-border/60 bg-transparent px-3.5 py-0.75 text-12 text-muted transition-[background,color,border-color] duration-100 hover:bg-white/6 hover:text-foreground ${tab === "schedule" ? "border-accent bg-accent/15 text-accent" : ""}`} onClick={() => setTab("schedule")}>Schedule</button>
+        <button aria-pressed={tab === "history"} className={`cursor-pointer rounded-4 border border-border/60 bg-transparent px-3.5 py-0.75 text-12 text-muted transition-[background,color,border-color] duration-100 hover:bg-white/6 hover:text-foreground ${tab === "history" ? "border-accent bg-accent/15 text-accent" : ""}`} onClick={() => setTab("history")}>Run history</button>
       </div>
       {tab === "schedule" ? <Schedule {...props} /> : <ArbitrationHistory clockFormat={props.clockFormat} />}
     </div>
@@ -124,7 +124,7 @@ function Schedule({
   const alertTitle = (e: ScheduleEntry) => (byTier(e) && !isFav(e) ? "Alerted by tier" : undefined);
 
   const star = (e: ScheduleEntry) => (
-    <button
+    <button aria-label="Favorite node" aria-pressed={isFav(e)}
       className={`shrink-0 cursor-pointer border-0 bg-transparent px-0.5 py-0 text-14 leading-none text-muted transition-colors duration-100 hover:text-ducat ${isFav(e) ? "text-ducat" : ""}`}
       onClick={() => void toggleFavorite(e.node_id)}
       title={isFav(e) ? "Unfavorite node" : "Favorite node"}
@@ -194,7 +194,7 @@ function Schedule({
         <span className="flex items-center gap-1.5">
           <span className="text-11 text-muted">Show</span>
           <span className="relative flex items-center">
-            <select
+            <select aria-label="Schedule days shown"
               className="cursor-pointer appearance-none rounded-3 border border-border bg-surface py-0.75 pr-4.5 pl-1.5 text-11 text-foreground hover:border-accent focus-visible:outline-1 focus-visible:outline-accent focus-visible:outline-offset-0"
               value={clampScheduleDays(scheduleDays)}
               onChange={e => onScheduleDaysChange(Number(e.target.value))}
