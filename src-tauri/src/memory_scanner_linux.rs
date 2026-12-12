@@ -216,14 +216,15 @@ fn linux_newest_sync_timestamp(
     let cached = LAST_LOG_REGION.load(Ordering::Relaxed) as usize;
     if cached != 0 {
         if let Some(region) = regions.iter().find(|region| region.base_address == cached) {
+            // Squad chatter can push every timestamped ` Sys [Info]: ` line out
+            // of the window `looks_like_log_buffer` probes, so a located buffer
+            // is not re-tested with it.
             if let Some(read) = read_region(region, &mut buffer) {
-                if looks_like_log_buffer(&buffer[..read]) {
-                    return newest_sync_timestamp(&buffer[..read]);
-                }
+                return newest_sync_timestamp(&buffer[..read]);
             }
         }
-        // The mapping is gone or holds something else now. Search again
-        // rather than reporting a silent nothing from here on.
+        // The mapping is gone or no longer reads. Search again rather than
+        // reporting a silent nothing from here on.
         LAST_LOG_REGION.store(0, Ordering::Relaxed);
     }
 
@@ -441,7 +442,8 @@ pub fn raw_scan_pass(out: &mut impl std::io::Write) -> Result<usize, String> {
 mod tests {
     use super::*;
     use crate::memory_scanner::{
-        blob_digest_test_guard, reset_last_blob_region, CachedBlobScan, LAST_BLOB_REGION,
+        blob_digest_test_guard, log_state_test_guard, reset_last_blob_region, CachedBlobScan,
+        LAST_BLOB_REGION,
     };
     use std::sync::mpsc::Receiver;
 
@@ -538,6 +540,25 @@ mod tests {
 
 
 
+
+    /// Dropping the buffer during squad chatter would fail the cold search
+    /// too, and that backs off for minutes.
+    #[test]
+    fn located_log_buffer_is_kept_while_it_reads() {
+        let _guard = log_state_test_guard();
+        let chatter = b"19761.848 Net [Info]: squad member joined\n".repeat(64);
+        assert!(!looks_like_log_buffer(&chatter));
+        let process = FakeProcess::handle(vec![region(&chatter)]);
+        let regions: Vec<MemoryRegionInfo> = process.regions_from(0).collect();
+
+        LAST_LOG_REGION.store(chatter.as_ptr() as u64, Ordering::Relaxed);
+        assert_eq!(linux_newest_sync_timestamp(process.as_ref(), &regions), None);
+        assert_eq!(LAST_LOG_REGION.load(Ordering::Relaxed), chatter.as_ptr() as u64);
+
+        let unmapped = FakeProcess::handle(Vec::new());
+        assert_eq!(linux_newest_sync_timestamp(unmapped.as_ref(), &[]), None);
+        assert_eq!(LAST_LOG_REGION.load(Ordering::Relaxed), 0, "a vanished mapping is dropped");
+    }
 
     /// The probe answers without walking memory, so what matters is that each
     /// cached-region result maps onto the outcome the caller's escalation
