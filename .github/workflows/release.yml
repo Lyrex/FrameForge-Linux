@@ -73,18 +73,8 @@ jobs:
       - name: Materialize the AppImage root metadata
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends squashfs-tools zsync
+          sudo apt-get install -y --no-install-recommends squashfs-tools
           bash scripts/fix-appimage.sh src-tauri/target/release/bundle/appimage/*.AppImage
-
-      # The AppImage embeds gh-releases-zsync update information (see
-      # fix-appimage.sh), which updaters resolve against this index. The URL
-      # inside the index is just the filename: the updater fetches it relative
-      # to wherever it found the .zsync, i.e. the same release.
-      - name: Make the AppImage zsync index
-        run: |
-          cd src-tauri/target/release/bundle/appimage
-          appimage=$(basename ./*.AppImage)
-          zsyncmake -u "$appimage" "$appimage"
 
       # The updater downloads the AppImage itself, so its signature has to
       # cover the repacked bytes, not the ones the bundler signed.
@@ -108,7 +98,6 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/appimage/*.AppImage.zsync
             src-tauri/target/release/bundle/appimage/*.AppImage.sig
 
   manifest:
