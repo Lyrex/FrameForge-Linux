@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use crate::app_state::AppState;
@@ -71,7 +71,30 @@ pub(crate) fn append_to_file(path: &std::path::Path, text: &str) -> std::io::Res
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn stop_monitor(state: State<AppState>) {
-    state.monitor_active.store(false, Ordering::SeqCst);
+    end_monitor_run(&state.monitor_active, &state.monitor_generation);
+}
+
+pub(crate) fn begin_monitor_run(active: &AtomicBool, generation: &AtomicU64) -> Option<u64> {
+    if active.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    // Reading before the swap lets a stop in between retire this run before
+    // its loop starts, leaving the monitor reported on with no loop running.
+    Some(generation.load(Ordering::SeqCst))
+}
+
+pub(crate) fn end_monitor_run(active: &AtomicBool, generation: &AtomicU64) {
+    // The generation moves before the flag clears, so a loop that finds the
+    // flag already set again by a quick restart still sees a stale generation.
+    generation.fetch_add(1, Ordering::SeqCst);
+    active.store(false, Ordering::SeqCst);
+}
+
+/// A loop checks this only once per tick. Without the generation, a stop and
+/// restart inside one tick would leave the flag set and the old loop running
+/// next to the new one.
+pub(crate) fn monitor_run_is_current(active: &AtomicBool, generation: &AtomicU64, run: u64) -> bool {
+    active.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst) == run
 }
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -336,5 +359,42 @@ pub(crate) fn init_monitor_startup_state(
         current_mastery_rank, current_mastery_data, current_owned_levels,
         current_recipes, current_consumed_suits, current_socketed_shards,
         current_forma_counts, last_snapshot_date, current_companions,
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+
+    #[test]
+    fn stop_then_immediate_start_retires_the_first_loop() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let first = begin_monitor_run(&active, &generation).expect("monitor was off");
+        assert!(monitor_run_is_current(&active, &generation, first));
+
+        end_monitor_run(&active, &generation);
+        let second = begin_monitor_run(&active, &generation).expect("monitor was stopped");
+
+        assert!(!monitor_run_is_current(&active, &generation, first));
+        assert!(monitor_run_is_current(&active, &generation, second));
+    }
+
+    #[test]
+    fn start_while_running_is_a_no_op() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let run = begin_monitor_run(&active, &generation).expect("monitor was off");
+        assert_eq!(begin_monitor_run(&active, &generation), None);
+        assert!(monitor_run_is_current(&active, &generation, run));
+    }
+
+    #[test]
+    fn stop_without_restart_ends_the_loop() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let run = begin_monitor_run(&active, &generation).expect("monitor was off");
+        end_monitor_run(&active, &generation);
+        assert!(!monitor_run_is_current(&active, &generation, run));
     }
 }
