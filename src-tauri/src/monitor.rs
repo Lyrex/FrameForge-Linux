@@ -338,31 +338,3 @@ pub(crate) fn init_monitor_startup_state(
         current_forma_counts, last_snapshot_date, current_companions,
     }
 }
-
-pub(crate) fn start_legacy_reward_worker(
-    monitor_active: Arc<std::sync::atomic::AtomicBool>,
-    debug_path: std::path::PathBuf,
-    last_found_path: std::path::PathBuf,
-) {
-    std::thread::spawn(move || {
-        while monitor_active.load(Ordering::SeqCst) {
-            let _relic_screen = false;
-            let mut debug = String::new();
-            let ts = now_hms();
-            debug.push_str(&format!("=== {} ===\n", ts));
-
-            // OCR is now triggered by the EE.log watcher (AlecaFrame-style),
-            // not by this polling loop. This loop only handles inventory scanning.
-            let rewards: Option<serde_json::Value> = None;
-
-            let _ = std::fs::write(&debug_path, &debug);
-            if rewards.is_some() {
-                let _ = std::fs::write(&last_found_path, &debug);
-            }
-
-            // Overlay is controlled entirely by the EE.log watcher — do NOT emit here.
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-    });
-
-}
