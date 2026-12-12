@@ -762,7 +762,6 @@ pub(crate) fn collect_void_projection_state(
     text: &str,
     state: &mut VoidProjectionState,
     squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
-    own_item_shared: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) {
     for line in text.lines() {
         let lower = line.to_lowercase();
@@ -775,9 +774,6 @@ pub(crate) fn collect_void_projection_state(
             if let Ok(mut size) = squad_size.lock() {
                 *size = None;
             }
-            if let Ok(mut shared) = own_item_shared.lock() {
-                *shared = None;
-            }
         }
         // The server can confirm the local player's reward just after the
         // screen opens, in the same flush but after the sequence has closed,
@@ -785,14 +781,6 @@ pub(crate) fn collect_void_projection_state(
         if lower.contains("gets reward /lotus/") {
             if let Some(index) = line.find("/Lotus/") {
                 state.own_item = line[index..].trim().to_string();
-                // Published as soon as it's known, not only at sequence
-                // completion — the handshake usually finishes before the
-                // reward screen trigger fires, but not always, and the OCR
-                // loop (which reads this live, see capture_reward_items)
-                // should get it the instant it's available either way.
-                if let Ok(mut shared) = own_item_shared.lock() {
-                    *shared = Some(state.own_item.clone());
-                }
             }
         }
         if state.in_sequence {
@@ -906,11 +894,9 @@ pub(crate) fn dismiss_relic_rewards(
     // but a confirmed partial match may be sitting ready — publish it now instead of
     // discarding it, so the user sees something rather than nothing. The full grace
     // period applies from this moment since the overlay hasn't been visible yet.
-    let late_payload = if emitted_at == 0 && monitor_on {
-        best_reward_payload.lock().ok().and_then(|mut guard| guard.take())
-    } else {
-        None
-    };
+    // Taken even when unused, so it cannot surface on a later reward screen.
+    let held = best_reward_payload.lock().ok().and_then(|mut guard| guard.take());
+    let late_payload = held.filter(|_| emitted_at == 0 && monitor_on);
     let delay_ms = if let Some(payload) = &late_payload {
         publish_relic_rewards(app, Some(payload));
         log("[STEP 3] OVERLAY OPENED (published on dismiss — partial result)\n\n");
@@ -931,9 +917,7 @@ pub(crate) fn dismiss_relic_rewards(
         if let Ok(mut rewards) = dismiss_app.state::<AppState>().pending_relic_rewards.lock() {
             *rewards = None;
         }
-        if monitor_on {
-            let _ = dismiss_app.emit(events::RELIC_REWARDS, serde_json::Value::Null);
-        }
+        let _ = dismiss_app.emit(events::RELIC_REWARDS, serde_json::Value::Null);
     });
     true
 }
@@ -1215,7 +1199,6 @@ pub(crate) async fn capture_reward_items(
     catalog: std::sync::Arc<Vec<(String, String)>>,
     squad_size: std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
     squad_names: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    own_item: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) -> Option<RewardOcrResult> {
     let state = app.state::<AppState>();
     let frame = std::sync::Arc::clone(&state.last_ocr_frame);
@@ -1229,7 +1212,6 @@ pub(crate) async fn capture_reward_items(
         }
         let hint_squad_size = squad_size.lock().ok().and_then(|hint| *hint);
         let player_names = squad_names.lock().map(|names| names.clone()).unwrap_or_default();
-        let own_item = own_item.lock().ok().and_then(|g| g.clone());
         Some(ocr::extract_reward_items_twophase(OcrParams {
             pixels: &pixels,
             pix_w: width,
@@ -1239,7 +1221,6 @@ pub(crate) async fn capture_reward_items(
             capture_info: &capture_info,
             hint_squad_size,
             player_names: &player_names,
-            own_item: own_item.as_deref(),
             debug_dir: &debug_root,
         }))
     })
@@ -1963,16 +1944,11 @@ mod void_projection_tests {
     #[test]
     fn a_completed_sequence_sets_the_squad_size_and_fires_once() {
         let squad_size = Arc::new(Mutex::new(Some(SquadHint::relic_count(4))));
-        let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();
 
-        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size);
 
         assert_eq!(*squad_size.lock().expect("test holds the only lock"), Some(SquadHint::handshake(3)));
-        assert_eq!(
-            own_item.lock().expect("test holds the only lock").as_deref(),
-            Some("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel"),
-        );
         assert!(state.consume_sequence_completed());
         assert!(!state.consume_sequence_completed());
         assert_eq!(
@@ -1986,10 +1962,9 @@ mod void_projection_tests {
         let dir = tempfile::tempdir().expect("system temp dir is writable");
         let session_log = dir.path().join("session.txt");
         let squad_size = Arc::new(Mutex::new(None));
-        let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();
 
-        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size);
         prepare_reward_session(
             &session_log,
             &Arc::new(Mutex::new(Vec::new())),
@@ -2018,9 +1993,8 @@ mod void_projection_tests {
         let session_log = dir.path().join("session.txt");
         let mut state = VoidProjectionState::default();
         let squad_size = Arc::new(Mutex::new(None));
-        let own_item = Arc::new(Mutex::new(None));
 
-        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size);
         state.flush_squad_block(&session_log, false);
 
         assert!(!session_log.exists());

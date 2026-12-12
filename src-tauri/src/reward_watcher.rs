@@ -75,12 +75,6 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
     // Passed to OCR so it can reject any text that fuzzy-matches a player name.
     let shared_squad_names: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
-    // The local player's own reward path from EE.log's "gets reward /Lotus/..."
-    // line — a 100%-certain, non-OCR source for whichever reward card is the
-    // local player's. Updated by the EE.log watcher as soon as the handshake
-    // names it, read by the OCR loop each attempt (same pattern as squad_size).
-    let shared_own_item: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-
     std::thread::spawn(move || {
         log_watcher::seed_ee_log_names(&log_path, &shared_squad_names, &app);
 
@@ -165,17 +159,17 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
             let restarted = chunk.restarted;
             let raw = chunk.text;
             line_carry.push_str(&raw);
-            if line_carry.len() > MAX_LINE_CARRY_BYTES {
-                let mut cut = line_carry.len() - MAX_LINE_CARRY_BYTES;
-                while cut < line_carry.len() && !line_carry.is_char_boundary(cut) { cut += 1; }
-                line_carry.drain(..cut);
-            }
             // Hand the handlers below only complete lines; a line still being
             // written by the game waits in line_carry for the next read.
             let buf: String = match line_carry.rfind('\n') {
                 Some(split_at) => line_carry.drain(..=split_at).collect(),
                 None => String::new(),
             };
+            if line_carry.len() > MAX_LINE_CARRY_BYTES {
+                let mut cut = line_carry.len() - MAX_LINE_CARRY_BYTES;
+                while cut < line_carry.len() && !line_carry.is_char_boundary(cut) { cut += 1; }
+                line_carry.drain(..cut);
+            }
 
             // A panic in one handler must not end the thread and with it every
             // log-driven feature. The tail has already moved past this chunk,
@@ -202,7 +196,6 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     &buf,
                     &mut vp_state,
                     &shared_squad_size,
-                    &shared_own_item,
                 );
 
                 // Relics are announced before the reward screen opens, narrowing OCR candidates.
@@ -257,6 +250,13 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         session_relics: &mut session_relics,
                     },
                 );
+
+                // Last round's handshake count must not outrank this round's relic count.
+                if has_dismiss {
+                    if let Ok(mut hint) = shared_squad_size.lock() {
+                        *hint = None;
+                    }
+                }
 
                 // The relic-pick grid only opens after the reward screen has closed.
                 // Hide the reward overlay now rather than waiting for the "shut down" line.
@@ -358,7 +358,6 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         squad_arc: Arc::clone(&shared_squad_size),
                         names_arc: Arc::clone(&shared_squad_names),
                         diag_arc: Arc::clone(&diag_arc),
-                        own_item_arc: Arc::clone(&shared_own_item),
                         shared_best: Arc::clone(&best_reward_payload),
                     });
                 }
@@ -395,7 +394,6 @@ struct RewardOcrTask {
     squad_arc: Arc<Mutex<Option<log_watcher::SquadHint>>>,
     names_arc: Arc<Mutex<Vec<String>>>,
     diag_arc: Arc<Mutex<Option<std::path::PathBuf>>>,
-    own_item_arc: Arc<Mutex<Option<String>>>,
     /// Best confirmed payload so far, shown by the dismiss handler if the
     /// screen closes before this task locks a result.
     shared_best: Arc<Mutex<Option<serde_json::Value>>>,
@@ -404,7 +402,7 @@ struct RewardOcrTask {
 fn spawn_reward_ocr(task: RewardOcrTask) {
     let RewardOcrTask {
         app, cat, fallback_cat, lpath, slog, active, emitted_ms, squad_arc, names_arc, diag_arc,
-        own_item_arc, shared_best,
+        shared_best,
     } = task;
     tauri::async_runtime::spawn(async move {
         // With overlays off the only consumer left is the auto-capture screenshot.
@@ -474,7 +472,6 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                 Arc::clone(&cat),
                 Arc::clone(&squad_arc),
                 Arc::clone(&names_arc),
-                Arc::clone(&own_item_arc),
             ).await;
             if result.is_some() && !screenshot_saved {
                 log_watcher::save_reward_screenshot(&app, &diag_arc);

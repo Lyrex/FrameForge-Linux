@@ -815,12 +815,6 @@ pub struct MatchParams<'a> {
     pub capture_info: &'a str,
     pub hint_squad_size: Option<crate::log_watcher::SquadHint>,
     pub player_names: &'a [String],
-    /// EE.log's "gets reward /Lotus/..." path for the local player, when the
-    /// VoidProjections handshake has resolved it for this session. A certain,
-    /// non-OCR source for the local player's own card, which is also the card
-    /// most likely to carry an "Owned"/"Crafted" ribbon whose pixels corrupt
-    /// the title read.
-    pub own_item: Option<&'a str>,
 }
 
 /// Relic reward detection.
@@ -833,7 +827,7 @@ pub struct MatchParams<'a> {
 pub fn extract_reward_items_twophase(
     params: super::OcrParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item, debug_dir } = params;
+    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, debug_dir } = params;
 
     // ── 1. Raw OCR ────────────────────────────────────────────────────────────
     // Reward screens average 30–40 even on their dark backgrounds, so a frame
@@ -888,7 +882,7 @@ pub fn extract_reward_items_twophase(
 
     match_reward_items(MatchParams {
         pixels, pix_w, pix_h, raw_full: &raw_full, ocr_lines: &ocr_lines,
-        catalog, capture_info, hint_squad_size, player_names, own_item,
+        catalog, capture_info, hint_squad_size, player_names,
     })
 }
 
@@ -902,7 +896,7 @@ pub fn extract_reward_items_twophase(
 pub fn match_reward_items(
     params: MatchParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let MatchParams { pixels, pix_w, pix_h, raw_full, ocr_lines, catalog, capture_info, hint_squad_size: hint, player_names, own_item } = params;
+    let MatchParams { pixels, pix_w, pix_h, raw_full, ocr_lines, catalog, capture_info, hint_squad_size: hint, player_names } = params;
     let hint_squad_size = hint.map(|hint| hint.size);
 
     // Rarity bars and the outer-slot probe are diagnostic-only — logged in the
@@ -1067,20 +1061,6 @@ pub fn match_reward_items(
         // title lines are.
         let badge_nearby = ocr_lines.iter()
             .any(|(t, x, y)| is_ui_badge(t) && (*x - *cx).abs() < 0.15 && *y < ocr_y_max);
-
-        if badge_nearby {
-            let own = own_item.and_then(|p| catalog.iter()
-                .filter(|(u, _)| u == p)
-                .min_by(|a, b| count_penalty(&a.1, col_read).total_cmp(&count_penalty(&b.1, col_read))));
-            if let Some((_, own)) = own {
-                col_match_log.push(format!(
-                    "  Col[{}] x={:.2}: badge-flagged column — EE.log own-item override → \"{}\"\n    OCR: {:?}",
-                    col_idx, cx, own, col_preview));
-                items.push(own.clone());
-                positions.push(*cx);
-                continue;
-            }
-        }
 
         // ── Text-based scoring ───────────────────────────────────────────────
         let mut best_score = 0.0f32;
@@ -1616,7 +1596,7 @@ mod corpus_tests {
             let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &bgra, pix_w: width, pix_h: cap_h, game_h: full_h,
                 catalog: &catalog, capture_info: file, hint_squad_size: hint_squad.map(crate::log_watcher::SquadHint::handshake), player_names: &[],
-                own_item: None, debug_dir: scratch.path(),
+                debug_dir: scratch.path(),
             });
 
             let mut got: Vec<String> = items.iter().map(|n| fold(n)).collect();
@@ -1720,7 +1700,7 @@ mod tests {
         let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
             pixels: &black, pix_w: w, pix_h: h, game_h: h,
             catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
-            own_item: None, debug_dir: dir.path(),
+            debug_dir: dir.path(),
         });
         let bmp = dir.path().join("frameforge_capture_debug.bmp");
         assert!(items.is_empty());
@@ -1744,7 +1724,6 @@ mod tests {
             let (_, _, items, _, diag) = match_reward_items(MatchParams {
                 pixels: &[], pix_w: 0, pix_h: 0, raw_full: read, ocr_lines: &ocr_lines,
                 catalog: &catalog, capture_info: "replay", hint_squad_size: Some(crate::log_watcher::SquadHint::handshake(1)), player_names: &[],
-                own_item: None,
             });
             assert_eq!(items, vec![want.to_string()], "read {read:?}\n{diag}");
         }
@@ -1760,7 +1739,7 @@ mod tests {
             let (_, _, _, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &frame, pix_w: w, pix_h: h, game_h: h,
                 catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
-                own_item: None, debug_dir: dir.path(),
+                debug_dir: dir.path(),
             });
             (TESSERACT_RUNS.with(|n| n.get()) - before, diag)
         };
@@ -1890,7 +1869,6 @@ mod tests {
         let (_complete, _skip, items, _positions, diag) = match_reward_items(MatchParams {
             pixels: &pixels, pix_w: 8, pix_h: 8, raw_full: &raw_full, ocr_lines: &ocr_lines,
             catalog: &catalog, capture_info: "replay", hint_squad_size: None, player_names: &player_names,
-            own_item: None,
         });
 
         let mut got = items.clone();
@@ -1961,7 +1939,6 @@ mod tests {
         let (_complete, _skip, items, _positions, diag) = match_reward_items(MatchParams {
             pixels: &pixels, pix_w: 8, pix_h: 8, raw_full: &raw_full, ocr_lines: &ocr_lines,
             catalog: &catalog, capture_info: "replay", hint_squad_size: Some(crate::log_watcher::SquadHint::handshake(4)), player_names: &player_names,
-            own_item: None,
         });
 
         let mut got = items.clone();
