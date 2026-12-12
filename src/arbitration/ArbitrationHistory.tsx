@@ -138,6 +138,7 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Incomplete</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.incomplete}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Playtime (all runs)</span><span className="text-14 font-bold tabular-nums text-foreground">{fmtMs(summary.playtimeSec * 1000)}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Kills</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.kills.toLocaleString()}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Drones</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.droneKills?.toLocaleString() ?? "–"}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Vitus (est.)</span><span className="text-14 font-bold tabular-nums text-foreground">{Math.round(summary.vitus)}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Vitus/min</span><span className="text-14 font-bold tabular-nums text-foreground">{fmtRate(summary.perMinute)}</span></div>
         </div>
@@ -160,7 +161,11 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
             </span>
             <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{fmtMs(run.duration_sec * 1000)}</span>
             <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{run.waves > 0 ? `${run.waves} waves` : `${run.rotations} rotations`}</span>
-            <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{run.kills} kills</span>
+            {/* Drones share the kills cell because another column would take its width from the node name. */}
+            <span className="flex min-w-16 shrink-0 flex-col gap-px text-right text-11 tabular-nums text-muted">
+              <span>{run.kills} kills</span>
+              <span>{run.host_telemetry ? run.drone_kills : "–"} drones</span>
+            </span>
             <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{fmtRate(run.vitus_per_minute)}/min</span>
             {confirmUid === run.uid ? (
               <span className="flex shrink-0 items-center gap-1.5">
