@@ -4,6 +4,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::app_state::AppState;
 use crate::cache;
 use crate::events;
+use crate::refresh::{self, WFM_TOP_OUTCOME};
 use crate::rivens::WfmScanSlot;
 use crate::wfm::{sanitize_display_name, to_wfm_slug, Wfm, WfmTopItem};
 
@@ -68,10 +69,13 @@ fn spawn_wfm_top_scan(app: AppHandle, slot: WfmScanSlot, arcane_candidates: Vec<
     let wfm = app.state::<AppState>().wfm.clone();
     std::thread::spawn(move || {
         let _slot = slot;
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let scan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let results = scan_wfm_top_items(&wfm, &arcane_candidates, &app, refreshing);
             finish_wfm_top_scan(&wfm, results, &app);
         }));
+        if scan.is_err() {
+            refresh::report(&WFM_TOP_OUTCOME, Err("WFM top items scan panicked".into()));
+        }
     });
 }
 
@@ -141,14 +145,17 @@ pub(crate) async fn get_wfm_top_items(app: AppHandle, state: State<'_, AppState>
     let scan_result =
         tokio::task::spawn_blocking(move || scan_wfm_top_items(&wfm, &arcane_candidates, &scan_app, false)).await;
 
-    let results = scan_result.map_err(|e| e.to_string())?;
+    let results = scan_result.map_err(|e| {
+        refresh::report(&WFM_TOP_OUTCOME, Err(e.to_string()));
+        e.to_string()
+    })?;
     finish_wfm_top_scan(&state.wfm, results.clone(), &app);
     Ok(results)
 }
 
 /// Background-refresh entry point. A scan walks the whole WFM item list under a
 /// rate limiter and takes minutes, so it runs on its own thread rather than
-/// holding up every other refresh; the schedule, not a backoff, retries it.
+/// holding up every other refresh, and reports its outcome to the loop when done.
 pub(crate) fn refresh_wfm_top(app: &tauri::AppHandle, force: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     if !force && state.wfm.cached_top_items(WFM_TOP_TTL).is_none() {
@@ -231,6 +238,7 @@ fn finish_wfm_top_scan(wfm: &Wfm, results: Vec<WfmTopItem>, app: &AppHandle) {
         });
         // Closes the progress bar in Reports without replacing the ranking on screen.
         let _ = app.emit(events::WFM_TOP_UPDATED, wfm.top_items().unwrap_or_default());
+        refresh::report(&WFM_TOP_OUTCOME, Err("scan returned nothing".into()));
         return;
     }
     if let Err(e) = cache::store(WFM_TOP_CACHE, None, &results) {
@@ -243,6 +251,7 @@ fn finish_wfm_top_scan(wfm: &Wfm, results: Vec<WfmTopItem>, app: &AppHandle) {
     });
     wfm.set_top_items(results.clone());
     let _ = app.emit(events::WFM_TOP_UPDATED, results);
+    refresh::report(&WFM_TOP_OUTCOME, Ok(()));
 }
 
 #[cfg(test)]

@@ -372,6 +372,7 @@ test("blocker labels come from the kind, with the numbers formatted", () => {
   assert.equal(blockerText({ kind: "mastery_rank_below", required: 4 }), "Requires MR 4");
   assert.equal(blockerText({ kind: "credits_short", short: 15_000 }), "Needs 15,000 more credits");
   assert.equal(blockerText({ kind: "missing_gate", path: "EarthToMarsJunction", name: "Mars Junction" }), "Mars Junction not cleared");
+  assert.equal(blockerText({ kind: "steel_path_locked" }), "Steel Path locked");
   for (const kind of ["mastery_rank_unknown", "credits_unknown", "standing_unknown", "junction_tasks_unknown", "node_unlock_unknown"] as const) {
     assert.match(blockerText({ kind }), /unknown$/);
     assert.doesNotMatch(blockerText({ kind }), /observed/);
