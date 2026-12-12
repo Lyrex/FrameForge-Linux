@@ -1400,17 +1400,7 @@ pub(crate) fn build_mastery_overview(
     }
     let mut sources: HashMap<String, MasterySource> = HashMap::new();
 
-    // The Plexus has no WFCD entry. A stand-in carrying only the path is
-    // enough: the loop reads name, category and cap from the table row.
-    let catalogued: HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
-    let table_only: Vec<WfcdItem> = corrections.values()
-        .filter(|c| !catalogued.contains(c.path.as_str())
-            && c.name.as_deref().is_some_and(|n| !n.is_empty())
-            && mastery_rules::masterable(Some(c), None, &c.path) == Some(true))
-        .map(|c| WfcdItem { unique_name: c.path.clone(), ..Default::default() })
-        .collect();
-
-    for i in items.iter().chain(&table_only) {
+    for i in items {
         if i.unique_name.contains("PvPVariant") { continue; }
         // Alias secondaries carry no credit of their own; the canonical entry does.
         if aliases.contains_key(i.unique_name.as_str()) { continue; }
@@ -1866,8 +1856,9 @@ mod tests {
             path: PLEXUS.into(), name: Some("Plexus".into()), category: Some("Railjack".into()),
             masterable: Some(true), ..Default::default()
         });
+        let catalog = crate::catalogue::with_table_only(catalog(), &corrections);
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(PLEXUS, 640_341)]);
-        let overview = build_mastery_overview(&catalog(), &corrections, &progress, &HashSet::new());
+        let overview = build_mastery_overview(&catalog, &corrections, &progress, &HashSet::new());
         assert_eq!(names(&overview, "Vehicles"), ["Bad Baby", "Plexus", "Voidrig"]);
         let plexus = source(&overview, PLEXUS);
         assert_eq!((plexus.cap, plexus.earned_rank, plexus.state), (30, Some(25), MasteryState::Partial));
@@ -1875,7 +1866,7 @@ mod tests {
         assert_eq!(overview.counts.total, 17 + INTRINSIC_ROWS + CHART_ROWS);
 
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
-        let overview = build_mastery_overview(&catalog(), &corrections, &progress, &HashSet::new());
+        let overview = build_mastery_overview(&catalog, &corrections, &progress, &HashSet::new());
         assert_eq!((source(&overview, PLEXUS).earned_rank, source(&overview, PLEXUS).state), (Some(0), MasteryState::Missing));
     }
 

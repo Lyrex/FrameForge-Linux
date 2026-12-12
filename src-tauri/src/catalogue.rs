@@ -634,8 +634,8 @@ const CATALOGUE_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3
 /// Corrections that live in the code rather than in the payload, so they are
 /// reapplied on every load and a new build never needs the cache cleared.
 #[tracing::instrument(level = "info", skip_all)]
-pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>) -> Vec<WfcdItem> {
-    dedup_known_aliases(
+pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+    with_table_only(dedup_known_aliases(
         items
             .into_iter()
             .map(|mut i| {
@@ -644,7 +644,29 @@ pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>) -> Vec<WfcdItem> {
                 i
             })
             .collect(),
-    )
+    ), corrections)
+}
+
+/// The Plexus has no WFCD entry. A masterable, named corrections row the
+/// catalogue lacks joins the item list as a stand-in carrying the row's
+/// name and category.
+pub(crate) fn with_table_only(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+    let catalogued: std::collections::HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
+    let mut table_only: Vec<WfcdItem> = corrections.values()
+        .filter(|c| !catalogued.contains(c.path.as_str())
+            && c.name.as_deref().is_some_and(|n| !n.is_empty())
+            && mastery_rules::masterable(Some(c), None, &c.path) == Some(true))
+        .map(|c| WfcdItem {
+            unique_name: c.path.clone(),
+            name: c.name.clone().unwrap_or_default(),
+            category: c.category.clone().unwrap_or_default(),
+            masterable: Some(true),
+            ..Default::default()
+        })
+        .collect();
+    table_only.sort_by(|a, b| a.unique_name.cmp(&b.unique_name));
+    items.extend(table_only);
+    items
 }
 
 #[tracing::instrument(level = "info", skip_all)]
@@ -712,7 +734,7 @@ fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem])
 fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     let count = result.items.len();
     let recipes = mastery_recipe::normalize_recipes(result.recipes);
-    let deduped = patch_catalogue_items(result.items);
+    let deduped = patch_catalogue_items(result.items, &state.corrections);
 
     // Write mod_max_rank into inventory_state_cache.json for every mod/arcane so it is
     // available at startup without requiring wfcd_items to be loaded first.
@@ -995,6 +1017,20 @@ mod catalogue_cap_tests {
 
     fn wfcd(path: &str, masterable: Option<bool>) -> WfcdItem {
         WfcdItem { unique_name: path.into(), masterable, ..Default::default() }
+    }
+
+    #[test]
+    fn a_masterable_table_row_the_catalogue_lacks_joins_it_once_with_its_name() {
+        const PLEXUS: &str = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
+        const NEGATOR: &str = "/Lotus/Types/Recipes/Components/VorBoltRemoverFakeItem";
+        const VOIDRIG: &str = "/Lotus/Powersuits/EntratiMech/NechroTech";
+        let row = |path: &str, name: &str, masterable| (path.to_string(), CorrectionEntry {
+            path: path.into(), name: Some(name.into()), category: Some("Railjack".into()), masterable, ..Default::default()
+        });
+        let corrections = [row(PLEXUS, "Plexus", Some(true)), row(NEGATOR, "Ascaris Negator", None), row(VOIDRIG, "Voidrig", Some(true))].into();
+        let items = with_table_only(vec![wfcd(VOIDRIG, Some(true))], &corrections);
+        let listed: Vec<_> = items.iter().map(|i| (i.unique_name.as_str(), i.name.as_str(), i.category.as_str(), i.masterable)).collect();
+        assert_eq!(listed, [(VOIDRIG, "", "", Some(true)), (PLEXUS, "Plexus", "Railjack", Some(true))]);
     }
 
     #[test]
