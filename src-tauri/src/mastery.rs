@@ -6,7 +6,7 @@ use crate::app_state::{AppState, CorrectionEntry};
 use crate::catalogue::fix_category;
 use crate::inventory_state::{inventory_path_aliases, load_inventory_state_cache, InventoryStateCache, CREDITS_PATH};
 use crate::mastery_nodes;
-use crate::mastery_progress::{MasteryPlan, PlayerProgress, Provenance, ProvenanceState};
+use crate::mastery_progress::{MasteryPlan, PlayerProgress, PurchaseComparison, Provenance, ProvenanceState};
 use crate::memory_scanner::BlobAffiliation;
 use crate::mastery_recipe::{blueprint_results, catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
 use crate::mastery_relics::{Relics, RelicRoute};
@@ -1130,7 +1130,7 @@ fn intrinsic_entry(entry: &mut PlanEntry, system: &mastery_rules::IntrinsicSyste
 /// later target sees the surplus. Returns the note naming what was bought,
 /// or `None` where nothing is priced and the preview stands.
 fn settle_with_purchase<'a>(o: &mut Opportunity, source: &MasterySource, rows: &'a Rows<'a>, ledger: &mut Ledger<'a>, observed: &Observed<'a>, plan: &MasteryPlan) -> Option<String> {
-    let full = plan.purchase_comparison == "full";
+    let full = plan.purchase_comparison == PurchaseComparison::Full;
     let mut preview = ledger.clone();
     settle(o, rows, &mut preview, observed);
     let purchase = o.purchase.clone();
@@ -3041,7 +3041,7 @@ mod tests {
     }
 
     fn plan(target: u32, selections: &[&str]) -> MasteryPlan {
-        MasteryPlan { target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: String::new() }
+        MasteryPlan { target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: PurchaseComparison::Cheapest }
     }
 
     fn entry_summary(evaluation: &PlanEvaluation) -> Vec<(&str, Option<Action>, Option<u32>, bool, Vec<String>)> {
@@ -3091,14 +3091,14 @@ mod tests {
             ("braton_prime_barrel", quote(Some(10), Some(NOW)))]);
         let overview = build_mastery_overview(&catalog_with_market(), &corrections(), &progress, &HashSet::new());
         for (set_price, comparison, route, price, second_purchase) in [
-            (5, "cheapest", Route::Set, 5, false), (25, "cheapest", Route::Parts, 20, true),
-            (25, "full", Route::Set, 25, false), (35, "full", Route::Parts, 30, false),
+            (5, PurchaseComparison::Cheapest, Route::Set, 5, false), (25, PurchaseComparison::Cheapest, Route::Parts, 20, true),
+            (25, PurchaseComparison::Full, Route::Set, 25, false), (35, PurchaseComparison::Full, Route::Parts, 30, false),
         ] {
             market.insert("braton_prime_set".into(), quote(Some(set_price), Some(NOW)));
             let observed = Observed { stock: &stock, tradeable: &tradeable, quotes: &market, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
             let mut selected = plan(31, &[BRATON_PRIME, DERA_VANDAL]);
             selected.view = "platinum".into();
-            selected.purchase_comparison = comparison.into();
+            selected.purchase_comparison = comparison;
             let evaluation = evaluate(&overview, Some(&observed), &selected);
             for entry in &evaluation.entries {
                 let craft = entry.opportunity.as_ref().and_then(|o| o.craft.as_ref()).expect("recipe target");
@@ -3107,7 +3107,7 @@ mod tests {
             assert_eq!(evaluation.entries[1].opportunity.as_ref().expect("later target").purchase.is_some(), second_purchase);
             let first = evaluation.entries[0].opportunity.as_ref().expect("first target");
             let purchase = first.purchase.as_ref().expect("purchased parts");
-            assert_eq!(if comparison == "full" { purchase.full_purchase } else { purchase.cheapest_finish }, Some(Cost { platinum: price, route }));
+            assert_eq!(if comparison == PurchaseComparison::Full { purchase.full_purchase } else { purchase.cheapest_finish }, Some(Cost { platinum: price, route }));
             assert_eq!(first.craft.as_ref().expect("craft").credits, Some(20_000));
             selected.view = "suggestions".into();
             assert!(evaluate(&overview, Some(&observed), &selected).entries[0].opportunity.as_ref().and_then(|o| o.craft.as_ref()).expect("craft").shortages().next().is_some());
