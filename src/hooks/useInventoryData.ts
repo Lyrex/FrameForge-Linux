@@ -128,6 +128,9 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   const [apiQuantities, setApiQuantities] = useState<QuantityMap>({});
   const [apiModCopies, setApiModCopies] = useState<ModCopy[]>([]);
   const [apiConsumedSuits, setApiConsumedSuits] = useState<string[]>([]);
+  const [apiMastery, setApiMastery] = useState<Record<string, number>>({});
+  const [apiShards, setApiShards] = useState<Record<string, Shard[]>>({});
+  const [apiMasteryRank, setApiMasteryRank] = useState<number | null>(null);
   const [wfConnected, setWfConnected] = useState(false);
 
   // ── Refs ────────────────────────────────────────────────────────────────────
@@ -289,8 +292,6 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   }, []);
 
   // ── Warframe API ───────────────────────────────────────────────────────────
-  // The memory scanner's values win, so every merge below lets the state
-  // already present override the API's values.
   const prevApiQtyRef = useRef<QuantityMap>({});
   const showApiInventory = (inv: ApiInventory) => {
     prevApiQtyRef.current = inv.quantities;
@@ -303,6 +304,9 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     setApiQuantities({});
     setApiModCopies([]);
     setApiConsumedSuits([]);
+    setApiMastery({});
+    setApiShards({});
+    setApiMasteryRank(null);
   };
   const applyApiInventory = (raw: unknown) => {
     const inv = parseCompanionInventory(raw);
@@ -323,23 +327,23 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     showApiInventory(stored);
     invoke(TAURI_COMMANDS.SAVE_API_INVENTORY, { inventory: stored }).catch(() => {});
 
-    if (inv.playerLevel != null) setMasteryRank(prev => prev ?? inv.playerLevel);
-    const shards = toShards(inv.shards);
-    if (Object.keys(shards).length > 0) setArchonShards(prev => ({ ...shards, ...prev }));
+    setApiMasteryRank(inv.playerLevel);
+    setApiShards(toShards(inv.shards));
     if (Object.keys(inv.xp).length > 0) {
       invoke<Record<string, number>>(TAURI_COMMANDS.SAVE_MASTERY_DATA, { xp: inv.xp })
-        .then(ranks => setMasteryData(prev => ({ ...ranks, ...prev })))
+        .then(setApiMastery)
         .catch(() => {});
     }
   };
-  // The API's list stays separate so turning the switch off or clearing the
-  // cache takes its warframes out again.
-  const subsumedWithApi = useMemo(
-    () => warframeApiEnabled && apiConsumedSuits.length > 0
-      ? new Set([...subsummedWarframes, ...apiConsumedSuits])
-      : subsummedWarframes,
-    [subsummedWarframes, warframeApiEnabled, apiConsumedSuits],
-  );
+  // The API's values live in their own state, so each poll replaces the last
+  // one and turning the switch off or clearing the cache takes them out.
+  const withApi = useMemo(() => warframeApiEnabled ? {
+    masteryData: { ...apiMastery, ...masteryData },
+    archonShards: { ...apiShards, ...archonShards },
+    subsummedWarframes: new Set([...subsummedWarframes, ...apiConsumedSuits]),
+    masteryRank: masteryRank ?? apiMasteryRank,
+  } : { masteryData, archonShards, subsummedWarframes, masteryRank },
+  [warframeApiEnabled, apiMastery, masteryData, apiShards, archonShards, subsummedWarframes, apiConsumedSuits, masteryRank, apiMasteryRank]);
 
   const applyApiInventoryRef = useRef(applyApiInventory);
   applyApiInventoryRef.current = applyApiInventory;
@@ -361,10 +365,14 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
       .catch(() => {});
 
     const poll = async () => {
-      try {
-        lastCreds = await invoke<WarframeCredentials>(TAURI_COMMANDS.SCAN_WARFRAME_CREDENTIALS);
-      } catch {
-        // The login response can leave memory while the session stays valid.
+      // Scanning reads most of the game's memory, so it runs only until a
+      // download succeeds.
+      if (!lastCreds) {
+        try {
+          lastCreds = await invoke<WarframeCredentials>(TAURI_COMMANDS.SCAN_WARFRAME_CREDENTIALS);
+        } catch {
+          // The login is not in memory during loading screens, so a miss is normal.
+        }
       }
       if (lastCreds && !cancelled) {
         const [accountId, nonce, steamId] = lastCreds;
@@ -391,12 +399,12 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     quantities,
     scannerMods,
     crafting,
-    masteryRank,
-    masteryData,
+    masteryRank: withApi.masteryRank,
+    masteryData: withApi.masteryData,
     ownedLevels,
     playerName,
-    subsummedWarframes: subsumedWithApi,
-    archonShards,
+    subsummedWarframes: withApi.subsummedWarframes,
+    archonShards: withApi.archonShards,
     formaData,
     inventoryReady,
     lastInventoryScanAt,
