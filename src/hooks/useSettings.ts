@@ -90,7 +90,8 @@ interface UseSettingsReturn {
   // Callbacks
   saveSettings: (patch: SettingsPatch) => Promise<void>;
   settingsLoaded: () => void;
-  settingsReloaded: (file: SettingsFile) => void;
+  settingsReloaded: (file: SettingsFile) => boolean;
+  settingsIdle: () => Promise<void>;
   loadSettings: () => Promise<SettingsFile | null>;
 }
 
@@ -373,6 +374,7 @@ export function useSettings(): UseSettingsReturn {
     saveSettings,
     settingsLoaded,
     settingsReloaded: persister.reloaded,
+    settingsIdle: persister.idle,
     loadSettings,
   };
 }

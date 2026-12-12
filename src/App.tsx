@@ -146,7 +146,7 @@ export default function App() {
     filterPresets, setFilterPresets,
     settingsLoadedRef, settingsRef,
     wfmInvisibleOnStartRef, wfmInvisibleOnCloseRef,
-    saveSettings, settingsLoaded, settingsReloaded, loadSettings,
+    saveSettings, settingsLoaded, settingsReloaded, settingsIdle, loadSettings,
   } = settings;
 
   const { tracked, favorites, modularWidth, modularSectionOrder, modularPopout, toggleTracked, toggleFavorite, applySettings: applyModularSettings, setTracked, setFavorites, setModularWidth, setModularSectionOrder, setModularPopout } = modular;
@@ -332,20 +332,18 @@ export default function App() {
   }, [loadSettings, settingsLoaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings, arbitrationAlerts.restoreFired]);
 
   useEffect(() => {
-    const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => {
-      invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS).then(json => {
-        if (!json) return;
-        try {
-          const updated = JSON.parse(json) as SettingsFile;
-          settingsReloaded(updated);
-          applyModularSettings(updated);
-          applyTimerSettings(updated);
-          applyArbitrationSettings(updated);
-        } catch {}
-      }).catch(() => {});
+    const reload = (): Promise<void> => settingsIdle().then(() => invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS)).then(json => {
+      if (!json) return;
+      let updated: SettingsFile;
+      try { updated = JSON.parse(json) as SettingsFile; } catch { return; }
+      if (!settingsReloaded(updated)) return reload();
+      applyModularSettings(updated);
+      applyTimerSettings(updated);
+      applyArbitrationSettings(updated);
     });
+    const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => { reload().catch(() => {}); });
     return () => { unlisten.then(fn => fn()); };
-  }, [settingsReloaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
+  }, [settingsIdle, settingsReloaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
 
   // ── Blob processing status ────────────────────────────────────────────────
   useEffect(() => {
@@ -385,7 +383,7 @@ export default function App() {
       unlistenMove.then(fn => fn());
       unlistenResize.then(fn => fn());
     };
-  }, []); // eslint-disable-line
+  }, []);
 
   // The launch check fires at most once, so opening the dialog here cannot nag:
   // dismissing it leaves only the header badge until the next launch or a

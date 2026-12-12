@@ -117,3 +117,40 @@ test("a failed save is retried on the next commit", async () => {
   await p.commit({ ...loaded, textScale: 2, tracked: ["t"] });
   assert.deepEqual(failing.sent, [{ textScale: 2 }, { textScale: 2, tracked: ["t"] }]);
 });
+
+function gatedInvoke() {
+  const sent: Snapshot[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const send = async (json: string) => {
+    sent.push(JSON.parse(json));
+    if (sent.length === 1) await gate;
+  };
+  return { sent, send, release: () => release() };
+}
+
+test("a reload is refused while a write is pending and accepted once idle", async () => {
+  const { send, release } = gatedInvoke();
+  const p = createSettingsPersister(send);
+  p.commit(loaded);
+  p.commit({ ...loaded, textScale: 2 });
+  assert.equal(p.reloaded({ ...loaded }), false);
+  release();
+  await p.idle();
+  assert.equal(p.reloaded({ ...loaded, textScale: 2 }), true);
+});
+
+test("the echo of an earlier write cannot vouch for a value changed back", async () => {
+  const { sent, send, release } = gatedInvoke();
+  const p = createSettingsPersister(send);
+  p.commit(loaded);
+  p.commit({ ...loaded, textScale: 2 });
+  await new Promise(resolve => setTimeout(resolve));
+  p.commit({ ...loaded, textScale: 3 });
+  p.reloaded({ ...loaded, textScale: 2 });
+  const done = p.commit({ ...loaded, textScale: 2 });
+  release();
+  await done;
+  await p.idle();
+  assert.deepEqual(sent.at(-1), { textScale: 2 });
+});

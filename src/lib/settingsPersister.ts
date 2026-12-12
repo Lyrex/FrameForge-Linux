@@ -15,6 +15,7 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
   let reloadedFile: Settings | null = null;
   let queued: Settings | null = null;
   let chain: Promise<void> = Promise.resolve();
+  let pending = 0;
 
   const save = (patch: Settings): Promise<void> => {
     if (baseline) baseline = { ...baseline, ...patch };
@@ -22,6 +23,7 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
     queued = { ...queued, ...patch };
     // One write in flight at a time, so a later value can never land first.
     if (startsFlush) {
+      pending++;
       chain = chain.then(() => {
         const sending = queued!;
         queued = null;
@@ -29,7 +31,7 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
           console.error("save_settings failed:", e);
           // Forget the keys so the next commit sends them again.
           if (baseline) for (const key of Object.keys(sending)) delete baseline[key];
-        });
+        }).finally(() => { pending--; });
       });
     }
     return chain;
@@ -58,9 +60,19 @@ export function createSettingsPersister(send: (json: string) => Promise<unknown>
       return Object.keys(patch).length ? save(patch) : chain;
     },
 
-    /** Call when another write to the file is applied to this window. */
-    reloaded(file: Settings) {
+    /**
+     * Call before applying a reloaded file. Returns false while a write is
+     * pending, because the file may predate that write and applying it would
+     * revert the value. The caller then waits for idle() and reloads.
+     */
+    reloaded(file: Settings): boolean {
+      if (pending) return false;
       reloadedFile = file;
+      return true;
+    },
+
+    async idle() {
+      while (pending) await chain;
     },
   };
 }
