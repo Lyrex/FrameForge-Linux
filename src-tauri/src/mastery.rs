@@ -8,7 +8,7 @@ use crate::inventory_state::{inventory_path_aliases, load_inventory_state_cache,
 use crate::mastery_nodes;
 use crate::mastery_progress::{MasteryPlan, PlayerProgress, PurchaseComparison, Provenance, ProvenanceState};
 use crate::memory_scanner::BlobAffiliation;
-use crate::mastery_recipe::{catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
+use crate::mastery_recipe::{catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement, FORMA};
 use crate::mastery_relics::{Relics, RelicRoute};
 use crate::mastery_rules::{self, Unobtainable};
 use crate::monitor::CraftingJob;
@@ -1294,7 +1294,11 @@ fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
     match o.action {
         Action::Level => if let Some(plan) = &o.craft {
             if plan.credits_short > 0 { note(Access::Blocked, Blocker::CreditsShort { short: plan.credits_short }); }
-            else if plan.shortages().next().is_some() { note(Access::Blocked, Blocker::FormaShort { short: plan.shortages().map(|r| r.short).sum() }); }
+            else if plan.shortages().next().is_some() {
+                // Once Forma's recipe expands, the shortages are its parts. The count shown is Forma not in stock.
+                let short = plan.requirements.iter().find(|r| r.unique_name == FORMA).map_or(0, |forma| forma.needed - forma.from_stock);
+                note(Access::Blocked, Blocker::FormaShort { short });
+            }
         },
         Action::Spend | Action::Complete | Action::Unlock => { debug_assert!(false, "settled when the row was built"); }
         Action::Claim => if o.build_completion_ms.is_some_and(|done| done > observed.now_ms) {
@@ -1514,7 +1518,7 @@ mod tests {
     use std::sync::LazyLock;
     use crate::mastery_progress::{PlayerProgress, Provenance, ProvenanceState};
     use crate::memory_scanner::{BlobAffiliation, BlobMission};
-    use crate::mastery_recipe::{IngredientState, Requirement, FORMA};
+    use crate::mastery_recipe::{IngredientState, Requirement};
     use crate::wfcd::{RecipeComponent, SyndicateOffer};
 
     const ORION: &str = "/Lotus/Powersuits/SiriusOrion/OrionSuit";
@@ -2488,6 +2492,28 @@ mod tests {
 
     fn forma_line(count: u32) -> Vec<RecipeComponent> {
         vec![RecipeComponent { unique_name: FORMA.into(), name: "Forma".into(), count, result_count: 1, components: vec![], credits: Some(0), reusable: false }]
+    }
+
+    #[test]
+    fn forma_short_counts_forma_when_its_recipe_expands() {
+        let part = |name: &str, path: &str| RecipeComponent { unique_name: path.into(), name: name.into(), count: 1, result_count: 1, components: vec![], credits: Some(35_000), reusable: false };
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [(FORMA.to_string(), vec![
+            part("Forma Blueprint", "/Lotus/Types/Recipes/Components/FormaBlueprint"),
+            part("Neurodes", "/Lotus/Types/Items/MiscItems/Neurode"),
+            part("Morphics", "/Lotus/Types/Items/MiscItems/Morphic"),
+            part("Orokin Cell", "/Lotus/Types/Items/MiscItems/OrokinCell"),
+            part("Polymer Bundle", "/Lotus/Types/Items/MiscItems/PolymerBundle"),
+        ])].into();
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![12, 24])].into();
+        let forma: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![3, 0])].into();
+        let offers = HashMap::new();
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 288_000)]);
+        let gear = Observed { owned_forma: &forma, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(), &gear);
+        let kuva = overview.opportunities.iter().find(|o| o.source.unique_name == KUVA).expect("row");
+        assert!(kuva.craft.as_ref().expect("plan").shortages().count() > 1, "the fixture expands Forma's recipe");
+        assert_eq!(kuva.blockers, [Blocker::FormaShort { short: 2 }]);
     }
 
     #[test]
