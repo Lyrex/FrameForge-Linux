@@ -63,6 +63,14 @@ pub fn factory_reset_marker() -> PathBuf {
     }
 }
 
+/// Made absolute because Tauri resolves a relative directory override against
+/// the binary's directory, while `FRAMEFORGE_ROOT` is relative to the cwd.
+pub fn webview_dir(root: &Path) -> PathBuf {
+    std::path::absolute(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .join("webview")
+}
+
 /// Fails if a root has already been chosen, which is why tests share one.
 #[cfg(test)]
 pub fn set_root_override(root: PathBuf) -> Result<(), PathBuf> {
@@ -347,6 +355,19 @@ mod tests {
         fs::create_dir(&tag).unwrap();
         touch_cache_tag(&cache);
         assert!(tag.is_dir());
+    }
+
+    #[test]
+    fn webview_dir_is_absolute_under_the_root() {
+        assert_eq!(
+            webview_dir(Path::new("/srv/ff")),
+            PathBuf::from("/srv/ff/webview")
+        );
+        let relative = webview_dir(Path::new("tmp/ff"));
+        assert_eq!(
+            relative,
+            std::env::current_dir().unwrap().join("tmp/ff/webview")
+        );
     }
 
     #[test]
