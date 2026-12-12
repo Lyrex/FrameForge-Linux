@@ -240,6 +240,14 @@ const SYNDICATES: &[Syndicate] = &[
     Syndicate { name: "The Hex", tag: "HexSyndicate", ranks: &["Leftovers", "Fresh Slice", "2-For-1", "Hot & Fresh", "Pizza Party"] },
 ];
 
+/// Vendors that sell for a currency (Ergo Glast for Holokeys, Acrithis for
+/// Pathos Clamps) and have no standing or rank to gate a purchase.
+const CURRENCY_VENDORS: &[&str] = &["Ergo Glast", "Acrithis"];
+
+pub(crate) fn is_currency_vendor(name: &str) -> bool {
+    CURRENCY_VENDORS.contains(&name)
+}
+
 pub(crate) fn syndicate(name: &str) -> Option<&'static Syndicate> {
     SYNDICATES.iter().find(|s| s.name == name)
 }
