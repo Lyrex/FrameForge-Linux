@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use crate::app_state::AppState;
 use crate::inventory_state::{load_inventory_state_cache, InventoryStateCache, CREDITS_PATH};
-use crate::mastery_rules::DEFAULT_RANK_CAP;
+use crate::mastery_rules;
 use crate::monitor::CraftingJob;
 use crate::wfcd::{RecipeComponent, WfcdItem};
 use tauri::Manager;
@@ -326,19 +326,18 @@ pub(crate) fn forma_ingredient(count: u32, recipes: &HashMap<String, Vec<RecipeC
 /// only one. The Foundry grid reads that so a card agrees with its modal,
 /// which plans the item alone.
 pub(crate) fn plan_targets(inventory: &InventoryStateCache, recipes: &HashMap<String, Vec<RecipeComponent>>, targets: &[String], standalone: bool) -> Vec<CraftPlan> {
-    let (stock, owned, ranks) = (inventory.stackable_quantities(), inventory.owned_copies(), inventory.mastery_data());
-    let (mut ledger, _) = Ledger::new(&stock, &owned, &mastered_by_rank(&ranks), &HashMap::new());
+    let (stock, owned) = (inventory.stackable_quantities(), inventory.owned_copies());
+    let (mut ledger, _) = Ledger::new(&stock, &owned, &mastered_by_rank(inventory), &HashMap::new());
     targets.iter().map(|target| {
         let recipe: &[RecipeComponent] = recipes.get(target).map_or(&[], Vec::as_slice);
         if standalone { ledger.clone().plan(target, recipe) } else { ledger.plan(target, recipe) }
     }).collect()
 }
 
-/// The inventory cache carries ranks but no rank caps, so a rank-40 weapon
-/// at 30 passes as mastered here. The mastery views know the caps and judge
-/// their own plans.
-fn mastered_by_rank(ranks: &HashMap<String, u32>) -> HashSet<&str> {
-    ranks.iter().filter(|(_, &rank)| rank >= DEFAULT_RANK_CAP).map(|(path, _)| path.as_str()).collect()
+fn mastered_by_rank(inventory: &InventoryStateCache) -> HashSet<&str> {
+    inventory.items.iter()
+        .filter(|(path, item)| item.mastery_rank >= mastery_rules::rank_cap(None, path, item.max_level_cap))
+        .map(|(path, _)| path.as_str()).collect()
 }
 
 #[tauri::command]
@@ -701,6 +700,19 @@ mod tests {
         assert_eq!(short(&frost), [(CELL, 1)]);
 
         assert!(plan_targets(&inventory, &recipes, &["/Lotus/Types/Unknown".into()], false)[0].requirements.is_empty());
+    }
+
+    #[test]
+    fn a_rank_40_ingredient_is_mastered_only_at_40() {
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [(TARGET.to_string(), vec![blueprint(TARGET_BP, None, false), leaf(KUVA, 1)])].into();
+        let plan_at = |rank| {
+            let mut inventory = InventoryStateCache::default();
+            inventory.items.insert(TARGET_BP.into(), CachedItem { unique_name: TARGET_BP.into(), amount: 1, category: "Blueprints".into(), ..Default::default() });
+            inventory.items.insert(KUVA.into(), CachedItem { unique_name: KUVA.into(), amount: 1, category: "Primary".into(), mastery_rank: rank, max_level_cap: Some(40), ..Default::default() });
+            plan_targets(&inventory, &recipes, &[TARGET.into()], false).remove(0)
+        };
+        assert_eq!(line(&plan_at(30), KUVA).state, IngredientState::MasterFirst);
+        assert_eq!(line(&plan_at(40), KUVA).state, IngredientState::Missing);
     }
 
     #[test]
