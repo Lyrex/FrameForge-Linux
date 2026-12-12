@@ -433,6 +433,32 @@ pub fn dump_inventory_regions(max_hits: usize) -> Vec<String> {
     results
 }
 
+/// Replaces every run of six or more hex characters holding a digit, which
+/// covers the accountId, the nonce and the steamId, so the probe's output
+/// can be shown or shared without handing out a working session.
+fn mask_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        if run.len() >= 6 && run.bytes().any(|b| b.is_ascii_digit()) {
+            out.push_str("***");
+        } else {
+            out.push_str(run);
+        }
+        run.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_hexdigit() {
+            run.push(c);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 pub fn scan_api_url_strings() -> Result<Vec<String>, String> {
     const NEEDLES: &[&[u8]] = &[
         b"/API/PHP/",
@@ -457,7 +483,7 @@ pub fn scan_api_url_strings() -> Result<Vec<String>, String> {
                     .iter()
                     .map(|&byte| if (0x20..0x7f).contains(&byte) { byte as char } else { ' ' })
                     .collect();
-                let trimmed = context.split_whitespace().collect::<Vec<_>>().join(" ");
+                let trimmed = mask_tokens(&context.split_whitespace().collect::<Vec<_>>().join(" "));
                 // Near-identical strings appear in thousands of copies, so the
                 // first 30 characters act as the deduplication key.
                 let key = &trimmed[..trimmed.len().min(30)];
@@ -643,6 +669,16 @@ mod tests {
                 "76561198000000000".to_string(),
             ))
         );
+    }
+
+    #[test]
+    fn mask_tokens_hides_session_values_and_keeps_the_shape() {
+        assert_eq!(
+            mask_tokens("accountId=594144e63ade7f2f2091c48e&nonce=123456789&ct=STM"),
+            "accountId=***&nonce=***&ct=STM"
+        );
+        assert_eq!(mask_tokens(r#"{"id":"594144e63ade7f2f2091c48e","Nonce":123456789}"#), r#"{"id":"***","Nonce":***}"#);
+        assert_eq!(mask_tokens("https://api.warframe.com/api/inventory.php"), "https://api.warframe.com/api/inventory.php");
     }
 
     /// The probe answers without walking memory, so what matters is that each

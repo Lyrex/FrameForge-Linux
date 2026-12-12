@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mark } from "../startupMark";
@@ -127,6 +127,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   const [companions, setCompanions] = useState<ResolvedCompanion[]>([]);
   const [apiQuantities, setApiQuantities] = useState<QuantityMap>({});
   const [apiModCopies, setApiModCopies] = useState<ModCopy[]>([]);
+  const [apiConsumedSuits, setApiConsumedSuits] = useState<string[]>([]);
   const [wfConnected, setWfConnected] = useState(false);
 
   // ── Refs ────────────────────────────────────────────────────────────────────
@@ -295,14 +296,13 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     prevApiQtyRef.current = inv.quantities;
     setApiQuantities(inv.quantities);
     setApiModCopies(inv.modCopies);
-    if (inv.consumedSuits.length > 0) {
-      setSubsummedWarframes(prev => new Set([...prev, ...inv.consumedSuits]));
-    }
+    setApiConsumedSuits(inv.consumedSuits);
   };
   const clearApiInventory = () => {
     prevApiQtyRef.current = {};
     setApiQuantities({});
     setApiModCopies([]);
+    setApiConsumedSuits([]);
   };
   const applyApiInventory = (raw: unknown) => {
     const inv = parseCompanionInventory(raw);
@@ -326,24 +326,21 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     if (inv.playerLevel != null) setMasteryRank(prev => prev ?? inv.playerLevel);
     const shards = toShards(inv.shards);
     if (Object.keys(shards).length > 0) setArchonShards(prev => ({ ...shards, ...prev }));
-    if (inv.pendingRecipes.length > 0) {
-      setCrafting(prev => {
-        const merged = [...prev];
-        for (const r of inv.pendingRecipes) {
-          if (merged.some(c => c.unique_name === r.unique_name)) continue;
-          const name = catalogRef.current.find(i => i.unique_name === r.unique_name)?.name
-            ?? r.unique_name.split("/").pop() ?? r.unique_name;
-          merged.push({ ...r, item_name: name });
-        }
-        return merged;
-      });
-    }
     if (Object.keys(inv.xp).length > 0) {
       invoke<Record<string, number>>(TAURI_COMMANDS.SAVE_MASTERY_DATA, { xp: inv.xp })
         .then(ranks => setMasteryData(prev => ({ ...ranks, ...prev })))
         .catch(() => {});
     }
   };
+  // The API's list stays separate so turning the switch off or clearing the
+  // cache takes its warframes out again.
+  const subsumedWithApi = useMemo(
+    () => warframeApiEnabled && apiConsumedSuits.length > 0
+      ? new Set([...subsummedWarframes, ...apiConsumedSuits])
+      : subsummedWarframes,
+    [subsummedWarframes, warframeApiEnabled, apiConsumedSuits],
+  );
+
   const applyApiInventoryRef = useRef(applyApiInventory);
   applyApiInventoryRef.current = applyApiInventory;
   const showApiInventoryRef = useRef(showApiInventory);
@@ -398,7 +395,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     masteryData,
     ownedLevels,
     playerName,
-    subsummedWarframes,
+    subsummedWarframes: subsumedWithApi,
     archonShards,
     formaData,
     inventoryReady,

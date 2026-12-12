@@ -10,7 +10,6 @@ export interface CompanionInventory {
   xp: Record<string, number>;
   shards: Record<string, RawArchonShard[]>;
   consumedSuits: string[];
-  pendingRecipes: { unique_name: string; completion_ms: number }[];
   playerLevel: number | null;
 }
 
@@ -132,12 +131,8 @@ export function parseCompanionInventory(raw: unknown): CompanionInventory {
     .map(e => (typeof e === "string" ? e : e?.s ?? e?.ItemType ?? ""))
     .filter(Boolean);
 
-  const pendingRecipes = list(data.PendingRecipes)
-    .filter(r => r.ItemType)
-    .map(r => ({ unique_name: r.ItemType as string, completion_ms: Number(r.CompletionDate?.$date?.$numberLong ?? 0) }));
-
   return {
-    quantities, modCopies, rivens, xp, shards, consumedSuits, pendingRecipes,
+    quantities, modCopies, rivens, xp, shards, consumedSuits,
     playerLevel: typeof data.PlayerLevel === "number" ? data.PlayerLevel : null,
   };
 }

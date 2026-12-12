@@ -40,7 +40,6 @@ const payload = {
   PremiumCreditsFree: 20,
   PlayerLevel: 25,
   InfestedFoundry: { ConsumedSuits: [{ s: "/Lotus/Powersuits/Ember/Ember" }, "/Lotus/Powersuits/Volt/Volt"] },
-  PendingRecipes: [{ ItemType: "/Lotus/Types/Recipes/WarframeRecipes/MagBlueprint", CompletionDate: { $date: { $numberLong: "1700000000000" } } }],
 };
 
 test("counts owned items, resources, recipes and currency", () => {
@@ -87,11 +86,10 @@ test("keeps the highest XP seen per item across owned arrays and XPInfo", () => 
   assert.equal(inv.xp["/Lotus/Weapons/Tenno/Pistol/Lato"], 450_000);
 });
 
-test("reads shards, subsumed warframes and pending recipes", () => {
+test("reads shards and subsumed warframes", () => {
   const inv = parseCompanionInventory(payload);
   assert.deepEqual(inv.shards[MAG], [{ color: "ACC_RED", upgrade_type: "/Lotus/Upgrades/Invigorations/ArchonCrystalUpgrades/ArchonCrystalUpgradeWarframeMeleeCritDamage" }]);
   assert.deepEqual(inv.consumedSuits, ["/Lotus/Powersuits/Ember/Ember", "/Lotus/Powersuits/Volt/Volt"]);
-  assert.deepEqual(inv.pendingRecipes, [{ unique_name: "/Lotus/Types/Recipes/WarframeRecipes/MagBlueprint", completion_ms: 1_700_000_000_000 }]);
 });
 
 test("tolerates a payload missing every section", () => {

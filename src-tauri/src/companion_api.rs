@@ -29,7 +29,8 @@ pub(crate) async fn scan_warframe_credentials(state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
-pub(crate) async fn scan_warframe_api_urls() -> Result<Vec<String>, String> {
+pub(crate) async fn scan_warframe_api_urls(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    require_enabled(&state)?;
     tauri::async_runtime::spawn_blocking(memory_scanner_linux::scan_api_url_strings)
         .await
         .map_err(|e| e.to_string())?
@@ -58,45 +59,45 @@ fn fetch_inventory_sync(
     // ureq's `read_to_string` refuses bodies over 10 MB by default, and a large
     // account's inventory can come close to that.
     const MAX_BODY: u64 = 64 * 1024 * 1024;
-    let endpoints = [
-        "https://api.warframe.com/api/inventory.php",
-        "https://api.warframe.com/api/profile.php",
-    ];
+    const URL: &str = "https://api.warframe.com/api/inventory.php";
     let mut body = format!("accountId={account_id}&nonce={nonce}&ct=STM");
     if !steam_id.is_empty() {
         body.push_str(&format!("&steamId={steam_id}"));
     }
     body.push_str("&SteamOnly=1");
 
-    let mut last_err = String::new();
-    for url in endpoints {
-        let result = ureq::post(url)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("User-Agent", "Mozilla/5.0")
-            .header("Accept", "application/json")
-            .config()
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(60)))
-            .build()
-            .send(&body);
-        let mut resp = match result {
-            Ok(resp) => resp,
-            Err(e) => { last_err = format!("Request to {url} failed: {e}"); continue; }
-        };
-        let status = resp.status();
-        let text = resp.body_mut().with_config().limit(MAX_BODY).read_to_string().unwrap_or_default();
-        if let Some(dir) = &log_dir {
-            let endpoint = url.rsplit('/').next().unwrap_or("response");
-            let ts = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S");
-            let _ = std::fs::write(dir.join(format!("{ts}_{endpoint}.json")), &text);
-        }
-        if status == 200 {
-            return serde_json::from_str(&text)
-                .map_err(|e| format!("Parse failed: {e} — body: {}", truncate(&text, 200)));
-        }
-        last_err = format!("HTTP {status} from {url}: {}", truncate(&text, 100));
+    let mut resp = ureq::post(URL)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("User-Agent", "Mozilla/5.0")
+        .header("Accept", "application/json")
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .send(&body)
+        .map_err(|e| format!("Request to {URL} failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.body_mut().with_config().limit(MAX_BODY).read_to_string().unwrap_or_default();
+    if let Some(dir) = &log_dir {
+        let ts = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S");
+        let _ = std::fs::write(dir.join(format!("{ts}_inventory.php.json")), &text);
     }
-    Err(last_err)
+    if status != 200 {
+        return Err(format!("HTTP {status} from {URL}: {}", truncate(&text, 100)));
+    }
+    parse_inventory_body(&text)
+}
+
+/// Every account owns at least one warframe, so a body without `Suits` is an
+/// error object or a different endpoint's answer. Treating it as an inventory
+/// would wipe the saved one.
+fn parse_inventory_body(text: &str) -> Result<serde_json::Value, String> {
+    let json: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| format!("Parse failed: {e} — body: {}", truncate(text, 200)))?;
+    if !json.get("Suits").is_some_and(serde_json::Value::is_array) {
+        return Err(format!("Response is not an inventory: {}", truncate(text, 200)));
+    }
+    Ok(json)
 }
 
 /// Returns the ranks so the UI shows the same numbers the Mastery tab stores.
@@ -196,4 +197,17 @@ pub(crate) fn log_api_changes(state: State<'_, AppState>, changes: Vec<ApiChange
         let _ = writeln!(f, "[{}] Warframe API  | {} | {} → {}", ts, c.item_name, c.old_qty, c.new_qty);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_inventory_body;
+
+    #[test]
+    fn inventory_body_needs_the_suits_array() {
+        assert!(parse_inventory_body(r#"{"Suits":[]}"#).is_ok());
+        assert!(parse_inventory_body(r#"{"Results":[{"DisplayName":"Tenno"}]}"#).is_err(), "profile JSON is not an inventory");
+        assert!(parse_inventory_body(r#"{"error":"nonce expired"}"#).is_err());
+        assert!(parse_inventory_body("").is_err());
+    }
 }

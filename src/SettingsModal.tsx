@@ -1052,12 +1052,12 @@ export default function SettingsModal(props: SettingsModalProps) {
                     >{probeSize > 0 ? "Clear (" + formatBytes(probeSize) + ")" : "Clear"}</SecondaryButton>
 
                     {/* API URL Probe */}
-                    <div className={ROW_INFO_CLASS}>
+                    <div className={ROW_INFO_CLASS + disabledClass(!warframeApiEnabled, true)}>
                       <span className={ROW_LABEL_CLASS}>API URL Probe</span>
                       <span className={ROW_DESC_CLASS}>Lists the API endpoints and parameters found in Warframe's memory.</span>
                     </div>
                     <div />{/* Go To Folder placeholder */}
-                    <SecondaryButton disabled={apiUrlScanning} onClick={() => {
+                    <SecondaryButton className={disabledClass(!warframeApiEnabled, true)} disabled={apiUrlScanning} onClick={() => {
                       setApiUrlScanning(true);
                       invoke<string[]>(TAURI_COMMANDS.SCAN_WARFRAME_API_URLS)
                         .then(found => alert(found.length > 0 ? found.join("\n") : "No API strings found."))
