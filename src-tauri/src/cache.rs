@@ -341,6 +341,13 @@ pub const BULK_JSON_BYTES: u64 = 64 * 1024 * 1024;
 
 /// GET `url`, asking the server to skip the body when `etag` still matches.
 pub fn get_conditional(url: &str, etag: Option<&str>) -> Result<Fetched<String>, String> {
+    match get_conditional_bytes(url, etag)? {
+        Fetched::NotModified => Ok(Fetched::NotModified),
+        Fetched::New(body, etag) => Ok(Fetched::New(String::from_utf8(body).map_err(|e| e.to_string())?, etag)),
+    }
+}
+
+pub fn get_conditional_bytes(url: &str, etag: Option<&str>) -> Result<Fetched<Vec<u8>>, String> {
     let mut req = ureq::get(url)
         .header(
             "User-Agent",
@@ -386,7 +393,6 @@ pub fn get_conditional(url: &str, etag: Option<&str>) -> Result<Fetched<String>,
                     "{url}: response body exceeds {MAX_BODY_BYTES} bytes"
                 ));
             }
-            let body = String::from_utf8(body).map_err(|e| e.to_string())?;
             Ok(Fetched::New(body, etag))
         }
         Err(e) => Err(e.to_string()),

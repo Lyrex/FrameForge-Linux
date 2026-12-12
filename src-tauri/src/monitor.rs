@@ -152,6 +152,7 @@ pub(crate) struct MonitorCatalog {
 
 pub(crate) fn build_monitor_catalog(
     wfcd_items: &[crate::wfcd::WfcdItem],
+    extra_names: &HashMap<String, String>,
     corrections: &HashMap<String, crate::app_state::CorrectionEntry>,
     relic_drops: &HashMap<String, Vec<String>>,
     recipes: &HashMap<String, Vec<crate::wfcd::RecipeComponent>>,
@@ -188,6 +189,9 @@ pub(crate) fn build_monitor_catalog(
         if let Some(name) = path_to_name.get(*primary).cloned() {
             path_to_name.insert(alt.to_string(), name);
         }
+    }
+    for (path, name) in extra_names {
+        path_to_name.entry(path.clone()).or_insert_with(|| name.clone());
     }
     let path_to_ducat: HashMap<String, u32> = wfcd_items.iter()
         .filter_map(|i| i.ducats.map(|d| (i.unique_name.clone(), d)))
@@ -432,7 +436,7 @@ mod crafting_tests {
             components: vec![], credits: Some(35_000), reusable: false,
         };
         let recipes = [(FORMA.to_string(), vec![blueprint])].into();
-        let catalog = build_monitor_catalog(&[], &HashMap::new(), &HashMap::new(), &recipes);
+        let catalog = build_monitor_catalog(&[], &HashMap::new(), &HashMap::new(), &HashMap::new(), &recipes);
         let jobs = build_crafting_jobs(&[(FORMA_BP.into(), 5), (UNKNOWN_BP.into(), 6)], &catalog);
         let results: Vec<_> = jobs.iter().map(|j| (j.unique_name.as_str(), j.result.as_str())).collect();
         assert_eq!(results, [(FORMA_BP, FORMA), (UNKNOWN_BP, UNKNOWN_BP)]);

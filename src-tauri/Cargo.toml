@@ -36,6 +36,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2.7.3"
 tauri-plugin-updater = "2.12"
+lzma-rs = "0.3.0"
 
 # Opt-level 1 keeps scans and OCR usable in dev. From opt-level 1 up, rustc
 # also runs ThinLTO across a crate's own codegen units, so a one-line edit sends

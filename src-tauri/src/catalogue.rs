@@ -765,6 +765,7 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(patch_drop_locations(result.drop_locations));
     *state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_rewards;
     *state.blueprint_to_result.lock().unwrap_or_else(|e| e.into_inner()) = result.blueprint_names;
+    *state.extra_names.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.extra_names);
     if !result.weapon_dispositions.is_empty() {
         *state.weapon_dispositions.lock().unwrap_or_else(|e| e.into_inner()) = result.weapon_dispositions;
     }
