@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 use app_state::{load_corrections, AppState};
-use catalogue::{CATALOGUE_CACHE, patch_catalogue_items};
+use catalogue::{CATALOGUE_CACHE, patch_catalogue_items, patch_drop_locations};
 use inventory_state::load_inventory_state_cache;
 use pricing::{BulkPrices, BULK_PRICES_CACHE};
 use relic_pick::park_overlay_offscreen;
@@ -249,7 +249,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             patch_catalogue_items(c.items),
             c.recipes,
             c.relic_drops,
-            c.drop_locations,
+            patch_drop_locations(c.drop_locations),
             c.relic_rewards,
             c.blueprint_names,
             c.syndicate_catalog,

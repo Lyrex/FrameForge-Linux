@@ -70,7 +70,6 @@ function Placeholder({ path, entry, overview }: { path: string; entry: PlanEntry
           <span className={MST_OPP_NAME}>{name}</span>
           {source && <span className={MST_MR}>{source.category}</span>}
         </div>
-        {entry && entry.notes.length > 0 && <div className={MST_OPP_BLOCKERS}>{entry.notes.join(" · ")}</div>}
         {!entry && <div className={MST_OPP_DETAIL}>Evaluating…</div>}
       </div>
       {entry?.completed && <span className={pillClass("done")}>Completed</span>}
@@ -228,7 +227,7 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
                 <div key={`${path}#${i}`} className={MST_PLAN_ROW}>
                   <span className={MST_PLAN_INDEX}>{i + 1}</span>
                   {o ? (
-                    <OpportunityRow opportunity={o} notes={entry?.notes} clockFormat={clockFormat} onOpen={() => setOpened({ opportunity: o, notes: entry?.notes })}
+                    <OpportunityRow opportunity={o} clockFormat={clockFormat} onOpen={() => setOpened({ opportunity: o, notes: entry?.notes })}
                       levelFirst={o.action === "level" && entries?.slice(i + 1).some(e => e.opportunity?.craft?.level_first?.some(step => step.unique_name === path))}>
                       {controlsFor}
                     </OpportunityRow>
