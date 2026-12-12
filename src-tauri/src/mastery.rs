@@ -2730,7 +2730,7 @@ mod tests {
     const BRATON_PRIME_BP: &str = "/Lotus/Types/Recipes/Weapons/BratonPrimeBlueprint";
     const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
     const RECEIVER: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiverComponent";
-    const RECEIVER_BP: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiver";
+    const RECEIVER_BP: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiverBlueprint";
     const PRISMA_GORGON: &str = "/Lotus/Weapons/Grineer/LongGuns/VoidTraderGorgon/VTGorgon";
     const DERA_VANDAL: &str = "/Lotus/Weapons/ClanTech/Energy/DeraVandal";
     const DERA_VANDAL_BP: &str = "/Lotus/Types/Recipes/Weapons/DeraVandalBlueprint";
@@ -2798,6 +2798,8 @@ mod tests {
         };
 
         let overview = with_market(&market);
+        let craft = overview.opportunities.iter().find(|o| o.source.unique_name == BRATON_PRIME).and_then(|o| o.craft.as_ref()).expect("craft");
+        assert_eq!(craft.credits, Some(20_000), "the receiver blueprint's nested cost counts");
         let braton = purchase_of(&overview, BRATON_PRIME);
         assert_eq!(braton.parts.iter().map(|p| (p.listing.slug.as_str(), p.needed, p.short, p.listing.price, p.listing.fetched_at)).collect::<Vec<_>>(), [
             ("braton_prime_blueprint", 1, 1, Some(25), Some(NOW - 60)),
@@ -3074,16 +3076,14 @@ mod tests {
 
     #[test]
     fn platinum_plan_credits_set_surplus_before_expanding_later_targets() {
-        const RECEIVER_BLUEPRINT: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiverBlueprint";
         let (owned, levels, offers) = (HashMap::new(), HashMap::new(), HashMap::new());
-        let (braton, mut components) = braton_prime_recipe();
-        components[2].components[0].unique_name = RECEIVER_BLUEPRINT.into();
+        let (braton, components) = braton_prime_recipe();
         let barrel = components[1].clone();
         let recipes: HashMap<String, Vec<RecipeComponent>> = [(braton, components), (DERA_VANDAL.into(), vec![barrel])].into();
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
         let stock: HashMap<String, i64> = [(BARREL, 1), (FERRITE, 100), (CREDITS_PATH, 50_000)]
             .into_iter().map(|(p, n)| (p.into(), n)).collect();
-        let tradeable: HashSet<String> = [BRATON_PRIME_BP, BARREL, RECEIVER_BLUEPRINT].into_iter().map(String::from).collect();
+        let tradeable: HashSet<String> = [BRATON_PRIME_BP, BARREL, RECEIVER_BP].into_iter().map(String::from).collect();
         let mut market = quotes(&[("braton_prime_blueprint", quote(Some(10), Some(NOW))),
             ("braton_prime_receiver_blueprint", quote(Some(10), Some(NOW))),
             ("braton_prime_barrel", quote(Some(10), Some(NOW)))]);
