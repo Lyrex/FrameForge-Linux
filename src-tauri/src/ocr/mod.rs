@@ -218,9 +218,9 @@ const BAR_BAND_Y_HI_FRAC: f32 = 0.97;
 // row to the outline (7 rows at 4K, 3 at 1080p).
 const BAR_OUTLINE_FRAC: f32 = 0.0038;
 
-// How much brighter the band must be than its outline. The labelled corpus
-// counts right from 6 to 16; above that the dim outer end of a bronze bar
-// drops out.
+// How much brighter the band must be than its outline. Every value tried from
+// 6 to 16 counts the labelled corpus right. From 18 up, the dim outer end of a
+// bronze bar starts to drop out.
 const BAR_CONTRAST: i32 = 12;
 
 fn lum_at(pixels: &[u8], pix_w: u32, x: u32, y: u32) -> i32 {
@@ -290,8 +290,8 @@ fn probe_card_count(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<usize> {
         let center = hardcoded_card_centers(n)[0];
         let lo = ((center - HALF_WIDTH) * pix_w as f32).max(0.0) as usize;
         let hi = (((center + HALF_WIDTH) * pix_w as f32) as usize).min(mask.len());
-        // 60%: the diamond breaks the bar at the slot centre, and the next
-        // layout's outer slot overlaps this window by under half.
+        // Requiring 60% of the window allows for the diamond's break at the
+        // slot centre, and the next layout's outer slot covers less than half.
         lo < hi && mask[lo..hi].iter().filter(|&&lit| lit).count() * 10 >= (hi - lo) * 6
     })
 }
@@ -1667,10 +1667,11 @@ mod corpus_tests {
         let (centers, bar_y) = bars.unwrap_or_else(|| panic!("no bars: {diag}"));
         // Card centres measured on the frame.
         assert_eq!(centers.len(), 2, "{diag}");
+        assert_eq!(probe_card_count(&bgra, width, cap_h), Some(2));
         for (got, want) in centers.iter().zip([0.435, 0.56]) {
             assert!((got - want).abs() < 0.02, "{diag}");
         }
-        // The bar's coloured band is rows 951–960 of the 1728-row capture. The
+        // The bar's coloured band is rows 951 to 960 of the 1728-row capture. The
         // card frame's bottom edge at 0.533 is a bright line of its own and
         // must not be taken for the bar.
         assert!((bar_y - 0.553).abs() < 0.005, "{diag}");
