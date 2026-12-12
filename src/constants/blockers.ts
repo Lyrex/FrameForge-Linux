@@ -21,5 +21,7 @@ export function blockerText(blocker: Blocker): string {
     case "baro_away": return "Baro away";
     case "baro_not_stocking": return "Not in Baro's stock";
     case "baro_visit_unknown": return "Baro's schedule unknown";
+    case "no_invasion_offering": return "No invasion offers it";
+    case "invasion_unknown": return "Invasions unknown";
   }
 }

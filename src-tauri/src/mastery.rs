@@ -180,6 +180,8 @@ pub(crate) enum RouteKind {
     /// does for the starter weapons.
     MarketCredits { credits: u32, #[serde(default)] blueprint: bool },
     Baro,
+    /// Vandal and Wraith weapons whose blueprint and parts are invasion rewards.
+    Invasion,
     Nightwave,
     Quest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,15 +194,15 @@ impl RouteKind {
     /// A route of this kind hands over the item's own blueprint, and the
     /// parts still have to drop unless a research lab lists them.
     fn supplies_blueprint(&self) -> bool {
-        matches!(self, Self::MarketCredits { .. } | Self::Research { .. } | Self::Baro | Self::Nightwave | Self::Quest { .. })
+        matches!(self, Self::MarketCredits { .. } | Self::Research { .. } | Self::Baro | Self::Invasion | Self::Nightwave | Self::Quest { .. })
     }
 
-    /// Baro and the Nightwave cred store sell the parts as well as the
-    /// blueprint, so whatever no drop table locates comes from them.
+    /// Baro, invasions and the Nightwave cred store supply the parts as well
+    /// as the blueprint, so whatever no drop table locates comes from them.
     /// TODO: the cred store rotates its stock, so a Nightwave row reads
     /// Available unchecked until the worldstate's offerings are read.
     fn supplies_parts(&self) -> bool {
-        matches!(self, Self::Baro | Self::Nightwave)
+        matches!(self, Self::Baro | Self::Invasion | Self::Nightwave)
     }
 }
 
@@ -245,6 +247,8 @@ pub(crate) enum Blocker {
     BaroAway,
     BaroNotStocking,
     BaroVisitUnknown,
+    NoInvasionOffering,
+    InvasionUnknown,
 }
 
 #[derive(serde::Serialize, Clone, PartialEq, Eq, Debug)]
@@ -380,6 +384,8 @@ pub(crate) struct Opportunity {
     pub(crate) spend: Option<Spend>,
     /// Present on a row that comes from Baro, once a worldstate is in hand.
     pub(crate) baro: Option<Baro>,
+    /// Names the first thing the row is short of that an active invasion rewards.
+    pub(crate) invasion: Option<String>,
     pub(crate) access: Access,
     pub(crate) blockers: Vec<Blocker>,
     /// A source that is neither owned nor building carries its plan whenever
@@ -399,7 +405,7 @@ impl Opportunity {
     fn new(source: MasterySource, stage: Stage, action: Action) -> Self {
         Self {
             source, stage, action, owned: false, owned_level: None, forma: None, build_completion_ms: None, vendors: vec![],
-            spend: None, baro: None, access: Access::Available, blockers: vec![], craft: None, relic: None, drop: None, purchase: None,
+            spend: None, baro: None, invasion: None, access: Access::Available, blockers: vec![], craft: None, relic: None, drop: None, purchase: None,
         }
     }
 }
@@ -439,6 +445,8 @@ pub(crate) struct Observed<'a> {
     pub(crate) quotes: &'a HashMap<String, PriceQuote>,
     /// `None` until the first worldstate fetch.
     pub(crate) trader: Option<&'a VoidTrader>,
+    /// Every item the active invasions reward; `None` until the first worldstate fetch.
+    pub(crate) invasions: Option<&'a HashSet<String>>,
     pub(crate) now_ms: i64,
 }
 
@@ -509,8 +517,11 @@ fn with_observed<R>(state: &AppState, f: impl FnOnce(MasteryOverview, Option<&Ob
     let recipes = Arc::clone(&state.recipes.lock().unwrap_or_else(|e| e.into_inner()));
     let offers = Arc::clone(&state.syndicate_catalog.lock().unwrap_or_else(|e| e.into_inner()));
     let drops = Arc::clone(&state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()));
-    let baro = state.worldstate_cache.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-        .and_then(|(_, raw, _)| crate::worldstate::void_trader(raw));
+    let (baro, invasions) = {
+        let cache = state.worldstate_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let raw = cache.as_ref().map(|(_, raw, _)| raw);
+        (raw.and_then(|r| crate::worldstate::void_trader(r)), raw.map(|r| crate::worldstate::invasion_rewards(r)))
+    };
     f(overview, Some(&Observed {
         owned: &owned,
         stock: &stock,
@@ -528,6 +539,7 @@ fn with_observed<R>(state: &AppState, f: impl FnOnce(MasteryOverview, Option<&Ob
         catalogue: &catalogue,
         quotes: &state.wfm.quotes(),
         trader: baro.as_ref(),
+        invasions: invasions.as_ref(),
         now_ms: chrono::Utc::now().timestamp_millis(),
     }))
 }
@@ -819,6 +831,7 @@ fn settle<'a>(o: &mut Opportunity, rows: &'a Rows<'a>, ledger: &mut Ledger<'a>, 
         _ => Stage::Acquire,
     };
     o.baro = baro(o, observed);
+    o.invasion = invasion(o, observed);
     (o.access, o.blockers) = access(o, observed);
     o.purchase = purchase(o, observed);
 }
@@ -1261,6 +1274,17 @@ fn baro(o: &Opportunity, observed: &Observed) -> Option<Baro> {
     Some(Baro::Present { until: trader.expiry_ms, ducats, credits })
 }
 
+/// The reward an active invasion offers toward a row: one of the shortages no
+/// table locates, or the item itself where the row has no plan.
+fn invasion(o: &Opportunity, observed: &Observed) -> Option<String> {
+    if o.action != Action::Acquire || o.source.route != Some(RouteKind::Invasion) { return None; }
+    let offered = observed.invasions?;
+    match &o.craft {
+        Some(plan) => unlocated(o, plan).find(|r| offered.contains(&r.unique_name)).map(|r| r.name.clone()),
+        None => offered.contains(&o.source.unique_name).then(|| o.source.name.clone()),
+    }
+}
+
 fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
     let mut access = Access::Available;
     let mut blockers = vec![];
@@ -1307,6 +1331,11 @@ fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
                     Some(Baro::Unstocked { .. }) => note(Access::Blocked, Blocker::BaroNotStocking),
                     Some(Baro::Away { .. }) => note(Access::Blocked, Blocker::BaroAway),
                     None => note(Access::Unknown, Blocker::BaroVisitUnknown),
+                },
+                Action::Acquire if o.source.route == Some(RouteKind::Invasion) => match (observed.invasions, &o.invasion) {
+                    (None, _) => note(Access::Unknown, Blocker::InvasionUnknown),
+                    (Some(_), None) => note(Access::Blocked, Blocker::NoInvasionOffering),
+                    (Some(_), Some(_)) => {}
                 },
                 Action::Trade | Action::Acquire => {}
                 _ => {
@@ -1894,7 +1923,7 @@ mod tests {
     static NO_CATALOGUE: LazyLock<HashMap<String, Art>> = LazyLock::new(HashMap::new);
 
     fn observed_gear<'a>(owned: &'a HashMap<String, i64>, owned_levels: &'a HashMap<String, Vec<u32>>, crafting: &'a [CraftingJob], recipes: &'a HashMap<String, Vec<RecipeComponent>>, offers: &'a HashMap<String, Vec<SyndicateOffer>>, mastery_rank: Option<u32>) -> Observed<'a> {
-        Observed { owned, stock: &NO_STOCK, owned_levels, owned_forma: &NO_FORMA, mastery_rank, crafting, recipes, offers, skills: None, affiliations: None, relics: &NO_RELICS, drops: &NO_DROPS, tradeable: &NO_MARKET, catalogue: &NO_CATALOGUE, quotes: &NO_QUOTES, trader: None, now_ms: 1_000_000 }
+        Observed { owned, stock: &NO_STOCK, owned_levels, owned_forma: &NO_FORMA, mastery_rank, crafting, recipes, offers, skills: None, affiliations: None, relics: &NO_RELICS, drops: &NO_DROPS, tradeable: &NO_MARKET, catalogue: &NO_CATALOGUE, quotes: &NO_QUOTES, trader: None, invasions: None, now_ms: 1_000_000 }
     }
 
     fn observed_skills<'a>(progress: &'a PlayerProgress, recipes: &'a HashMap<String, Vec<RecipeComponent>>, offers: &'a HashMap<String, Vec<SyndicateOffer>>, owned: &'a HashMap<String, i64>, levels: &'a HashMap<String, Vec<u32>>) -> Observed<'a> {
@@ -2161,6 +2190,36 @@ mod tests {
         let overview = with_suggestions(&items, &corrections, &progress, &HashSet::new(), &away);
         assert_eq!(routed(&row(&overview, "Mara Detron")), (Action::Acquire, Stage::Acquire, Access::Blocked, vec![Blocker::BaroAway], Some(Baro::Away { until: Some(3_000_000) })));
         assert_eq!(routed(&row(&overview, "Strun")).2, Access::Available, "only Baro rows follow the worldstate");
+    }
+
+    /// An invasion row reads the rewards of the active invasions: here with
+    /// one it still needs, here with none, and with no worldstate read.
+    #[test]
+    fn invasion_rows_follow_the_active_invasions() {
+        const DERA: &str = "/Lotus/Weapons/ClanTech/Energy/DeraVandal";
+        const DERA_BP: &str = "/Lotus/Types/Recipes/Weapons/DeraVandalBlueprint";
+        let mut items = catalog();
+        items.push(item("Dera Vandal", DERA, "Rifle", "LongGuns", "Primary", Some(true)));
+        let mut corrections = corrections();
+        corrections.insert(DERA.to_string(), CorrectionEntry { path: DERA.into(), route: Some(RouteKind::Invasion), ..Default::default() });
+        let owned = HashMap::new();
+        let levels = HashMap::new();
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [recipe(DERA, DERA_BP)].into();
+        let offers = HashMap::new();
+        let drops: HashMap<String, Vec<DropLocation>> = [(FERRITE.to_string(), vec![DropLocation { location: "Earth/E Prime".into(), chance: Some(20.0) }])].into();
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
+        let no_worldstate = Observed { drops: &drops, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
+        let routed = |observed: &Observed| {
+            let overview = with_suggestions(&items, &corrections, &progress, &HashSet::new(), observed);
+            let o = overview.opportunities.iter().find(|o| o.source.name == "Dera Vandal").cloned().expect("listed");
+            (o.action, o.access, o.blockers, o.invasion)
+        };
+
+        assert_eq!(routed(&no_worldstate), (Action::Acquire, Access::Unknown, vec![Blocker::InvasionUnknown], None));
+        let quiet: HashSet<String> = ["/Lotus/Types/Items/Research/EnergyComponent".to_string()].into();
+        assert_eq!(routed(&Observed { invasions: Some(&quiet), ..no_worldstate }), (Action::Acquire, Access::Blocked, vec![Blocker::NoInvasionOffering], None));
+        let offered: HashSet<String> = [DERA_BP.to_string()].into();
+        assert_eq!(routed(&Observed { invasions: Some(&offered), ..no_worldstate }), (Action::Acquire, Access::Available, vec![], Some("Blueprint".into())));
     }
 
     #[test]
