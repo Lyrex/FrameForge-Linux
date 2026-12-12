@@ -185,7 +185,7 @@ pub(crate) enum RouteKind {
 
 impl RouteKind {
     /// A route of this kind hands over the item's own blueprint, and the
-    /// parts still have to drop.
+    /// parts still have to drop unless a research lab lists them.
     fn supplies_blueprint(&self) -> bool {
         matches!(self, Self::MarketCredits { .. } | Self::Research { .. } | Self::Baro | Self::Nightwave | Self::Quest { .. })
     }
@@ -1223,7 +1223,11 @@ fn unlocated<'a>(o: &'a Opportunity, plan: &'a CraftPlan) -> impl Iterator<Item 
     let located: HashSet<&str> = o.relic.iter().flat_map(|r| &r.parts).map(|p| p.unique_name.as_str())
         .chain(o.drop.iter().flat_map(|r| &r.parts).map(|p| p.unique_name.as_str()))
         .collect();
-    plan.shortages().filter(move |r| !located.contains(r.unique_name.as_str()))
+    // Research hands out every part blueprint its lab lists, so those need
+    // no drop source.
+    let lab = match &o.source.route { Some(RouteKind::Research { lab }) => Some(lab.as_str()), _ => None };
+    let researched = move |r: &Requirement| lab.is_some() && research_lab(r.name.strip_suffix(" Blueprint").unwrap_or(&r.name)) == lab;
+    plan.shortages().filter(move |r| !located.contains(r.unique_name.as_str()) && !researched(r))
 }
 
 /// A Baro row needs the item itself, or every shortage no table locates.
@@ -1986,6 +1990,43 @@ mod tests {
         assert_eq!((braton.action, braton.stage, braton.access, braton.source.route.clone(), braton.blockers.clone()), (Action::Acquire, Stage::Unsourced, Access::Available, None, vec![]));
         assert!(overview.opportunities.iter().all(|o| o.stage != Stage::Unsourced || (o.action == Action::Acquire && o.source.route.is_none() && o.craft.is_none() && o.purchase.is_none())));
         assert_eq!(overview.opportunities.iter().position(|o| o.stage == Stage::Unsourced), Some(overview.opportunities.len() - unsourced.len()), "the stage sorts last");
+    }
+
+    #[test]
+    fn a_lab_locates_the_component_blueprints_it_researches() {
+        const DORRCLAVE: &str = "/Lotus/Weapons/Tenno/Melee/Dorrclave/Dorrclave";
+        const DAGATH: &str = "/Lotus/Powersuits/Dagath/Dagath";
+        let component = |unique_name: &str, name: &str| RecipeComponent {
+            unique_name: unique_name.into(), name: name.into(), count: 1, result_count: 1, components: vec![], credits: Some(1_000), reusable: false,
+        };
+        let mut items = catalog();
+        items.extend([
+            item("Dorrclave", DORRCLAVE, "Melee", "Melee", "Melee", Some(true)),
+            item("Dagath", DAGATH, "Warframe", "Suits", "Warframes", Some(true)),
+        ]);
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [
+            (DORRCLAVE.into(), vec![
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveBlueprint", "Dorrclave Blueprint"),
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveBladeBlueprint", "Dorrclave Blade Blueprint"),
+                component("/Lotus/Types/Recipes/Weapons/DorrclaveHiltBlueprint", "Dorrclave Hilt"),
+            ]),
+            // Fieldron comes from the Energy Lab, so Dagath's Hollow leaves it unlocated.
+            (DAGATH.into(), vec![
+                component("/Lotus/Types/Recipes/WarframeRecipes/DagathBlueprint", "Dagath Blueprint"),
+                component("/Lotus/Types/Recipes/WarframeRecipes/DagathChassisBlueprint", "Dagath Chassis Blueprint"),
+                component("/Lotus/Types/Items/Research/EnergyComponent", "Fieldron"),
+            ]),
+        ].into();
+        let (owned, levels, offers) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
+        let overview = with_suggestions(&items, &corrections(), &progress, &HashSet::new(), &observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)));
+        let row = |name: &str| {
+            let o = overview.opportunities.iter().find(|o| o.source.name == name).expect("listed");
+            (o.action, o.source.route.clone(), o.blockers.clone())
+        };
+        let hollow = Some(RouteKind::Research { lab: "Dagath's Hollow".into() });
+        assert_eq!(row("Dorrclave"), (Action::Farm, hollow.clone(), vec![]));
+        assert_eq!(row("Dagath"), (Action::Farm, hollow, vec![Blocker::DropSourcesUnknown]));
     }
 
     /// The curated table names what no dataset carries. Baro rows follow
