@@ -121,7 +121,7 @@ export function useModularWindow(): UseModularWindowReturn {
         setModularPopout(false);
       });
     } else {
-      modularWinRef.current?.close().catch(() => {});
+      modularWinRef.current?.close().catch(() => {}); // Already closed by the user.
       modularWinRef.current = null;
     }
   }, [modularPopout]); // eslint-disable-line

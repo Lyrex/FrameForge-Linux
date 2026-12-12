@@ -27,6 +27,7 @@ import type { FilterPresetSettings } from "../types/filterPresets";
 import { parseFilterPresetSettings } from "../types/filterPresets";
 import type { SettingsFile, SettingsPatch } from "../types/tauri";
 import { createSettingsPersister } from "../lib/settingsPersister";
+import { notifyFailure } from "../lib/notices";
 
 interface UseSettingsReturn {
   // Settings state
@@ -299,16 +300,16 @@ export function useSettings(): UseSettingsReturn {
 
   // ── Blob log toggle ─────────────────────────────────────────────────────────
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_BLOB_LOG, { enabled: blobLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_BLOB_LOG, { enabled: blobLogEnabled }).catch(notifyFailure("Could not change the blob log setting"));
   }, [blobLogEnabled]); // eslint-disable-line
 
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(notifyFailure("Could not change the auto-capture setting"));
   }, [autoDiagEnabled]);
 
   // ── WFM whisper log toggle ───────────────────────────────────────────────────
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_WFM_WHISPER_LOG, { enabled: wfmWhisperLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_WFM_WHISPER_LOG, { enabled: wfmWhisperLogEnabled }).catch(notifyFailure("Could not change the whisper log setting"));
   }, [wfmWhisperLogEnabled]); // eslint-disable-line
 
   return {

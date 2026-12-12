@@ -594,6 +594,7 @@ function PlannerTab({
           })
           .catch(() => {});
       })
+      // Prices only annotate relics, which render without them.
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);

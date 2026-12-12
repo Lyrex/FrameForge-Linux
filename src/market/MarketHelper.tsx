@@ -30,6 +30,7 @@ import polZenurik  from "../assets/polarity/zenurik.svg";
 import polUnairu   from "../assets/polarity/unairu.svg";
 import polPenjaga  from "../assets/polarity/penjaga.svg";
 import polUmbra    from "../assets/polarity/umbra.svg";
+import { notices, notifyFailure } from "../lib/notices";
 
 interface Props {
   inventory: Record<string, InventoryItem>;
@@ -287,6 +288,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
   useEffect(() => {
     invoke<WfmSession | null>(TAURI_COMMANDS.WFM_GET_SESSION)
       .then(existing => { if (existing) setWfmUsername(existing[0]); })
+      // No session reads the same as logged out, which the Sell buttons already handle.
       .catch(() => {});
   }, []); // eslint-disable-line
 
@@ -297,13 +299,14 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
 
   // Start the Rust-side WFM queue drain thread once on mount.
   useEffect(() => {
+    // Rows show "—" until a price arrives.
     invoke("start_wfm_queue").catch(() => {});
   }, []); // eslint-disable-line
 
   // Fetch rivens from cache whenever the tab is opened or data refreshes.
   useEffect(() => {
     if (activeMarketTab === "rivens") {
-      invoke<BlobRivenEntry[]>("get_rivens").then(setRivens).catch(() => {});
+      invoke<BlobRivenEntry[]>("get_rivens").then(setRivens).catch(notifyFailure("Could not load rivens"));
     }
   }, [activeMarketTab, refreshKey]);
 
@@ -364,6 +367,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
         for (const comps of Object.values(result)) flattenRecipeCounts(comps, 1, map);
         setRecipeCountMap(map);
       })
+      // Recipe counts only annotate rows that already render without them.
       .catch(() => {});
   }, [parentItems]);
 
@@ -473,6 +477,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
     }
 
     // Owned sets are queued first so they appear quickly; unowned follow.
+    // Rows show "—" until a price arrives.
     invoke("wfm_queue_prices", { urlNames: [...owned, ...unowned] }).catch(() => {});
   }, [wfmLookup.size, sets.size]); // eslint-disable-line
 
@@ -763,6 +768,7 @@ function ModsTab({ catalog: allCatalog, inventory, wfmLookup, prices, modCopiesM
     const urls = pageItems
       .map(i => wfmLookup.get(normalizeForWfm(i.name)))
       .filter((u): u is string => !!u);
+    // Rows show "—" until a price arrives.
     if (urls.length) invoke("wfm_queue_prices", { urlNames: urls }).catch(() => {});
   }, [pageItems, wfmLookup]);
 
@@ -1503,6 +1509,7 @@ const RivensTab = memo(function RivensTab({ rivens, catalog, wfmUsername, onAuct
   useEffect(() => {
     invoke<Record<string, number>>("get_weapon_dispositions")
       .then(setDispositions)
+      // Dispositions only annotate cards that render without them.
       .catch(() => {});
   }, []);
 
@@ -1574,7 +1581,7 @@ const RivensTab = memo(function RivensTab({ rivens, catalog, wfmUsername, onAuct
                       );
                     })()}
                     <button className={RIV_SELL} title={wfmUsername ? "Post auction on warframe.market" : "Login to WFM to sell"}
-                      onClick={() => { if (wfmUsername) setSellTarget(r); else alert("Log in to warframe.market first (Market → Trading tab)."); }}>
+                      onClick={() => { if (wfmUsername) setSellTarget(r); else notices.info("Log in to warframe.market first (Market → Trading tab)."); }}>
                       Sell ↗
                     </button>
                   </div>
@@ -1633,7 +1640,7 @@ const RivensTab = memo(function RivensTab({ rivens, catalog, wfmUsername, onAuct
                   <span className={RIV_WEAPON}>{rivenCategory(r.item_type)} Riven Mod</span>
                   {r.count > 1 && <span className={RIV_META}>×{r.count}</span>}
                   <button className={RIV_SELL} title={wfmUsername ? "List sell order on warframe.market" : "Login to WFM to sell"}
-                    onClick={() => { if (wfmUsername) setSellVeiled(r); else alert("Log in to warframe.market first (Market → Trading tab)."); }}>
+                    onClick={() => { if (wfmUsername) setSellVeiled(r); else notices.info("Log in to warframe.market first (Market → Trading tab)."); }}>
                     Sell ↗
                   </button>
                 </div>

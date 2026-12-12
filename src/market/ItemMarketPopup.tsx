@@ -5,6 +5,7 @@ import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { TAURI_COMMANDS } from "../constants/tauri";
 import type { WfmItemInfo, WfmItemOrders, WfmPublicOrder, WfmStatPoint } from "../types/market";
 import type { WfmCreateOrderArgs } from "../types/tauri";
+import { notifyFailure } from "../lib/notices";
 
 // ── Tailwind class constants (formerly ItemMarketPopup.css) ───────────────────
 
@@ -324,7 +325,7 @@ export default function ItemMarketPopup({ urlName, displayName, imageName, onClo
         if (info?.id) setItemId(info.id);
         if (info?.modMaxRank !== undefined && info.modMaxRank > 0) setModMaxRank(info.modMaxRank);
       })
-      .catch(() => {});
+      .catch(notifyFailure("Could not load item details from warframe.market"));
     invoke<WfmStatPoint[]>("wfm_get_item_statistics", { urlName })
       .then(s => { setStats(Array.isArray(s) ? s : []); setLoadingS(false); })
       .catch(() => setLoadingS(false));

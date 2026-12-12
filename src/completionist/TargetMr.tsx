@@ -12,6 +12,7 @@ import { addable, addToPlan, candidates, moveBlock, moved, needsOf, planView, pr
 import { activeFilters, RESULT_OPTIONS, remainingText, type MasteryControls, type ResultView } from "./suggestions";
 import type { MasteryOverview, MasteryPlan, Opportunity, PlanEntry, PlanEvaluation } from "../types/mastery";
 import { MST_TOOLBAR, MST_TOOLBAR_WRAP, MST_VIEW_SWITCH, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, MST_SELECT, filterBtnClass, pillClass, rankClass, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_DETAIL, MST_OPP_BLOCKERS, MST_PLAN_TARGET, MST_PLAN_SUMMARY_TEXT, MST_PLAN_RANGE, MST_PLAN_ROW, MST_PLAN_INDEX, MST_PLAN_CONTROLS, MST_PLAN_ALLOWANCES, planBtnClass, MST_RINGS, MST_RING_TRACK, MST_RING, MST_RING_EARNED, MST_RING_PLANNED, MST_RING_COVERED, MST_RING_BAND } from "./masteryStyles";
+import { notifyFailure } from "../lib/notices";
 
 // Sixty rows are enough to browse, and the search narrows the rest.
 const ADD_LIST_LIMIT = 60;
@@ -113,7 +114,7 @@ export default function TargetMr({ overview, controls, onChange, now, clockForma
     let stale = false;
     invoke<PlanEvaluation>(TAURI_COMMANDS.EVALUATE_MASTERY_PLAN, { plan: { ...plan, purchase_comparison: controls.comparison } })
       .then(e => { if (!stale) setEvaluation(e); })
-      .catch(() => {});
+      .catch(notifyFailure("Could not evaluate the mastery plan"));
     return () => { stale = true; };
   }, [plan, overview, controls.comparison]);
 

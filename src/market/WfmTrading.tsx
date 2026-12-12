@@ -5,6 +5,7 @@ import ItemMarketPopup from "./ItemMarketPopup";
 import { usePlatformCapabilities } from "../lib/platform";
 import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { fmt } from "../utils";
+import { notifyFailure } from "../lib/notices";
 import { useClickOutside } from "../shared/useClickOutside";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import type { WfmAuction, WfmItem, WfmManagedOrder, WfmWhisper } from "../types/market";
@@ -389,7 +390,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
       const res = await invokeWfm<{ payload?: { auctions?: WfmAuction[] } }>("wfm_get_my_riven_auctions");
       const list = (res?.payload?.auctions ?? []).filter((a: WfmAuction) => !a.is_closed);
       setAuctions([...list].sort((a, b) => (b.visible ? 1 : 0) - (a.visible ? 1 : 0)));
-    } catch {}
+    } catch (e) { notifyFailure("Could not load your riven auctions")(e); }
     setBusy(false);
   }, []); // eslint-disable-line
 
@@ -398,18 +399,18 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
   const toggleAuctionVisible = (id: string, currentlyVisible: boolean) => {
     invoke("wfm_set_auction_visible", { auctionId: id, visible: !currentlyVisible } satisfies WfmSetAuctionVisibleArgs)
       .then(() => load())
-      .catch((e: unknown) => alert(String(e)));
+      .catch(notifyFailure("Could not change auction visibility"));
   };
 
   const deleteAuction = (id: string) => {
     invoke("wfm_delete_auction", { auctionId: id })
       .then(() => load())
-      .catch((e: unknown) => alert(String(e)));
+      .catch(notifyFailure("Could not delete the auction"));
   };
 
   const setAllAuctionsVisible = async (visible: boolean) => {
     await Promise.all(auctions.map(a =>
-      invoke("wfm_set_auction_visible", { auctionId: a.id, visible } satisfies WfmSetAuctionVisibleArgs).catch(() => {})
+      invoke("wfm_set_auction_visible", { auctionId: a.id, visible } satisfies WfmSetAuctionVisibleArgs).catch(notifyFailure("Could not change auction visibility"))
     ));
     load();
   };
@@ -551,36 +552,38 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
         sell: (all ?? []).filter(o => o.type === "sell"),
         buy:  (all ?? []).filter(o => o.type === "buy"),
       });
-    } catch {}
+    } catch (e) { notifyFailure("Could not load your listings")(e); }
     setLoading(false);
   }, []);
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
 
   const deleteOrder = async (id: string) => {
-    await invokeWfm("wfm_delete_order", { orderId: id }).catch(() => {});
+    await invokeWfm("wfm_delete_order", { orderId: id }).catch(notifyFailure("Could not delete the listing"));
     loadOrders();
   };
 
   const toggleOrderVisible = async (o: WfmManagedOrder) => {
     const cur = orders.sell.find(x => x.id === o.id) ?? orders.buy.find(x => x.id === o.id);
     if (!cur) return;
-    await invokeWfm("wfm_update_order", { orderId: o.id, platinum: cur.platinum, quantity: cur.quantity, visible: !cur.visible } satisfies WfmUpdateOrderArgs).catch(() => {});
+    await invokeWfm("wfm_update_order", { orderId: o.id, platinum: cur.platinum, quantity: cur.quantity, visible: !cur.visible } satisfies WfmUpdateOrderArgs).catch(notifyFailure("Could not change listing visibility"));
     loadOrders();
   };
 
   const setAllOrdersVisible = async (vis: boolean) => {
     const all = [...orders.sell, ...orders.buy];
     await Promise.all(all.map(o =>
-      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(() => {})
+      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(notifyFailure("Could not change listing visibility"))
     ));
     loadOrders();
   };
 
   const saveEdit = async () => {
     if (!editing) return;
-    await invokeWfm("wfm_update_order", { orderId: editing.id, platinum: editing.pt, quantity: editing.qty, visible: editing.visible } satisfies WfmUpdateOrderArgs).catch(() => {});
-    setEditing(null);
+    try {
+      await invokeWfm("wfm_update_order", { orderId: editing.id, platinum: editing.pt, quantity: editing.qty, visible: editing.visible } satisfies WfmUpdateOrderArgs);
+      setEditing(null);
+    } catch (e) { notifyFailure("Could not save the listing")(e); }
     loadOrders();
   };
 
@@ -600,7 +603,7 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
 
   const bulkRivenOrdersVisible = async (vis: boolean) => {
     await Promise.all(rivenOrders.map(o =>
-      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(() => {})
+      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(notifyFailure("Could not change listing visibility"))
     ));
     loadOrders();
   };
@@ -768,7 +771,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
   const saveSplitAmount = (item: TradeSplitItem) => {
     if (item.id == null) return;
     invoke(TAURI_COMMANDS.UPDATE_TRADE, { id: item.id, platinum: item.platinum } satisfies UpdateTradeArgs)
-      .catch((e) => console.error("[trade-log] update_trade failed:", e));
+      .catch(notifyFailure("Could not save the split amount"));
   };
 
   const dismissSplitReview = (reviewKey: number) => {
@@ -802,6 +805,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
           const reply = w.direction === "sell"
             ? `/w ${w.from} ${w.item} sold! Thank you.`
             : `/w ${w.from} Got it, thanks!`;
+          // The user can still type the reply by hand.
           navigator.clipboard.writeText(reply).catch(() => {});
         }
 
@@ -907,7 +911,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
               await completeOrder(match, soldItem.qty, soldItem.name);
             }
           } catch (err) {
-            console.warn("[trade-completed] WFM order update failed:", err);
+            notifyFailure("Could not update the warframe.market listing after the trade")(err);
           }
         })();
       }
@@ -960,7 +964,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
       notes: "",
     };
     invoke(TAURI_COMMANDS.ADD_TRADE, { params: args })
-      .catch((e) => console.error("[trade-log] add_trade failed:", e));
+      .catch(notifyFailure("Could not record the trade"));
   };
 
   const revertOrder = async (w: WfmWhisper, idx: number) => {
@@ -982,7 +986,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
         return updated;
       });
     } catch (err) {
-      console.error("[revert] failed:", err);
+      notifyFailure("Could not revert the listing")(err);
     }
     setReverting(null);
   };
@@ -1129,7 +1133,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
       }
       setListingChangelog(prev => prev.map(e => e.id === entry.id ? { ...e, reverted: true, reverting: false } : e));
     } catch (err) {
-      console.error("[undo listing]", err);
+      notifyFailure("Could not undo the listing change")(err);
       setListingChangelog(prev => prev.map(e => e.id === entry.id ? { ...e, reverting: false } : e));
     }
   }, []);
@@ -1152,6 +1156,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
           setWfmStatus(s);
         }
       })
+      // The next poll retries, and the dots keep the last status meanwhile.
       .catch(() => {});
   };
 
@@ -1194,7 +1199,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
           // Fresh session start — default to invisible so the user controls when they appear.
           setWfmStatus("invisible");
           targetStatusRef.current = "invisible";
-          invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {});
+          invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(notifyFailure("Could not set your warframe.market status to invisible"));
         }
       }
       setChecking(false);
@@ -1222,6 +1227,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
   const switchToMessages = () => { setTab("messages"); setUnread(0); };
 
   const logout = () => {
+    // The local session is dropped either way, so a failed server logout changes nothing here.
     invoke("wfm_logout").catch(() => {});
     setUsername(null);
     onLoginChange(null);

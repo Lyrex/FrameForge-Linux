@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { overlayScale } from "../lib/uiScale";
+import { logRelicFe, parkRelicOverlay } from "../lib/overlayWindows";
+import { notifyFailure } from "../lib/notices";
 import {
   ensureRivenWindow,
   getRivenLastTriggerMs,
@@ -45,6 +47,7 @@ export function useOverlays(
       let pendingPayload: RivenAnalysisUpdate | null = null;
       let windowReady = false;
 
+      // Emits below only fail once the webview is tearing down.
       if (result && !result.fresh) {
         await emit(TAURI_EVENTS.RIVEN_SCANNING_START, {}).catch(() => {});
         windowReady = true;
@@ -67,6 +70,7 @@ export function useOverlays(
         if (windowReady) { await emit(TAURI_EVENTS.RIVEN_ANALYSIS_UPDATE, payload).catch(() => {}); }
         else              { pendingPayload = payload; }
       } catch (e) {
+        // The error itself reaches the overlay in the payload below.
         await invoke("ocr_riven_log_error", { error: String(e) }).catch(() => {});
         const payload: RivenAnalysisUpdate = { analysis: null, ocrRaw: `OCR ERROR: ${e}`, weapon: "", positives: [], negatives: [], rolledStats: [], isComparison: false, originalStats: [], rollCount: getRivenRollCount() };
         if (run !== rivenRun) return;
@@ -75,6 +79,8 @@ export function useOverlays(
       }
     };
 
+    // A failed OCR read reaches the riven overlay as an "OCR ERROR" payload; what is
+    // left to land here is a window that never opened, with nowhere to show it.
     setRivenManualTrigger(() => { runRivenCheck().catch(() => {}); });
 
     const unsubManual = listen(TAURI_EVENTS.RIVEN_MANUAL_CHECK, () => runRivenCheck().catch(() => {}));
@@ -117,7 +123,7 @@ export function useOverlays(
     const closeOverlay = async () => {
       overlayRun += 1;
       overlayVisible = false;
-      await invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+      await parkRelicOverlay();
     };
 
     const unsubStatus = listen<string>(TAURI_EVENTS.FF_STATUS, (e) => {
@@ -137,7 +143,7 @@ export function useOverlays(
         const bounds: OverlayWindowBounds = { x: wx, y: stripY, w: ww, h: stripH };
         await invoke("show_overlay_window", bounds);
         if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") {
-          await invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+          await parkRelicOverlay();
           return false;
         }
         overlayVisible = true;
@@ -153,11 +159,11 @@ export function useOverlays(
       try {
         const [wx, wy, ww, wh] = await invoke<WarframeWindowRect>("get_warframe_window_rect");
         if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-        invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[APP] relic-trigger: wf(${wx},${wy} ${ww}×${wh})` }).catch(() => {});
+        logRelicFe(`[APP] relic-trigger: wf(${wx},${wy} ${ww}×${wh})`);
         await openOverlay(wx, wy, ww, wh, 0.60, 0.30, run);
       } catch (e) {
         if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-        invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[APP] relic-trigger: wf-rect failed (${e}), falling back to screen dims` }).catch(() => {});
+        logRelicFe(`[APP] relic-trigger: wf-rect failed (${e}), falling back to screen dims`);
         const sw = window.screen.width, sh = window.screen.height;
         await openOverlay(0, 0, sw, sh, 0.60, 0.30, run);
       }
@@ -173,16 +179,16 @@ export function useOverlays(
         && localStorage.getItem(PREFERENCE_KEYS.OVERLAY_ENABLED) !== "false";
       if (!enabled) return;
       const run = ++overlayRun;
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[APP] relic-rewards: ${rewards.items.length} items, overlayVisible=${overlayVisible}` }).catch(() => {});
+      logRelicFe(`[APP] relic-rewards: ${rewards.items.length} items, overlayVisible=${overlayVisible}`);
       if (!overlayVisible) {
         try {
           const [wx, wy, ww, wh] = await invoke<WarframeWindowRect>("get_warframe_window_rect");
           if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-          invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[APP] relic-rewards fallback: wf(${wx},${wy} ${ww}×${wh})` }).catch(() => {});
+          logRelicFe(`[APP] relic-rewards fallback: wf(${wx},${wy} ${ww}×${wh})`);
           await openOverlay(wx, wy, ww, wh, 0.54, 0.28, run);
         } catch (err) {
           if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-          invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[APP] relic-rewards fallback: wf-rect failed (${err}), using screen dims` }).catch(() => {});
+          logRelicFe(`[APP] relic-rewards fallback: wf-rect failed (${err}), using screen dims`);
           const sw = window.screen.width, sh = window.screen.height;
           await openOverlay(0, 0, sw, sh, 0.54, 0.28, run);
         }
@@ -195,7 +201,7 @@ export function useOverlays(
       unsubOverlaysDisabled.then(fn => fn());
       unsubTrigger.then(fn => fn());
       unsubStatus.then(fn => fn());
-      invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+      parkRelicOverlay();
     };
   }, [setQuantities]);
 
@@ -218,7 +224,7 @@ export function useOverlays(
           timestamp:  p.timestamp,
         };
         return invoke<number>(TAURI_COMMANDS.ADD_TRADE, { params: args })
-          .catch((e) => { console.error("[trade-log] add_trade failed:", e); return null; });
+          .catch((e) => { notifyFailure("Could not record the trade")(e); return null; });
       };
 
       // A single platinum total can cover several items in one trade (e.g. a
@@ -245,7 +251,7 @@ export function useOverlays(
             direction: "sold",
             totalPlatinum: p.receivedPlat,
             items: p.offeredItems.map((item, i) => ({ id: ids[i], name: item.name, qty: item.qty, platinum: splits[i] })),
-          }).catch(() => {});
+          }).catch(() => {}); // Only fails once the webview is tearing down.
         }
       } else if (p.tradeType === "purchase") {
         const splits = splitEvenly(p.offeredPlat, p.receivedItems.length);
@@ -260,7 +266,7 @@ export function useOverlays(
             direction: "bought",
             totalPlatinum: p.offeredPlat,
             items: p.receivedItems.map((item, i) => ({ id: ids[i], name: item.name, qty: item.qty, platinum: splits[i] })),
-          }).catch(() => {});
+          }).catch(() => {}); // Only fails once the webview is tearing down.
         }
       } else {
         for (const item of p.offeredItems)  await save("traded-out", item.name, item.qty, 0);

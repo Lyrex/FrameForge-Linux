@@ -49,6 +49,8 @@ import InventorySidebar from "./inventory/InventorySidebar";
 import Mastery from "./completionist/Mastery";
 import HeaderActions from "./header/HeaderActions";
 import ErrorBoundary from "./shared/ErrorBoundary";
+import { NoticeStack } from "./shared/ui/NoticeStack";
+import { notifyFailure } from "./lib/notices";
 import HeaderStatusBadges from "./header/HeaderStatusBadges";
 import ConnectionStatusChip from "./header/ConnectionStatusChip";
 import { CONN_CHIP, CONN_DOT, CONN_STATUS } from "./header/connStatus";
@@ -183,9 +185,9 @@ export default function App() {
   // ── Memory scanner toggle ───────────────────────────────────────────────────
   useEffect(() => {
     if (memoryScannerEnabled) {
-      invoke(TAURI_COMMANDS.START_MONITOR).then(() => setMonitoring(true)).catch(() => {});
+      invoke(TAURI_COMMANDS.START_MONITOR).then(() => setMonitoring(true)).catch(notifyFailure("Could not start the memory scanner"));
     } else {
-      invoke(TAURI_COMMANDS.STOP_MONITOR).then(() => setMonitoring(false)).catch(() => {});
+      invoke(TAURI_COMMANDS.STOP_MONITOR).then(() => setMonitoring(false)).catch(notifyFailure("Could not stop the memory scanner"));
     }
   }, [memoryScannerEnabled, setMonitoring]);
 
@@ -279,7 +281,7 @@ export default function App() {
           setWfmLoggedIn(true);
           wfmLoggedInRef.current = true;
           if (wfmInvisibleOnStartRef.current) {
-            invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {});
+            invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(notifyFailure("Could not set your warframe.market status to invisible"));
           }
         }
       }
@@ -297,11 +299,12 @@ export default function App() {
       event.preventDefault();
       if (wfmInvisibleOnCloseRef.current && wfmLoggedInRef.current) {
         await Promise.race([
+          // The app is closing; there is no window left to report a failure in.
           invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {}),
           new Promise<void>(resolve => setTimeout(resolve, 8000)),
         ]);
       }
-      invoke(TAURI_COMMANDS.FORCE_QUIT).catch(() => {});
+      invoke(TAURI_COMMANDS.FORCE_QUIT).catch(notifyFailure("Could not quit"));
     }).then(fn => { unlistenFn = fn; });
     return () => { unlistenFn?.(); };
   }, []); // eslint-disable-line
@@ -310,7 +313,7 @@ export default function App() {
   useEffect(() => {
     if (!wfmAutoInvisible || !wfmLoggedIn) return;
     const id = setTimeout(() => {
-      invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {});
+      invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(notifyFailure("Could not set your warframe.market status to invisible"));
     }, wfmAutoInvisibleMins * 60 * 1000);
     return () => clearTimeout(id);
   }, [wfmAutoInvisible, wfmAutoInvisibleMins, wfmLoggedIn]);
@@ -328,7 +331,7 @@ export default function App() {
       }
       settingsLoaded();
     });
-    getVersion().then(setAppVersion).catch(() => {});
+    getVersion().then(setAppVersion).catch(() => {}); // The version label is informational.
   }, [loadSettings, settingsLoaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings, arbitrationAlerts.restoreFired]);
 
   useEffect(() => {
@@ -341,6 +344,7 @@ export default function App() {
       applyTimerSettings(updated);
       applyArbitrationSettings(updated);
     });
+    // A missed reload keeps this window's settings until the next change event.
     const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => { reload().catch(() => {}); });
     return () => { unlisten.then(fn => fn()); };
   }, [settingsIdle, settingsReloaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
@@ -372,6 +376,7 @@ export default function App() {
             windowX: pos.x, windowY: pos.y,
             windowWidth: size.width, windowHeight: size.height,
           };
+          // A lost geometry save only reopens the window where it last saved.
           invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) }).catch(() => {});
         }).catch(() => {});
       }, 400);
@@ -394,6 +399,7 @@ export default function App() {
       setShowUpdateDialog(true);
     };
     const unlisten = onUpdateAvailable(show);
+    // A failed check shows no update; Settings offers a manual one.
     pendingUpdate().then(u => { if (u) show(u); }).catch(() => {});
     return () => { unlisten.then(fn => fn()); };
   }, []);
@@ -681,10 +687,10 @@ export default function App() {
             );
           })()}
           <HeaderActions
-            onOpenExternalUrl={url => invoke(TAURI_COMMANDS.OPEN_URL, { url }).catch(() => {})}
+            onOpenExternalUrl={url => invoke(TAURI_COMMANDS.OPEN_URL, { url }).catch(notifyFailure("Could not open the link"))}
             onOpenSettings={() => {
               setShowSettings(true);
-              getVersion().then(version => setAppVersion(version)).catch(() => {});
+              getVersion().then(version => setAppVersion(version)).catch(() => {}); // The version label is informational.
             }}
           />
         </div>
@@ -917,6 +923,7 @@ export default function App() {
         />}
 
       </div>
+      <NoticeStack />
     </div>
     </ImgCacheDirContext.Provider>
   );

@@ -159,7 +159,7 @@ export default function WhatNext({ overview, controls, onChange, now, clockForma
     if (!platinum || wfmLookup.size > 0) return;
     invoke<WfmItem[]>(TAURI_COMMANDS.FETCH_WFM_ITEMS)
       .then(items => setWfmLookup(wfmSlugLookup(items)))
-      .catch(() => {});
+      .catch(() => {}); // The lookup only adds market links, and rows render without it.
   }, [platinum, wfmLookup.size]);
 
   // The popup can place orders once the Trading tab has logged in.
@@ -167,7 +167,7 @@ export default function WhatNext({ overview, controls, onChange, now, clockForma
     if (!popup || wfmUsername != null) return;
     invoke<WfmSession | null>(TAURI_COMMANDS.WFM_GET_SESSION)
       .then(session => { if (session) setWfmUsername(session[0]); })
-      .catch(() => {});
+      .catch(() => {}); // No session reads the same as logged out.
   }, [popup, wfmUsername]);
 
   return (

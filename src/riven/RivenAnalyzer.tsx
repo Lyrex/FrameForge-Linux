@@ -11,6 +11,7 @@ import type { GradedRiven, StatUnit } from "./rivenTypes";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import type { RivenAnalysis, RivenStat, SavedRiven } from "../types/rivens";
 import type { AnalyzeRivenArgs, SaveRivenRollArgs } from "../types/tauri";
+import { notifyFailure } from "../lib/notices";
 
 // ── Tailwind class constants (formerly RivenAnalyzer.css) ─────────────────────
 
@@ -326,7 +327,8 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
   };
 
   const deleteSaved = async (id: string) => {
-    await invoke("delete_saved_riven_roll", { id }).catch(() => {});
+    try { await invoke("delete_saved_riven_roll", { id }); }
+    catch (e) { notifyFailure("Could not delete the saved roll")(e); return; }
     setSavedRivens(prev => prev.filter(r => r.id !== id));
     setCompareIds(prev => { const s = new Set(prev); s.delete(id); return s; });
   };
@@ -334,7 +336,8 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
   const applyRename = async (id: string) => {
     const label = renameDraft[id]?.trim();
     if (!label) return;
-    await invoke("rename_saved_riven_roll", { id, label }).catch(() => {});
+    try { await invoke("rename_saved_riven_roll", { id, label }); }
+    catch (e) { notifyFailure("Could not rename the saved roll")(e); return; }
     setSavedRivens(prev => prev.map(r => r.id === id ? { ...r, label } : r));
     setRenameDraft(prev => { const d = { ...prev }; delete d[id]; return d; });
   };
@@ -470,7 +473,7 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
         <button
           className={RA_CREDIT}
           title="Open Riven price database on Google Sheets"
-          onClick={() => invoke(TAURI_COMMANDS.OPEN_URL, { url: "https://docs.google.com/spreadsheets/d/1zbaeJBuBn44cbVKzJins_E3hTDpnmvOk8heYN-G8yy8" }).catch(() => {})}
+          onClick={() => invoke(TAURI_COMMANDS.OPEN_URL, { url: "https://docs.google.com/spreadsheets/d/1zbaeJBuBn44cbVKzJins_E3hTDpnmvOk8heYN-G8yy8" }).catch(notifyFailure("Could not open the link"))}
         >data by 44bananas ↗</button>
         <button className={RA_REFRESH_BTN} onClick={reloadDb} title="Reload database from Google Sheet">↻</button>
         <button className={RA_REFRESH_BTN} title="View session log" onClick={async () => {
