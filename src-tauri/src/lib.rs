@@ -80,6 +80,8 @@ pub struct OcrParams<'a> {
     hint_squad_size: Option<usize>,
     player_names: &'a [String],
     own_item: Option<&'a str>,
+    /// Where an empty read leaves the captured frame.
+    debug_dir: &'a std::path::Path,
 }
 
 // ─── Live monitor ─────────────────────────────────────────────────────────────
@@ -349,6 +351,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             worldstate_cache: Mutex::new(None),
             debug_cat_enabled: Arc::new(AtomicBool::new(false)),
             auto_capture_enabled: Arc::new(AtomicBool::new(false)),
+            debug_root,
             auto_capture_dir,
             manual_capture_dir,
             memory_probe_path,
