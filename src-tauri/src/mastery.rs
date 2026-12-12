@@ -467,7 +467,7 @@ pub(crate) async fn evaluate_mastery_plan(app: tauri::AppHandle, plan: MasteryPl
 
 #[tauri::command]
 pub(crate) fn load_mastery_plan(state: tauri::State<'_, AppState>) -> Result<Option<MasteryPlan>, String> {
-    Ok(state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).record().plan.clone())
+    Ok(state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).plan().cloned())
 }
 
 #[tauri::command]
