@@ -282,6 +282,18 @@ fn riven_trigger_line(text: &str) -> &str {
         .trim()
 }
 
+/// True, and ends the riven session, when `lower` is the card-UI-hidden line
+/// inside the 1-600 s window after the open trigger. The same line also appears
+/// when leaving the Mods screen, hence the open-session requirement.
+fn take_riven_hudvis_close(lower: &str, last_riven_fire: &mut Option<std::time::Instant>) -> bool {
+    let active = lower.contains("diegeticartifactcards.lua: dbg: hudvis 0")
+        && last_riven_fire.is_some_and(|t| (1..600).contains(&t.elapsed().as_secs()));
+    if active {
+        *last_riven_fire = None;
+    }
+    active
+}
+
 /// Detect riven reroll/unveil screen open and close from freshly-read EE.log text.
 /// `last_riven_fire` is the caller's cooldown/session state, carried across calls.
 /// Called from the single EE.log tailer thread in `reward_watcher.rs`.
@@ -316,20 +328,13 @@ pub(crate) fn handle_riven_events(
     // overlay is hidden — the most direct signal the riven screen closed.
     // Guard: only fire ≥1 s after the open trigger (so open+close in the
     // same EE.log buffer don't cancel each other out).
-    if lower.contains("digeticartifactcards.lua: dbg: hudvis 0") {
-        let riven_active = last_riven_fire.is_some_and(|t| {
-            let e = t.elapsed().as_secs();
-            (1..600).contains(&e)
-        });
-        if riven_active {
-            *last_riven_fire = None;
-            let riven_log = app.state::<AppState>().riven_log.clone();
-            let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
-            let _ = append_to_file(&riven_log, &format!(
-                "[STEP 4] CLOSE (DiegeticArtifactCards HudVis 0) — {}\n\n", ts
-            ));
-            let _ = app.emit(events::RIVEN_SCREEN_CLOSE, ());
-        }
+    if take_riven_hudvis_close(lower, last_riven_fire) {
+        let riven_log = app.state::<AppState>().riven_log.clone();
+        let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+        let _ = append_to_file(&riven_log, &format!(
+            "[STEP 4] CLOSE (DiegeticArtifactCards HudVis 0) — {}\n\n", ts
+        ));
+        let _ = app.emit(events::RIVEN_SCREEN_CLOSE, ());
     }
 
     // ── Riven screen close — orbiter scene reload (fallback) ──────────
@@ -1947,5 +1952,26 @@ mod void_projection_tests {
     fn the_riven_trigger_line_is_found_in_a_chunk() {
         let chunk = "1.0 Sys: x\n2.0 UI: OmegaRerollSelection.swf loaded\n";
         assert_eq!(riven_trigger_line(chunk), "2.0 UI: OmegaRerollSelection.swf loaded");
+    }
+}
+
+#[cfg(test)]
+mod riven_close_tests {
+    use super::take_riven_hudvis_close;
+    use std::time::{Duration, Instant};
+
+    const LINE: &str = "diegeticartifactcards.lua: dbg: hudvis 0";
+
+    #[test]
+    fn closes_an_open_session_and_clears_it() {
+        let mut fire = Some(Instant::now() - Duration::from_secs(2));
+        assert!(take_riven_hudvis_close(LINE, &mut fire));
+        assert!(fire.is_none());
+    }
+
+    #[test]
+    fn does_nothing_without_an_open_session() {
+        let mut fire = None;
+        assert!(!take_riven_hudvis_close(LINE, &mut fire));
     }
 }
