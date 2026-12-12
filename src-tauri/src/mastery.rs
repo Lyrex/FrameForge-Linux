@@ -450,6 +450,20 @@ pub(crate) struct Observed<'a> {
     pub(crate) now_ms: i64,
 }
 
+impl<'a> Observed<'a> {
+    /// Kuva, Tenet and Coda weapons and Conservation companions come whole
+    /// from their route, so the stub recipe the catalogue lists for them is
+    /// never crafted.
+    fn recipe(&self, source: &MasterySource) -> Option<&'a [RecipeComponent]> {
+        if whole_from_route(source) { return None; }
+        self.recipes.get(&source.unique_name).map(Vec::as_slice)
+    }
+}
+
+fn whole_from_route(source: &MasterySource) -> bool {
+    matches!(source.route, Some(RouteKind::Adversary | RouteKind::Conservation))
+}
+
 /// Planning every recipe against the inventory is too slow for the thread
 /// a sync command runs on, so the work goes to the blocking pool.
 #[tauri::command]
@@ -756,11 +770,10 @@ impl<'a> Rows<'a> {
         let owned = owned_level.is_some() || observed.owned.get(&source.unique_name).is_some_and(|&copies| copies > 0);
         let build_completion_ms = self.building.get(source.unique_name.as_str()).copied();
         let vendors = self.vendors.get(source.unique_name.as_str()).cloned().unwrap_or_default();
-        let whole_from_route = matches!(source.route, Some(RouteKind::Adversary | RouteKind::Conservation));
         let action = if owned { Action::Level }
             else if build_completion_ms.is_some() { Action::Claim }
-            else if whole_from_route { Action::Acquire }
-            else if observed.recipes.contains_key(&source.unique_name) { Action::Farm }
+            else if whole_from_route(source) { Action::Acquire }
+            else if observed.recipe(source).is_some() { Action::Farm }
             else if !vendors.is_empty() { Action::Buy }
             else if observed.tradeable.contains(&source.unique_name) { Action::Trade }
             else if source.route.is_some() || source.remaining_mastery.is_some_and(|left| left > 0) { Action::Acquire }
@@ -1150,9 +1163,7 @@ fn purchase(o: &Opportunity, observed: &Observed) -> Option<Purchase> {
     if !matches!(o.action, Action::Buy | Action::Farm | Action::Trade | Action::Acquire) { return None; }
     let source = &o.source;
     let tradeable = |path: &str| observed.tradeable.contains(path);
-    // A whole item from its route is traded whole, whatever stub recipe the
-    // catalogue lists for it.
-    let recipe = if o.action == Action::Acquire { None } else { observed.recipes.get(&source.unique_name) };
+    let recipe = observed.recipe(source);
     let requirements = o.craft.as_ref().map(|plan| plan.requirements.as_slice()).unwrap_or_default();
     let parts: Vec<PartListing> = recipe.map(|components| purchasable(components, &tradeable)).unwrap_or_default()
         .into_iter()
