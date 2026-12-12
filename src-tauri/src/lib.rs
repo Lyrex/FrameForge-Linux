@@ -99,7 +99,8 @@ pub(crate) fn launch_monitor(app: &tauri::AppHandle, state: &AppState) -> Result
     let catalog = {
         let items = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let relic_drops = state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        monitor::build_monitor_catalog(&items, &state.corrections, &relic_drops)
+        let recipes = Arc::clone(&state.recipes.lock().unwrap_or_else(|e| e.into_inner()));
+        monitor::build_monitor_catalog(&items, &state.corrections, &relic_drops, &recipes)
     };
 
     // Channel for the blob capture thread to deliver a parsed BlobInventory to the monitor loop.
@@ -235,6 +236,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Serve the last catalogue written, however old — the frontend revalidates
     // it in the background once the window is up. `fallback_items` is the floor
     // for a first launch with no network.
+    let corrections = load_corrections(&config_dir.join("corrections.json"));
     let cached_catalogue = cache::load::<wfcd::FetchResult>(CATALOGUE_CACHE).map(|c| c.data);
     let (
         initial_items,
@@ -246,8 +248,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         initial_syndicate_catalog,
     ) = match cached_catalogue {
         Some(c) => (
-            patch_catalogue_items(c.items),
-            c.recipes,
+            patch_catalogue_items(c.items, &corrections),
+            mastery_recipe::normalize_recipes(c.recipes),
             c.relic_drops,
             patch_drop_locations(c.drop_locations),
             c.relic_rewards,
@@ -286,7 +288,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             (k.clone(), mc)
         })
         .collect();
-    let corrections = load_corrections(&config_dir.join("corrections.json"));
     // Before any command can read the log: rows recorded for a path before it
     // was ignored would otherwise show until the seven-day prune.
     for (path, c) in &corrections {
@@ -544,7 +545,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             diagnostics::toggle_debug_categorization,
             catalogue::get_recipe,
             catalogue::get_recipes_bulk,
-            catalogue::get_blueprint_results,
             catalogue::get_relic_drops,
             wfcd::get_drop_data,
             wfm_commands::fetch_wfm_items,

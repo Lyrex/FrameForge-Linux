@@ -13,9 +13,12 @@ export interface CatalogItem {
 }
 
 export interface CraftingJob {
+  /** Holds the path of the blueprint in the Foundry. */
   unique_name: string;
   item_name: string;
   completion_ms: number;
+  /** The item the blueprint builds, or the blueprint path when the recipes were not loaded. */
+  result: string;
 }
 
 export type QuantityMap = Record<string, number>;

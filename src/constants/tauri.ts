@@ -46,7 +46,6 @@ export const TAURI_COMMANDS = {
   SAVE_SETTINGS: "save_settings",
   GET_CURRENT_QUANTITIES: "get_current_quantities",
   GET_RECIPES_BULK: "get_recipes_bulk",
-  GET_BLUEPRINT_RESULTS: "get_blueprint_results",
   STARTUP_MARK: "startup_mark",
   SAVE_RIVEN_ROLL: "save_riven_roll",
   MOVE_OVERLAY_OFFSCREEN: "move_overlay_offscreen",

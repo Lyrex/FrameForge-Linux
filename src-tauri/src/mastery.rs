@@ -6,9 +6,9 @@ use crate::app_state::{AppState, CorrectionEntry};
 use crate::catalogue::fix_category;
 use crate::inventory_state::{inventory_path_aliases, load_inventory_state_cache, InventoryStateCache, CREDITS_PATH};
 use crate::mastery_nodes;
-use crate::mastery_progress::{MasteryPlan, PlayerProgress, Provenance, ProvenanceState};
+use crate::mastery_progress::{MasteryPlan, PlayerProgress, PurchaseComparison, Provenance, ProvenanceState};
 use crate::memory_scanner::BlobAffiliation;
-use crate::mastery_recipe::{blueprint_results, catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
+use crate::mastery_recipe::{catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
 use crate::mastery_relics::{Relics, RelicRoute};
 use crate::mastery_rules::{self, Unobtainable};
 use crate::monitor::CraftingJob;
@@ -450,6 +450,20 @@ pub(crate) struct Observed<'a> {
     pub(crate) now_ms: i64,
 }
 
+impl<'a> Observed<'a> {
+    /// Kuva, Tenet and Coda weapons and Conservation companions come whole
+    /// from their route, so the stub recipe the catalogue lists for them is
+    /// never crafted.
+    fn recipe(&self, source: &MasterySource) -> Option<&'a [RecipeComponent]> {
+        if whole_from_route(source) { return None; }
+        self.recipes.get(&source.unique_name).map(Vec::as_slice)
+    }
+}
+
+fn whole_from_route(source: &MasterySource) -> bool {
+    matches!(source.route, Some(RouteKind::Adversary | RouteKind::Conservation))
+}
+
 /// Planning every recipe against the inventory is too slow for the thread
 /// a sync command runs on, so the work goes to the blocking pool.
 #[tauri::command]
@@ -498,7 +512,7 @@ fn with_observed<R>(state: &AppState, f: impl FnOnce(MasteryOverview, Option<&Ob
             .filter(|i| i.category == "Relics")
             .map(|i| (i.unique_name.clone(), i.name.clone()))
             .collect();
-        (build_mastery_overview(&items, &state.corrections, record, &excluded), skills, affiliations, relic_names, market_items(&items), catalogue_index(&items))
+        (build_mastery_overview(&items, &state.corrections, record, &excluded), skills, affiliations, relic_names, market_items(&items, &state.corrections), catalogue_index(&items))
     };
     let Some(inventory) = planning_inventory(load_inventory_state_cache(&state.inventory_state_cache_path)) else {
         return f(overview, None);
@@ -549,24 +563,14 @@ fn planning_inventory(inventory: InventoryStateCache) -> Option<InventoryStateCa
 }
 
 /// Prime parts carry a ducat value; the catalogue's `tradable` flag covers
-/// whole items players sell, such as Baro and syndicate weapons.
-///
-/// WFCD marks some genuinely non-tradeable items `tradable: true`. Without
-/// this exclusion they pass the filter below and show up as a spurious
-/// "not listed" purchase/component — e.g. "Orokin Ducats x1000" on the
-/// Paracesis recipe (Ducats are a currency, never a listable item), or
-/// "Ignis Wraith: not listed" in the With Platinum tab (bound reward
-/// weapon — untradeable even as a blueprint, confirmed on the wiki; the
-/// other Wraith/Vandal clantech weapons are genuinely tradeable, so this
-/// is a per-item fix, not a category exclusion).
-const NON_TRADEABLE_OVERRIDE: &[&str] = &[
-    "/Lotus/Types/Items/MiscItems/PrimeBucks",            // Orokin Ducats
-    "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith", // Ignis Wraith
-];
-
-fn market_items(items: &[WfcdItem]) -> HashSet<String> {
+/// whole items players sell, such as Baro and syndicate weapons. WFCD marks
+/// some untradeable items `tradable: true`, and the corrections table holds
+/// those back. Orokin Ducats are a currency, and Ignis Wraith is a bound
+/// reward even as a blueprint, while the other Wraith and Vandal clantech
+/// weapons do trade.
+fn market_items(items: &[WfcdItem], corrections: &HashMap<String, CorrectionEntry>) -> HashSet<String> {
     items.iter()
-        .filter(|i| !NON_TRADEABLE_OVERRIDE.contains(&i.unique_name.as_str()))
+        .filter(|i| corrections.get(&i.unique_name).and_then(|c| c.tradeable_wfm) != Some(false))
         .filter(|i| i.ducats.is_some() || i.tradable == Some(true))
         .map(|i| i.unique_name.clone())
         .collect()
@@ -732,11 +736,9 @@ struct LevelledCopy {
 
 impl<'a> Rows<'a> {
     fn new(by_name: &'a HashMap<&'a str, &'a MasterySource>, observed: &Observed<'a>) -> Self {
-        let blueprint_results = blueprint_results(observed.recipes);
         let mut building: HashMap<&'a str, i64> = HashMap::new();
         for job in observed.crafting {
-            let result = blueprint_results.get(job.unique_name.as_str()).copied().unwrap_or(&job.unique_name);
-            building.entry(result).and_modify(|done| *done = (*done).min(job.completion_ms)).or_insert(job.completion_ms);
+            building.entry(job.result.as_str()).and_modify(|done| *done = (*done).min(job.completion_ms)).or_insert(job.completion_ms);
         }
         let copies: HashMap<&'a str, LevelledCopy> = observed.owned_levels.iter()
             .filter_map(|(path, levels)| {
@@ -768,11 +770,10 @@ impl<'a> Rows<'a> {
         let owned = owned_level.is_some() || observed.owned.get(&source.unique_name).is_some_and(|&copies| copies > 0);
         let build_completion_ms = self.building.get(source.unique_name.as_str()).copied();
         let vendors = self.vendors.get(source.unique_name.as_str()).cloned().unwrap_or_default();
-        let whole_from_route = matches!(source.route, Some(RouteKind::Adversary | RouteKind::Conservation));
         let action = if owned { Action::Level }
             else if build_completion_ms.is_some() { Action::Claim }
-            else if whole_from_route { Action::Acquire }
-            else if observed.recipes.contains_key(&source.unique_name) { Action::Farm }
+            else if whole_from_route(source) { Action::Acquire }
+            else if observed.recipe(source).is_some() { Action::Farm }
             else if !vendors.is_empty() { Action::Buy }
             else if observed.tradeable.contains(&source.unique_name) { Action::Trade }
             else if source.route.is_some() || source.remaining_mastery.is_some_and(|left| left > 0) { Action::Acquire }
@@ -784,11 +785,11 @@ impl<'a> Rows<'a> {
 fn settle<'a>(o: &mut Opportunity, rows: &'a Rows<'a>, ledger: &mut Ledger<'a>, observed: &Observed<'a>) {
     if o.action == Action::Level && o.craft.is_none() {
         if let Some(forma) = rows.forma.get(o.source.unique_name.as_str()) {
-            o.craft = Some(ledger.plan_ingredients(&o.source.unique_name, forma));
+            o.craft = Some(ledger.plan_ingredients(forma));
         }
     }
     if o.action == Action::Farm && o.craft.is_none() {
-        let mut plan = ledger.plan(&o.source.unique_name, &observed.recipes[&o.source.unique_name]);
+        let mut plan = ledger.plan(&observed.recipes[&o.source.unique_name]);
         // A built replacement still leaves the owned copy's mastery at risk.
         // Levelling never grants the ledger permission to consume that copy.
         plan.level_first = plan.requirements.iter().filter(|r| r.needed > r.from_stock)
@@ -861,7 +862,7 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     let mut crafting: Vec<usize> = (0..opportunities.len()).filter(|&i| opportunities[i].action == Action::Farm).collect();
     let standalone: HashMap<String, u8> = crafting.iter().map(|&i| {
         let path = &opportunities[i].source.unique_name;
-        let plan = ledger.clone().plan(path, &observed.recipes[path]);
+        let plan = ledger.clone().plan(&observed.recipes[path]);
         let rank = if plan.craftable_now() { 0 }
             else if plan.buildable() { 1 }
             else if plan.shortages().any(|r| observed.relics.is_part(&r.unique_name)) { 3 }
@@ -1129,7 +1130,7 @@ fn intrinsic_entry(entry: &mut PlanEntry, system: &mastery_rules::IntrinsicSyste
 /// later target sees the surplus. Returns the note naming what was bought,
 /// or `None` where nothing is priced and the preview stands.
 fn settle_with_purchase<'a>(o: &mut Opportunity, source: &MasterySource, rows: &'a Rows<'a>, ledger: &mut Ledger<'a>, observed: &Observed<'a>, plan: &MasteryPlan) -> Option<String> {
-    let full = plan.purchase_comparison == "full";
+    let full = plan.purchase_comparison == PurchaseComparison::Full;
     let mut preview = ledger.clone();
     settle(o, rows, &mut preview, observed);
     let purchase = o.purchase.clone();
@@ -1162,11 +1163,9 @@ fn purchase(o: &Opportunity, observed: &Observed) -> Option<Purchase> {
     if !matches!(o.action, Action::Buy | Action::Farm | Action::Trade | Action::Acquire) { return None; }
     let source = &o.source;
     let tradeable = |path: &str| observed.tradeable.contains(path);
-    // A whole item from its route is traded whole, whatever stub recipe the
-    // catalogue lists for it.
-    let recipe = if o.action == Action::Acquire { None } else { observed.recipes.get(&source.unique_name) };
+    let recipe = observed.recipe(source);
     let requirements = o.craft.as_ref().map(|plan| plan.requirements.as_slice()).unwrap_or_default();
-    let parts: Vec<PartListing> = recipe.map(|components| purchasable(&source.unique_name, components, &tradeable)).unwrap_or_default()
+    let parts: Vec<PartListing> = recipe.map(|components| purchasable(components, &tradeable)).unwrap_or_default()
         .into_iter()
         .map(|part| PartListing {
             listing: listing(to_wfm_slug(&part.name), part.name, observed.quotes),
@@ -1401,17 +1400,7 @@ pub(crate) fn build_mastery_overview(
     }
     let mut sources: HashMap<String, MasterySource> = HashMap::new();
 
-    // The Plexus has no WFCD entry. A stand-in carrying only the path is
-    // enough: the loop reads name, category and cap from the table row.
-    let catalogued: HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
-    let table_only: Vec<WfcdItem> = corrections.values()
-        .filter(|c| !catalogued.contains(c.path.as_str())
-            && c.name.as_deref().is_some_and(|n| !n.is_empty())
-            && mastery_rules::masterable(Some(c), None, &c.path) == Some(true))
-        .map(|c| WfcdItem { unique_name: c.path.clone(), ..Default::default() })
-        .collect();
-
-    for i in items.iter().chain(&table_only) {
+    for i in items {
         if i.unique_name.contains("PvPVariant") { continue; }
         // Alias secondaries carry no credit of their own; the canonical entry does.
         if aliases.contains_key(i.unique_name.as_str()) { continue; }
@@ -1569,6 +1558,16 @@ mod tests {
         (path.into(), CorrectionEntry {
             path: path.into(), name: name.map(Into::into), category: Some(category.into()), ..Default::default()
         })
+    }
+
+    #[test]
+    fn bundled_corrections_keep_ducats_and_ignis_wraith_off_the_market() {
+        const DUCATS: &str = "/Lotus/Types/Items/MiscItems/PrimeBucks";
+        const IGNIS_WRAITH: &str = "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith";
+        let tradable = |name, path| WfcdItem { tradable: Some(true), ..item(name, path, "Rifle", "LongGuns", "Primary", Some(true)) };
+        let items = [tradable("Orokin Ducats", DUCATS), tradable("Ignis Wraith", IGNIS_WRAITH), tradable("Braton", BRATON)];
+        let corrections = crate::app_state::load_corrections(std::path::Path::new(""));
+        assert_eq!(market_items(&items, &corrections), HashSet::from([BRATON.to_string()]));
     }
 
     fn catalog() -> Vec<WfcdItem> {
@@ -1857,8 +1856,9 @@ mod tests {
             path: PLEXUS.into(), name: Some("Plexus".into()), category: Some("Railjack".into()),
             masterable: Some(true), ..Default::default()
         });
+        let catalog = crate::catalogue::with_table_only(catalog(), &corrections);
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(PLEXUS, 640_341)]);
-        let overview = build_mastery_overview(&catalog(), &corrections, &progress, &HashSet::new());
+        let overview = build_mastery_overview(&catalog, &corrections, &progress, &HashSet::new());
         assert_eq!(names(&overview, "Vehicles"), ["Bad Baby", "Plexus", "Voidrig"]);
         let plexus = source(&overview, PLEXUS);
         assert_eq!((plexus.cap, plexus.earned_rank, plexus.state), (30, Some(25), MasteryState::Partial));
@@ -1866,7 +1866,7 @@ mod tests {
         assert_eq!(overview.counts.total, 17 + INTRINSIC_ROWS + CHART_ROWS);
 
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
-        let overview = build_mastery_overview(&catalog(), &corrections, &progress, &HashSet::new());
+        let overview = build_mastery_overview(&catalog, &corrections, &progress, &HashSet::new());
         assert_eq!((source(&overview, PLEXUS).earned_rank, source(&overview, PLEXUS).state), (Some(0), MasteryState::Missing));
     }
 
@@ -1956,8 +1956,8 @@ mod tests {
         }
     }
 
-    fn job(blueprint: &str, completion_ms: i64) -> CraftingJob {
-        CraftingJob { unique_name: blueprint.into(), item_name: String::new(), completion_ms }
+    fn job(blueprint: &str, result: &str, completion_ms: i64) -> CraftingJob {
+        CraftingJob { unique_name: blueprint.into(), item_name: String::new(), completion_ms, result: result.into() }
     }
 
     fn summary(opportunities: &[Opportunity]) -> Vec<(&str, Action, Option<u32>, Access)> {
@@ -2246,7 +2246,7 @@ mod tests {
             (BRATON.to_string(), vec![5, 12]), (GRIMOIRE.to_string(), vec![30]), (EXCALIBUR_PRIME.to_string(), vec![30]),
         ].into();
         let owned: HashMap<String, i64> = [(SIRIUS.to_string(), 1), (BRATON.to_string(), 1)].into();
-        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", 999_000), job("/Lotus/Types/Recipes/Mechs/VoidrigBlueprint", 1_001_000)];
+        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", KUVA, 999_000), job("/Lotus/Types/Recipes/Mechs/VoidrigBlueprint", MECH, 1_001_000)];
         let recipes: HashMap<String, Vec<RecipeComponent>> = [
             recipe(KUVA, "/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint"),
             recipe(MECH, "/Lotus/Types/Recipes/Mechs/VoidrigBlueprint"),
@@ -2440,7 +2440,7 @@ mod tests {
     fn one_result_per_source_keeps_the_other_routes_as_details() {
         let owned = HashMap::new();
         let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![10])].into();
-        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", 0)];
+        let crafting = [job("/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint", KUVA, 0)];
         let recipes: HashMap<String, Vec<RecipeComponent>> = [recipe(KUVA, "/Lotus/Types/Recipes/Weapons/KuvaKarakBlueprint")].into();
         let offers: HashMap<String, Vec<SyndicateOffer>> = [("Kahl's Garrison".to_string(), vec![offer(KUVA, "Champion", None)])].into();
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 50_000)]);
@@ -2732,7 +2732,7 @@ mod tests {
     const BRATON_PRIME_BP: &str = "/Lotus/Types/Recipes/Weapons/BratonPrimeBlueprint";
     const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
     const RECEIVER: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiverComponent";
-    const RECEIVER_BP: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiver";
+    const RECEIVER_BP: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiverBlueprint";
     const PRISMA_GORGON: &str = "/Lotus/Weapons/Grineer/LongGuns/VoidTraderGorgon/VTGorgon";
     const DERA_VANDAL: &str = "/Lotus/Weapons/ClanTech/Energy/DeraVandal";
     const DERA_VANDAL_BP: &str = "/Lotus/Types/Recipes/Weapons/DeraVandalBlueprint";
@@ -2800,6 +2800,8 @@ mod tests {
         };
 
         let overview = with_market(&market);
+        let craft = overview.opportunities.iter().find(|o| o.source.unique_name == BRATON_PRIME).and_then(|o| o.craft.as_ref()).expect("craft");
+        assert_eq!(craft.credits, Some(20_000), "the receiver blueprint's nested cost counts");
         let braton = purchase_of(&overview, BRATON_PRIME);
         assert_eq!(braton.parts.iter().map(|p| (p.listing.slug.as_str(), p.needed, p.short, p.listing.price, p.listing.fetched_at)).collect::<Vec<_>>(), [
             ("braton_prime_blueprint", 1, 1, Some(25), Some(NOW - 60)),
@@ -3039,7 +3041,7 @@ mod tests {
     }
 
     fn plan(target: u32, selections: &[&str]) -> MasteryPlan {
-        MasteryPlan { target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: String::new() }
+        MasteryPlan { target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: PurchaseComparison::Cheapest }
     }
 
     fn entry_summary(evaluation: &PlanEvaluation) -> Vec<(&str, Option<Action>, Option<u32>, bool, Vec<String>)> {
@@ -3076,29 +3078,27 @@ mod tests {
 
     #[test]
     fn platinum_plan_credits_set_surplus_before_expanding_later_targets() {
-        const RECEIVER_BLUEPRINT: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeReceiverBlueprint";
         let (owned, levels, offers) = (HashMap::new(), HashMap::new(), HashMap::new());
-        let (braton, mut components) = braton_prime_recipe();
-        components[2].components[0].unique_name = RECEIVER_BLUEPRINT.into();
+        let (braton, components) = braton_prime_recipe();
         let barrel = components[1].clone();
         let recipes: HashMap<String, Vec<RecipeComponent>> = [(braton, components), (DERA_VANDAL.into(), vec![barrel])].into();
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[]);
         let stock: HashMap<String, i64> = [(BARREL, 1), (FERRITE, 100), (CREDITS_PATH, 50_000)]
             .into_iter().map(|(p, n)| (p.into(), n)).collect();
-        let tradeable: HashSet<String> = [BRATON_PRIME_BP, BARREL, RECEIVER_BLUEPRINT].into_iter().map(String::from).collect();
+        let tradeable: HashSet<String> = [BRATON_PRIME_BP, BARREL, RECEIVER_BP].into_iter().map(String::from).collect();
         let mut market = quotes(&[("braton_prime_blueprint", quote(Some(10), Some(NOW))),
             ("braton_prime_receiver_blueprint", quote(Some(10), Some(NOW))),
             ("braton_prime_barrel", quote(Some(10), Some(NOW)))]);
         let overview = build_mastery_overview(&catalog_with_market(), &corrections(), &progress, &HashSet::new());
         for (set_price, comparison, route, price, second_purchase) in [
-            (5, "cheapest", Route::Set, 5, false), (25, "cheapest", Route::Parts, 20, true),
-            (25, "full", Route::Set, 25, false), (35, "full", Route::Parts, 30, false),
+            (5, PurchaseComparison::Cheapest, Route::Set, 5, false), (25, PurchaseComparison::Cheapest, Route::Parts, 20, true),
+            (25, PurchaseComparison::Full, Route::Set, 25, false), (35, PurchaseComparison::Full, Route::Parts, 30, false),
         ] {
             market.insert("braton_prime_set".into(), quote(Some(set_price), Some(NOW)));
             let observed = Observed { stock: &stock, tradeable: &tradeable, quotes: &market, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
             let mut selected = plan(31, &[BRATON_PRIME, DERA_VANDAL]);
             selected.view = "platinum".into();
-            selected.purchase_comparison = comparison.into();
+            selected.purchase_comparison = comparison;
             let evaluation = evaluate(&overview, Some(&observed), &selected);
             for entry in &evaluation.entries {
                 let craft = entry.opportunity.as_ref().and_then(|o| o.craft.as_ref()).expect("recipe target");
@@ -3107,7 +3107,7 @@ mod tests {
             assert_eq!(evaluation.entries[1].opportunity.as_ref().expect("later target").purchase.is_some(), second_purchase);
             let first = evaluation.entries[0].opportunity.as_ref().expect("first target");
             let purchase = first.purchase.as_ref().expect("purchased parts");
-            assert_eq!(if comparison == "full" { purchase.full_purchase } else { purchase.cheapest_finish }, Some(Cost { platinum: price, route }));
+            assert_eq!(if comparison == PurchaseComparison::Full { purchase.full_purchase } else { purchase.cheapest_finish }, Some(Cost { platinum: price, route }));
             assert_eq!(first.craft.as_ref().expect("craft").credits, Some(20_000));
             selected.view = "suggestions".into();
             assert!(evaluate(&overview, Some(&observed), &selected).entries[0].opportunity.as_ref().and_then(|o| o.craft.as_ref()).expect("craft").shortages().next().is_some());
@@ -3351,7 +3351,7 @@ mod tests {
         let owned = [(bolto.to_string(), 1)].into();
         let levels = [(bolto.to_string(), vec![12])].into();
         let offers = HashMap::new();
-        let jobs = [job(lato, 5_000_000)];
+        let jobs = [job(lato, lato, 5_000_000)];
         let catalogue = [(bolto.to_string(), Art { image_name: Some("bolto.png".into()), category: "Secondary".into() })].into();
         let gear = Observed { catalogue: &catalogue, ..observed_gear(&owned, &levels, &jobs, &recipes, &offers, Some(30)) };
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(bolto, 72_000)]);

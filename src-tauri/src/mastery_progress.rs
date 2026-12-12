@@ -50,7 +50,18 @@ pub(crate) struct MasteryPlan {
     #[serde(default)]
     pub(crate) intrinsic_targets: HashMap<String, HashMap<String, u32>>,
     #[serde(default)]
-    pub(crate) purchase_comparison: String,
+    pub(crate) purchase_comparison: PurchaseComparison,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PurchaseComparison {
+    /// Plans saved before the comparison was chosen hold an empty string.
+    #[default]
+    #[serde(alias = "")]
+    Cheapest,
+    PerPlatinum,
+    Full,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
@@ -420,7 +431,7 @@ mod tests {
 
     fn plan(target: u32, selections: &[&str]) -> MasteryPlan {
         MasteryPlan {
-            target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: String::new(),
+            target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: PurchaseComparison::Cheapest,
         }
     }
 
@@ -476,6 +487,19 @@ mod tests {
         assert!(progress.record().plan.is_some());
         progress.clear();
         assert!(std::fs::read_to_string(&path).unwrap().contains("\"plan\""), "clearing the cache does not drop it either");
+    }
+
+    #[test]
+    fn purchase_comparison_round_trips_and_an_empty_stored_value_reads_as_cheapest() {
+        for (comparison, text) in [(PurchaseComparison::Cheapest, "cheapest"), (PurchaseComparison::PerPlatinum, "per_platinum"), (PurchaseComparison::Full, "full")] {
+            let json = serde_json::to_string(&comparison).expect("serialises");
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(serde_json::from_str::<PurchaseComparison>(&json).expect("loads"), comparison);
+        }
+        let stored: MasteryPlan = serde_json::from_str(r#"{"target":12,"view":"suggestions","selections":[],"purchase_comparison":""}"#).expect("stored plan loads");
+        assert_eq!(stored.purchase_comparison, PurchaseComparison::Cheapest);
+        let older: MasteryPlan = serde_json::from_str(r#"{"target":12,"view":"suggestions","selections":[]}"#).expect("older plan loads");
+        assert_eq!(older.purchase_comparison, PurchaseComparison::Cheapest);
     }
 
     #[test]

@@ -36,7 +36,7 @@ pub struct WfcdItem {
     pub bp_cost: Option<u32>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecipeComponent {
     pub unique_name: String,
     pub name: String,
@@ -1194,9 +1194,10 @@ fn record_drops(
 /// ships every relic with an empty `rewards[]` (see `parse_relics_rewards_from_drop_data`),
 /// but the name/uniqueName pair on the relic entry itself is still intact, so
 /// it can still be used to path-key the warframe-drop-data fallback rewards,
-/// which otherwise have no uniqueName of their own.
-fn build_relic_name_to_path(json: Option<&serde_json::Value>) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+/// which otherwise have no uniqueName of their own. Two relics can share a
+/// name. "Lith G12" is both `SevagothPrimeD` and `SevagothPrimeE`.
+fn build_relic_name_to_path(json: Option<&serde_json::Value>) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
     let Some(relics) = json.and_then(|v| v.as_array()) else { return out };
     for relic in relics {
         let (Some(name), Some(unique)) = (
@@ -1204,7 +1205,7 @@ fn build_relic_name_to_path(json: Option<&serde_json::Value>) -> HashMap<String,
             relic.get("uniqueName").and_then(|v| v.as_str()),
         ) else { continue };
         if !name.is_empty() && !unique.is_empty() {
-            out.insert(name.to_string(), unique.to_string());
+            out.entry(name.to_string()).or_default().push(unique.to_string());
         }
     }
     out
@@ -1215,9 +1216,8 @@ fn build_relic_name_to_path(json: Option<&serde_json::Value>) -> HashMap<String,
 /// for every entry (observed since 2026-10). This source
 /// has no relic uniqueName (EE.log path) and no per-reward uniqueName, only
 /// display names, so the relic path is resolved through `relic_name_to_path`
-/// and `unique_name` through `name_to_unique`, a lowercased item-name →
-/// uniqueName index built from the finished catalog. A relic whose path stays
-/// unknown is skipped.
+/// and every `unique_name` is left empty for `resolve_reward_paths` to fill.
+/// A relic whose path stays unknown is skipped.
 /// Like WFCD's own data, this source's `rewards[].rarity` string never labels
 /// the 3-slot Common tier (it mislabels those "Uncommon" too), so rarity is
 /// derived structurally from `chance` grouping, exactly as `parse_relics_rewards`
@@ -1226,8 +1226,7 @@ fn build_relic_name_to_path(json: Option<&serde_json::Value>) -> HashMap<String,
 fn parse_relics_rewards_from_drop_data(
     json: Option<&serde_json::Value>,
     image_by_name: &HashMap<String, String>,
-    name_to_unique: &HashMap<String, String>,
-    relic_name_to_path: &HashMap<String, String>,
+    relic_name_to_path: &HashMap<String, Vec<String>>,
 ) -> HashMap<String, Vec<RelicReward>> {
     let json = match json {
         Some(v) => v,
@@ -1269,7 +1268,6 @@ fn parse_relics_rewards_from_drop_data(
         let mut reward_list: Vec<RelicReward> = rewards_arr.iter().filter_map(|r| {
             let name = r.get("itemName").and_then(|v| v.as_str())?.to_string();
             if name.is_empty() { return None; }
-            let unique_name = name_to_unique.get(&name.to_lowercase()).cloned().unwrap_or_default();
             let chance = r.get("chance").and_then(|v| v.as_f64());
             let slot_count = chance.and_then(|c| chance_counts.get(&format!("{c:.2}")).copied());
             let rarity = match slot_count {
@@ -1290,13 +1288,13 @@ fn parse_relics_rewards_from_drop_data(
                     let no_bp = name.to_lowercase().replace(" blueprint", "");
                     image_by_name.get(&no_bp).cloned()
                 });
-            Some(RelicReward { unique_name, name, rarity, image_name, chance })
+            Some(RelicReward { unique_name: String::new(), name, rarity, image_name, chance })
         }).collect();
 
         reward_list.sort_by_key(|r| match r.rarity.as_str() { "Silver" => 1u8, "Gold" => 2, _ => 0 });
         if !reward_list.is_empty() {
             match relic_name_to_path.get(&display_name) {
-                Some(path) => { result.insert(path.clone(), reward_list); }
+                Some(paths) => result.extend(paths.iter().map(|path| (path.clone(), reward_list.clone()))),
                 None => unresolved.push(display_name),
             }
         }
@@ -1306,6 +1304,37 @@ fn parse_relics_rewards_from_drop_data(
     }
 
     result
+}
+
+/// DE's name tables win over catalogue items. The catalogue also lists an
+/// archwing part's built component under its blueprint's name ("Odonata Prime
+/// Harness Blueprint"), and relics drop the blueprint.
+fn paths_by_name(items: &[WfcdItem], resolver: &NameResolver) -> HashMap<String, String> {
+    let mut out: HashMap<String, String> = items.iter().map(|i| (i.name.to_lowercase(), i.unique_name.clone())).collect();
+    out.extend(resolver.by_unique.keys()
+        .chain(resolver.blueprint_result.keys())
+        .filter_map(|unique| Some((resolver.resolve(unique)?.to_lowercase(), unique.clone()))));
+    out
+}
+
+/// The count prefix is dropped for the lookup, so "2X Forma Blueprint" resolves
+/// to the Forma Blueprint. A reward no name table knows keeps its empty path
+/// and is returned with a relic that lists it.
+fn resolve_reward_paths(tables: &mut HashMap<String, Vec<RelicReward>>, paths_by_name: &HashMap<String, String>) -> BTreeMap<String, String> {
+    let mut unresolved: BTreeMap<String, String> = BTreeMap::new();
+    for (relic, table) in tables.iter_mut() {
+        for reward in table.iter_mut().filter(|r| r.unique_name.is_empty()) {
+            let name = match reward.name.split_once("X ") {
+                Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+                _ => &reward.name,
+            };
+            match paths_by_name.get(&name.to_lowercase()) {
+                Some(path) => reward.unique_name = path.clone(),
+                None => { unresolved.entry(reward.name.clone()).or_insert_with(|| relic.clone()); }
+            }
+        }
+    }
+    unresolved
 }
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -1853,11 +1882,8 @@ fn fetch_from_wfcd(
     // for the EE.log-path lookup. Relics.json wins per-relic when both have an
     // entry; drop-data fills in any relic missing from Relics.json entirely.
     let mut relic_rewards = parse_relics_rewards(relics_json, &image_by_name);
-    let name_to_unique: HashMap<String, String> = items.iter()
-        .map(|i| (i.name.to_lowercase(), i.unique_name.clone()))
-        .collect();
     let relic_name_to_path = build_relic_name_to_path(relics_json);
-    let drop_data_rewards = parse_relics_rewards_from_drop_data(drop_data_json, &image_by_name, &name_to_unique, &relic_name_to_path);
+    let drop_data_rewards = parse_relics_rewards_from_drop_data(drop_data_json, &image_by_name, &relic_name_to_path);
     if relic_rewards.is_empty() {
         warn!("Relics.json rewards empty upstream — using warframe-drop-data for relic rewards");
         relic_rewards = drop_data_rewards;
@@ -1869,6 +1895,10 @@ fn fetch_from_wfcd(
         if filled > 0 {
             info!(filled, "filled in relics missing from Relics.json using warframe-drop-data");
         }
+    }
+    let unresolved = resolve_reward_paths(&mut relic_rewards, &paths_by_name(&items, &resolver));
+    if !unresolved.is_empty() {
+        warn!(count = unresolved.len(), rewards = ?unresolved, "relic rewards with no known path");
     }
 
     let mut relic_drops: HashMap<String, Vec<String>> = HashMap::new();
@@ -2130,6 +2160,84 @@ mod tests {
         assert_eq!(at(BARREL), Some(vec![("Corrupted Vor", Some(50.0)), ("Cephalon Simaris", None)]));
         assert_eq!(at(CELL), Some(vec![("Corrupted Vor", Some(50.0)), ("Saturn/Titan (Survival), Rotation C", Some(12.5))]));
         assert!(!out.drop_locations.contains_key(AXI));
+    }
+
+    #[test]
+    fn empty_reward_paths_resolve_by_display_name() {
+        const KULLERVO: &str = "/Lotus/Powersuits/Kullervo/KullervoPrime";
+        const KULLERVO_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/KullervoPrimeBlueprint";
+        const FORMA_BP: &str = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+        const HARNESS: &str = "/Lotus/Types/Recipes/ArchwingRecipes/PrimeArchwing/PrimeArchwingChassisComponent";
+        const HARNESS_BP: &str = "/Lotus/Types/Recipes/ArchwingRecipes/PrimeArchwing/PrimeArchwingChassisBlueprint";
+        const RELIC: &str = "/Lotus/Types/Game/Projections/T3VoidProjectionKullervoPrimeABronze";
+        let pairs = |entries: &[(&str, &str)]| -> HashMap<String, String> { entries.iter().map(|&(a, b)| (a.to_string(), b.to_string())).collect() };
+        let resolver = NameResolver {
+            by_unique: pairs(&[(HARNESS, "Odonata Prime Harness")]),
+            blueprint_result: pairs(&[(KULLERVO_BP, KULLERVO), (FORMA_BP, "/Lotus/Types/Items/MiscItems/Forma"), (HARNESS_BP, HARNESS)]),
+            top_level: pairs(&[(KULLERVO, "Kullervo Prime"), ("/Lotus/Types/Items/MiscItems/Forma", "Forma")]),
+            ..Default::default()
+        };
+        // The catalogue lists the built harness under its blueprint's name.
+        let items = [WfcdItem { name: "Odonata Prime Harness Blueprint".into(), unique_name: HARNESS.into(), ..Default::default() }];
+        let reward = |name: &str| RelicReward { unique_name: String::new(), name: name.into(), rarity: "Bronze".into(), image_name: None, chance: None };
+        let mut tables: HashMap<String, Vec<RelicReward>> = [(RELIC.to_string(), vec![
+            reward("Kullervo Prime Blueprint"), reward("2X Forma Blueprint"), reward("Odonata Prime Harness Blueprint"), reward("Mystery Prime Part"),
+        ])].into();
+
+        let unresolved = resolve_reward_paths(&mut tables, &paths_by_name(&items, &resolver));
+
+        assert_eq!(tables[RELIC].iter().map(|r| (r.unique_name.as_str(), r.name.as_str())).collect::<Vec<_>>(), [
+            (KULLERVO_BP, "Kullervo Prime Blueprint"),
+            (FORMA_BP, "2X Forma Blueprint"),
+            (HARNESS_BP, "Odonata Prime Harness Blueprint"),
+            ("", "Mystery Prime Part"),
+        ]);
+        assert_eq!(unresolved, BTreeMap::from([("Mystery Prime Part".to_string(), RELIC.to_string())]));
+    }
+
+    #[test]
+    fn a_drop_data_only_relic_is_path_keyed_and_its_parts_get_a_relic_route() {
+        use crate::mastery_recipe::{CraftPlan, IngredientState, Requirement};
+        const KULLERVO: &str = "/Lotus/Powersuits/Kullervo/KullervoPrime";
+        const KULLERVO_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/KullervoPrimeBlueprint";
+        const NEO: &str = "/Lotus/Types/Game/Projections/T3VoidProjectionKullervoPrimeABronze";
+        const LITH_D: &str = "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothPrimeDBronze";
+        const LITH_E: &str = "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothPrimeEBronze";
+        let kullervo = serde_json::json!({ "name": "Kullervo Prime", "uniqueName": KULLERVO, "category": "Warframes" });
+        let export = serde_json::json!({ KULLERVO_BP: { "resultType": KULLERVO } });
+        // Relics.json knows the relic's path but ships no rewards for it.
+        let relics = serde_json::json!([
+            { "name": "Neo A17 Intact", "uniqueName": NEO, "rewards": [] },
+            { "name": "Lith G12 Intact", "uniqueName": LITH_D, "rewards": [] },
+            { "name": "Lith G12 Intact", "uniqueName": LITH_E, "rewards": [] },
+        ]);
+        let drop_data = serde_json::json!({ "relics": [
+            { "tier": "Neo", "relicName": "A17", "state": "Intact", "rewards": [
+                { "itemName": "Kullervo Prime Blueprint", "chance": 25.33, "rarity": "Uncommon" },
+                { "itemName": "Mystery Prime Part", "chance": 74.67, "rarity": "Uncommon" },
+            ] },
+            { "tier": "Lith", "relicName": "G12", "state": "Intact", "rewards": [{ "itemName": "Kullervo Prime Blueprint", "chance": 2.0, "rarity": "Rare" }] },
+        ] });
+        let out = fetch_from_wfcd(&[&kullervo], Some(&export), None, Some(&relics), None, None, None, Some(&drop_data)).expect("fixture builds");
+
+        let blueprint = (KULLERVO_BP.to_string(), "Kullervo Prime Blueprint".to_string());
+        assert_eq!(out.relic_rewards[NEO].iter().map(|r| (r.unique_name.clone(), r.name.clone())).next(), Some(blueprint.clone()));
+        assert!(crate::log_watcher::session_reward_cards(&[NEO.to_string()], &out.relic_rewards).contains(&blueprint));
+        // The one drop-data table for "Lith G12" fills both relics of that name.
+        assert!(out.relic_rewards.contains_key(LITH_D) && out.relic_rewards.contains_key(LITH_E));
+
+        let stock: HashMap<String, i64> = [(NEO.to_string(), 1)].into();
+        let names: HashMap<String, String> = [(NEO.to_string(), "Neo A17 Intact".to_string())].into();
+        let plan = CraftPlan {
+            requirements: vec![Requirement {
+                unique_name: KULLERVO_BP.into(), name: "Blueprint".into(), image_name: None, category: None, needed: 1, owned: 0, from_stock: 0, short: 1,
+                state: IngredientState::Missing, reusable: false, part_blueprint: false,
+            }],
+            ..Default::default()
+        };
+        let route = crate::mastery_relics::Relics::new(&stock, &out.relic_rewards, &names).route(&plan).expect("a relic part is short");
+        assert_eq!(route.parts.iter().map(|p| (p.unique_name.as_str(), p.relics.iter().map(|r| r.unique_name.as_str()).collect::<Vec<_>>(), p.dropped_by.clone())).collect::<Vec<_>>(),
+            [(KULLERVO_BP, vec![NEO], vec!["Neo A17".to_string()])]);
     }
 
     #[test]

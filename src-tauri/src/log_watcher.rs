@@ -1022,15 +1022,10 @@ pub(crate) fn build_relic_reward_catalog(
             "  No relics collected — using full catalog (FrameForge started mid-mission?)".to_string(),
         );
     }
-    let rewards: Vec<(String, String)> = {
+    let rewards = {
         let state = app.state::<AppState>();
         let reward_map = state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner());
-        ocr::reward_cards(
-            session_relics
-                .iter()
-                .filter_map(|path| reward_map.get(path.as_str()))
-                .flat_map(|rewards| rewards.iter().map(|reward| (reward.unique_name.clone(), reward.name.clone()))),
-        )
+        session_reward_cards(session_relics, &reward_map)
     };
     if rewards.is_empty() {
         return (
@@ -1048,6 +1043,18 @@ pub(crate) fn build_relic_reward_catalog(
         session_relics.len(), rewards.len(), session_relics, sample
     );
     (std::sync::Arc::new(rewards), log)
+}
+
+pub(crate) fn session_reward_cards(
+    session_relics: &[String],
+    tables: &HashMap<String, Vec<crate::wfcd::RelicReward>>,
+) -> Vec<(String, String)> {
+    ocr::reward_cards(
+        session_relics
+            .iter()
+            .filter_map(|path| tables.get(path.as_str()))
+            .flat_map(|rewards| rewards.iter().map(|reward| (reward.unique_name.clone(), reward.name.clone()))),
+    )
 }
 
 /// Build a fallback OCR catalog when the initial cache was empty at monitor startup.
