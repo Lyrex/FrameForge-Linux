@@ -5,7 +5,7 @@
 //! the cache root, the user's settings in the config root, the database and the
 //! auction IDs in the data root, and logs, debug dumps and scan results in the
 //! state root.
-//! `init` carries the irreplaceable files over from the old layout.
+//! `migrate` carries the irreplaceable files over from the old layout.
 
 use std::fs;
 use std::io;
@@ -85,25 +85,27 @@ pub struct Roots {
 }
 
 /// The only place directories get created: the lookups below are pure so hot
-/// callers can use them freely. Doing nothing when the old directory is gone
-/// makes the migration safe to run on every launch, so no marker file records
-/// that it ran. A root deleted mid-session comes back through the write
-/// helpers, which recreate the parent of whatever they write.
+/// callers can use them freely. A root deleted mid-session comes back through
+/// the write helpers, which recreate the parent of whatever they write.
 pub fn init() -> Result<Roots, PathError> {
     if let Some(root) = std::env::var_os("FRAMEFORGE_ROOT").filter(|root| !root.is_empty()) {
         let _ = ROOT_OVERRIDE.set(PathBuf::from(root));
     }
-    let roots = Roots {
+    Ok(Roots {
         config: ensure(config_dir()?)?,
         data: ensure(data_dir()?)?,
         cache: ensure(cache_dir()?)?,
         state: ensure(state_dir()?)?,
-    };
+    })
+}
+
+/// Doing nothing when the old directory is gone makes the migration safe to
+/// run on every launch, so no marker file records that it ran.
+pub fn migrate(roots: &Roots) {
     touch_cache_tag(&roots.cache);
     // First, so a scan file already in the cache dir beats an older legacy copy.
     move_scan_state(&roots.cache, &roots.state);
     migrate_into(&legacy_root(), &roots.config, &roots.data, &roots.state);
-    Ok(roots)
 }
 
 /// Downloaded catalogues, price snapshots, item images, OCR models: anything
