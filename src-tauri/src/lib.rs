@@ -88,6 +88,10 @@ pub struct OcrParams<'a> {
 
 #[tauri::command]
 async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    launch_monitor(&app, &state)
+}
+
+pub(crate) fn launch_monitor(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
     let Some(run) = monitor::begin_monitor_run(&state.monitor_active, &state.monitor_generation) else {
         return Ok(()); // already running
     };
@@ -172,6 +176,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         info!("FRAMEFORGE_ROOT: keeping all files under {}", root.display());
     }
     let paths::Roots { config: config_dir, data: data_dir, cache: cache_dir, state: state_dir } = &roots;
+    paths::sweep_retired_caches(cache_dir, catalogue::CATALOGUE_CACHE, &wfcd::source_names());
 
     let db_path = data_dir.join("data.db");
     let quantities_cache_path = cache_dir.join("quantities_cache.json");
