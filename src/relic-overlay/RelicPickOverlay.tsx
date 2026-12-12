@@ -94,6 +94,12 @@ const ERA_LABEL: Record<string, string> = {
   LITH: "Lith", MESO: "Meso", NEO: "Neo", AXI: "Axi", ALL: "All Eras",
 };
 
+const ERA_TABS = ["ALL", "LITH", "MESO", "NEO", "AXI"] as const;
+const RPO_TABS = "flex gap-1 shrink-0";
+const RPO_TAB =
+  "bg-transparent border border-border/60 rounded-3 text-10 px-1.5 py-0.25 cursor-pointer text-foreground/50 hover:text-foreground/85";
+const RPO_TAB_ACTIVE = RPO_TAB + " border-accent/60 text-info";
+
 const REWARD_ORDER: Record<string, number> = { Gold: 0, Silver: 1, Bronze: 2 };
 
 const DUMMY_PICK: RelicPickPayload = {
@@ -178,6 +184,7 @@ export default function RelicPickOverlay() {
   const [payload,  setPayload]  = useState<RelicPickPayload | null>(null);
   const [source, setSource] = useState<"idle" | "preview" | "live">("idle");
   const [priority, setPriority] = useState<RelicPickPriority>(DEFAULT_RELIC_PICK_PRIORITY);
+  const [tab, setTab] = useState("ALL");
   const [lines,    setLines]    = useState<RelicPickLines>(DEFAULT_RELIC_PICK_LINES);
   const root = useOverlayWindow(340, "top-right", ["relicPickX", "relicPickY"]);
   const sourceRef = useRef<"idle" | "preview" | "live">("idle");
@@ -211,6 +218,7 @@ export default function RelicPickOverlay() {
     const unOpen = listen<RelicPickPayload>(TAURI_EVENTS.RELIC_PICK_OPEN, async e => {
       setOverlaySource("live");
       setPayload(e.payload);
+      setTab(e.payload.era);
       // Reload settings fresh on every show — the main window may have changed them
       // since this overlay was first mounted at app startup.
       try {
@@ -239,10 +247,11 @@ export default function RelicPickOverlay() {
   const data = source === "preview" && (!payload || payload.relics.length === 0) ? DUMMY_PICK : payload;
   if (!data) return null;
 
-  const sorted = [...data.relics]
+  const sorted = data.relics
+    .filter(r => tab === "ALL" || r.name.toUpperCase().startsWith(tab))
     .sort((a, b) => scoreOf(b, priority) - scoreOf(a, priority))
     .slice(0, 3);
-  const eraLabel = ERA_LABEL[data.era] ?? data.era;
+  const eraLabel = ERA_LABEL[tab] ?? tab;
 
   return (
     <div className={RPO_ROOT} ref={root}>
@@ -255,6 +264,14 @@ export default function RelicPickOverlay() {
           onMouseLeave={letClicksThrough}
           title="Close"
         >✕</button>
+      </div>
+
+      <div className={RPO_TABS} onMouseEnter={stopClicksThrough} onMouseLeave={letClicksThrough}>
+        {ERA_TABS.map(t => (
+          <button key={t} className={t === tab ? RPO_TAB_ACTIVE : RPO_TAB} onClick={() => setTab(t)}>
+            {t === "ALL" ? "All" : ERA_LABEL[t]}
+          </button>
+        ))}
       </div>
 
       {sorted.length === 0 ? (
