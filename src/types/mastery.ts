@@ -97,6 +97,7 @@ export type Blocker =
   | { kind: "mastery_rank_below"; required: number }
   | { kind: "mastery_rank_unknown" }
   | { kind: "credits_short"; short: number }
+  | { kind: "forma_short"; short: number }
   | { kind: "credit_cost_unknown" }
   | { kind: "credits_unknown" }
   | { kind: "standing_unknown" }
