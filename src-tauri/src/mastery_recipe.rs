@@ -434,11 +434,44 @@ pub(crate) fn normalize_recipes(mut recipes: HashMap<String, Vec<RecipeComponent
     recipes
 }
 
+/// A correction's name wins over the catalogue's and DE's for the same
+/// uniqueName, as it does for catalogue items. The recipe trees are cached
+/// before corrections load, so the names are applied on each load.
+pub(crate) fn with_correction_names(
+    mut recipes: HashMap<String, Vec<RecipeComponent>>,
+    corrections: &HashMap<String, crate::app_state::CorrectionEntry>,
+) -> HashMap<String, Vec<RecipeComponent>> {
+    fn rename(nodes: &mut [RecipeComponent], corrections: &HashMap<String, crate::app_state::CorrectionEntry>) {
+        for node in nodes {
+            if let Some(name) = corrections.get(&node.unique_name).and_then(|c| c.name.as_deref()).filter(|n| !n.is_empty()) {
+                node.name = name.to_string();
+            }
+            rename(&mut node.components, corrections);
+        }
+    }
+    for components in recipes.values_mut() { rename(components, corrections); }
+    recipes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::inventory_state::{CachedItem, InventoryStateCache};
     use std::sync::LazyLock;
+
+    #[test]
+    fn recipe_nodes_take_names_from_corrections() {
+        const NARIN_HELMET: &str = "/Lotus/Types/Recipes/WarframeRecipes/NarinHelmetComponent";
+        let leaf = |unique: &str, name: &str| RecipeComponent {
+            unique_name: unique.into(), name: name.into(), count: 1, result_count: 1, components: vec![], credits: None, reusable: false,
+        };
+        let part = RecipeComponent { components: vec![leaf(FERRITE, "Ferrite")], ..leaf(NARIN_HELMET, "NarinHelmetComponent") };
+        let recipes = [("/Lotus/Powersuits/Narin/Narin".to_string(), vec![part])].into();
+        let corrections = crate::app_state::load_corrections(std::path::Path::new(""));
+        let named = with_correction_names(recipes, &corrections);
+        let tree = &named["/Lotus/Powersuits/Narin/Narin"];
+        assert_eq!((tree[0].name.as_str(), tree[0].components[0].name.as_str()), ("Narin Neuroptics Blueprint", "Ferrite"));
+    }
 
     const FROST: &str = "/Lotus/Powersuits/Frost/Frost";
     const FROST_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FrostBlueprint";

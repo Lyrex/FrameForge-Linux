@@ -733,7 +733,7 @@ fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem])
 #[tracing::instrument(level = "info", skip_all)]
 fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     let count = result.items.len();
-    let recipes = mastery_recipe::normalize_recipes(result.recipes);
+    let recipes = mastery_recipe::with_correction_names(mastery_recipe::normalize_recipes(result.recipes), &state.corrections);
     let deduped = patch_catalogue_items(result.items, &state.corrections);
 
     // Write mod_max_rank into inventory_state_cache.json for every mod/arcane so it is
