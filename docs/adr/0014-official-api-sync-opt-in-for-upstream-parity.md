@@ -32,6 +32,13 @@ The last API response is stored in its own file, never in the scanner's
 cache, because that cache seeds the scanner's state at startup and API
 values would then pass for scanned ones.
 
+Mastery ranks are the one exception, kept as upstream has them. The API's
+ranks go into the Mastery tab's progress record and confirm its equipment
+the way a full scan does. They are the account's real ranks from DE's
+servers, and writing them lets the Mastery tab work for players whose
+scanner never catches the full account. They stay in that record after
+the setting is turned off, until the next full scan replaces them.
+
 The setting is stored under a new key, so a value left in settings.json by
 a version from before ADR-11 cannot switch it on.
 
