@@ -41,7 +41,7 @@ export default function Filters({ overview, controls, onChange, result, search, 
       {isFiltered && (
         <FilterChip reset onClick={() => {
           onSearch("");
-          onChange({ category: DEFAULT_CONTROLS.category, progress: DEFAULT_CONTROLS.progress, availability: DEFAULT_CONTROLS.availability });
+          onChange({ category: DEFAULT_CONTROLS.category, progress: DEFAULT_CONTROLS.progress, availability: DEFAULT_CONTROLS.availability, sort: DEFAULT_CONTROLS.sort, hideRelics: DEFAULT_CONTROLS.hideRelics });
         }}>
           Show All
         </FilterChip>

@@ -8,7 +8,7 @@ use crate::catalogue::sanitize_chat_item_name;
 use crate::diagnostics::write_bmp;
 use crate::monitor::append_to_file;
 use crate::relic_pick::{build_relic_pick_payload, park_overlay_offscreen, relic_pick_hide, relic_pick_show, show_overlay};
-use crate::{db, events, log_parser, ocr, OcrParams};
+use crate::{db, events, log_parser, memory_scanner, ocr, OcrParams};
 
 
 pub(crate) type RewardOcrResult = (bool, bool, Vec<String>, Vec<f32>, String);
@@ -43,7 +43,6 @@ pub(crate) struct DismissState<'a> {
     pub(crate) active_since: &'a mut Option<std::time::Instant>,
     pub(crate) last_dismiss_at: &'a mut Option<std::time::Instant>,
     pub(crate) session_relics: &'a mut Vec<String>,
-    pub(crate) projection_state: &'a mut VoidProjectionState,
 }
 
 // ── Trade dialog parser ───────────────────────────────────────────────────────
@@ -216,6 +215,9 @@ pub(crate) fn record_arbitration_runs(
         }
     }
 
+    if !recorder.has_pending() {
+        return;
+    }
     let stored = {
         let conn = match state.conn.lock() {
             Ok(conn) => conn,
@@ -239,10 +241,56 @@ pub(crate) fn record_arbitration_runs(
 /// Separates "the game fetched inventory" from "some unrelated allocation
 /// moved". The blob capture loop uses the flag to decide whether a cache miss
 /// is worth a full memory walk.
+///
+/// The in-memory probe usually reports the same sync about 20 s earlier and
+/// has already walked for it, so a stamp the probe has seen leaves the flag
+/// alone.
+///
+/// shortcut: when two syncs land inside the tail's lag, the older one arms the
+/// flag again, because any stamp change counts as new so that client restarts
+/// still report. Fixing it needs a restart signal that does not come from the
+/// stamps.
 pub(crate) fn note_inventory_sync(text: &str, blob_sync_pending: &AtomicBool) {
-    if text.lines().any(log_parser::is_inventory_sync_line) {
+    let mut unstamped = false;
+    let mut newest: Option<f64> = None;
+    for line in text
+        .lines()
+        .filter(|line| log_parser::is_inventory_sync_line(line))
+    {
+        match memory_scanner::newest_sync_timestamp(line.as_bytes()) {
+            Some(stamp) => newest = Some(newest.map_or(stamp, |best: f64| best.max(stamp))),
+            None => unstamped = true,
+        }
+    }
+    // This runs even when an unstamped line has armed the flag already, so the
+    // stamped sync is recorded and the probe does not report it again.
+    let reported = memory_scanner::sync_marker_is_new(newest);
+    if reported || unstamped {
         blob_sync_pending.store(true, Ordering::SeqCst);
     }
+}
+
+fn is_riven_trigger(lower: &str) -> bool {
+    lower.contains("omegarerollselection.swf") || lower.contains("samodeusdioramaloaded")
+}
+
+fn riven_trigger_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| is_riven_trigger(&line.to_lowercase()))
+        .unwrap_or("<unknown trigger line>")
+        .trim()
+}
+
+/// True, and ends the riven session, when `lower` is the card-UI-hidden line
+/// inside the 1-600 s window after the open trigger. The same line also appears
+/// when leaving the Mods screen, hence the open-session requirement.
+fn take_riven_hudvis_close(lower: &str, last_riven_fire: &mut Option<std::time::Instant>) -> bool {
+    let active = lower.contains("diegeticartifactcards.lua: dbg: hudvis 0")
+        && last_riven_fire.is_some_and(|t| (1..600).contains(&t.elapsed().as_secs()));
+    if active {
+        *last_riven_fire = None;
+    }
+    active
 }
 
 /// Detect riven reroll/unveil screen open and close from freshly-read EE.log text.
@@ -250,13 +298,12 @@ pub(crate) fn note_inventory_sync(text: &str, blob_sync_pending: &AtomicBool) {
 /// Called from the single EE.log tailer thread in `reward_watcher.rs`.
 pub(crate) fn handle_riven_events(
     app: &tauri::AppHandle,
+    text: &str,
     lower: &str,
     last_riven_fire: &mut Option<std::time::Instant>,
 ) {
     // ── Riven reroll / unveil ─────────────────────────────────────────
-    let riven_trigger =
-        lower.contains("omegarerollselection.swf") ||
-        lower.contains("samodeusdioramaloaded");
+    let riven_trigger = is_riven_trigger(lower);
 
     let cooldown_ok = last_riven_fire
         .is_none_or(|t| t.elapsed().as_secs() >= 4);
@@ -264,6 +311,13 @@ pub(crate) fn handle_riven_events(
     if riven_trigger && cooldown_ok
         && app.state::<AppState>().overlays_enabled.load(Ordering::SeqCst) {
         *last_riven_fire = Some(std::time::Instant::now());
+        let _ = append_to_file(&app.state::<AppState>().riven_log, &format!(
+            "[STEP 1] EE.log TRIGGER\n\
+             ├─ Time     : {}\n\
+             └─ Line     : \"{}\"\n\n",
+            chrono::Local::now().format("%H:%M:%S%.3f"),
+            riven_trigger_line(text),
+        ));
         let _ = app.emit(events::RIVEN_SCREEN_OPEN, ());
         let _ = app.emit(events::FF_STATUS, "🎲 Riven screen detected");
     }
@@ -273,20 +327,13 @@ pub(crate) fn handle_riven_events(
     // overlay is hidden — the most direct signal the riven screen closed.
     // Guard: only fire ≥1 s after the open trigger (so open+close in the
     // same EE.log buffer don't cancel each other out).
-    if lower.contains("digeticartifactcards.lua: dbg: hudvis 0") {
-        let riven_active = last_riven_fire.is_some_and(|t| {
-            let e = t.elapsed().as_secs();
-            (1..600).contains(&e)
-        });
-        if riven_active {
-            *last_riven_fire = None;
-            let riven_log = app.state::<AppState>().riven_log.clone();
-            let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
-            let _ = append_to_file(&riven_log, &format!(
-                "[STEP 4] CLOSE (DiegeticArtifactCards HudVis 0) — {}\n\n", ts
-            ));
-            let _ = app.emit(events::RIVEN_SCREEN_CLOSE, ());
-        }
+    if take_riven_hudvis_close(lower, last_riven_fire) {
+        let riven_log = app.state::<AppState>().riven_log.clone();
+        let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+        let _ = append_to_file(&riven_log, &format!(
+            "[STEP 4] CLOSE (DiegeticArtifactCards HudVis 0) — {}\n\n", ts
+        ));
+        let _ = app.emit(events::RIVEN_SCREEN_CLOSE, ());
     }
 
     // ── Riven screen close — orbiter scene reload (fallback) ──────────
@@ -307,6 +354,14 @@ pub(crate) fn handle_riven_events(
             ));
             let _ = app.emit(events::RIVEN_SCREEN_CLOSE, ());
         }
+    }
+}
+
+/// The era to open the picker with: the detected one, or `"ALL"` when OCR read none.
+fn era_or_all(detected: Option<String>) -> (String, bool) {
+    match detected {
+        Some(era) => (era, false),
+        None => ("ALL".to_string(), true),
     }
 }
 
@@ -338,9 +393,18 @@ pub(crate) fn handle_relic_pick_events(
                     || !state.relic_pick_overlay_enabled.load(Ordering::SeqCst) {
                     return;
                 }
-                let era = crate::ocr::detect_fissure_era();
-                info!("relic-pick: OCR result = {:?}", era);
-                if let Some(era) = era {
+                let detected = crate::ocr::detect_fissure_era();
+                info!("relic-pick: OCR result = {:?}", detected);
+                let (era, fell_back) = era_or_all(detected);
+                if fell_back {
+                    info!("relic-pick: era not read, opening with all eras");
+                    let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+                    let _ = append_to_file(
+                        &state.overlay_log,
+                        &format!("[RELIC PICK] era not read, opened with all eras — {}\n", ts),
+                    );
+                }
+                {
                     let payload = build_relic_pick_payload(&era, &app_clone);
                     let state = app_clone.state::<AppState>();
                     if !state.overlays_enabled.load(Ordering::SeqCst)
@@ -547,9 +611,59 @@ pub(crate) fn collect_ee_log_names(
     }
 }
 
+/// Where a squad-size hint came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HintSource {
+    RelicCount,
+    Handshake,
+}
+
+/// Expected number of reward cards, with the evidence it rests on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SquadHint {
+    pub(crate) size: usize,
+    pub(crate) source: HintSource,
+}
+
+impl SquadHint {
+    pub(crate) fn handshake(size: usize) -> Self {
+        Self { size, source: HintSource::Handshake }
+    }
+
+    pub(crate) fn relic_count(size: usize) -> Self {
+        Self { size, source: HintSource::RelicCount }
+    }
+
+    pub(crate) fn describe(self) -> String {
+        let source = match self.source {
+            HintSource::RelicCount => "relic count",
+            HintSource::Handshake => "VoidProjections handshake",
+        };
+        format!("{} players (from {})", self.size, source)
+    }
+}
+
+const DISMISS_MARKERS: [&str; 3] = ["relic reward screen shut down", "closevoidprojectionrewardscreen", "matchingservice::endsession"];
+
+fn is_dismiss_line(lower: &str) -> bool {
+    DISMISS_MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
 /// Collect the distinct relic projection paths announced while squad loadouts download.
-pub(crate) fn collect_session_relics(text: &str, session_relics: &mut Vec<String>) {
+///
+/// `round_relics` holds only the relics loaded since the last dismiss line, in
+/// log order, so a chunk that spans a dismiss splits the rounds correctly.
+/// `session_relics` outlives dismisses: the next round's relic loads between
+/// the dismiss and the relic screen closing, and the OCR prefilter needs it.
+pub(crate) fn collect_session_relics(
+    text: &str,
+    session_relics: &mut Vec<String>,
+    round_relics: &mut Vec<String>,
+) {
     for line in text.lines() {
+        if is_dismiss_line(&line.to_ascii_lowercase()) {
+            round_relics.clear();
+        }
         if line.contains("Resource load completed")
             && line.contains("/Lotus/Types/Game/Projections/")
         {
@@ -557,6 +671,9 @@ pub(crate) fn collect_session_relics(text: &str, session_relics: &mut Vec<String
                 let path = line[paren + 1..].split(')').next().unwrap_or("").trim();
                 if !path.is_empty() && !session_relics.iter().any(|relic| relic == path) {
                     session_relics.push(path.to_string());
+                }
+                if !path.is_empty() && !round_relics.iter().any(|relic| relic == path) {
+                    round_relics.push(path.to_string());
                 }
             }
         }
@@ -571,7 +688,11 @@ pub(crate) fn collect_session_relics(text: &str, session_relics: &mut Vec<String
 /// Reads the last `BACKFILL_BYTES` of EE.log and only considers text after the
 /// most recent dismiss marker in that window (mirroring the live clear-on-dismiss
 /// behavior), so relics from an already-closed earlier cycle aren't seeded in.
-pub(crate) fn seed_session_relics(log_path: &std::path::Path, session_relics: &mut Vec<String>) {
+pub(crate) fn seed_session_relics(
+    log_path: &std::path::Path,
+    session_relics: &mut Vec<String>,
+    round_relics: &mut Vec<String>,
+) {
     use std::io::{Read, Seek, SeekFrom};
     const BACKFILL_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -587,12 +708,12 @@ pub(crate) fn seed_session_relics(log_path: &std::path::Path, session_relics: &m
     // below can't land mid-character (unlike `to_lowercase()`, which can change
     // byte length for some non-ASCII input such as accented player names).
     let lower = text.to_ascii_lowercase();
-    let last_dismiss_pos = ["relic reward screen shut down", "closevoidprojectionrewardscreen", "matchingservice::endsession"]
+    let last_dismiss_pos = DISMISS_MARKERS
         .iter()
         .filter_map(|marker| lower.rfind(marker))
         .max();
     let scan_from = last_dismiss_pos.unwrap_or(0);
-    collect_session_relics(&text[scan_from..], session_relics);
+    collect_session_relics(&text[scan_from..], session_relics, round_relics);
 }
 
 #[derive(Default)]
@@ -601,19 +722,23 @@ pub(crate) struct VoidProjectionState {
     sequence_completed: bool,
     other_ids: std::collections::HashSet<String>,
     own_item: String,
+    /// Log block for the last completed handshake, written by the caller once
+    /// the session log it belongs to exists.
+    squad_block: Option<String>,
 }
 
 impl VoidProjectionState {
-    pub(crate) fn consume_sequence_completed(&mut self) -> bool {
-        std::mem::take(&mut self.sequence_completed)
+    /// Append the pending squad block to the session log, or drop it when `log` is false.
+    pub(crate) fn flush_squad_block(&mut self, session_log_path: &std::path::Path, log: bool) {
+        if let Some(block) = self.squad_block.take() {
+            if log {
+                let _ = append_to_file(session_log_path, &block);
+            }
+        }
     }
 
-    pub(crate) fn take_own_item(&mut self) -> Option<String> {
-        if self.own_item.is_empty() {
-            None
-        } else {
-            Some(std::mem::take(&mut self.own_item))
-        }
+    pub(crate) fn consume_sequence_completed(&mut self) -> bool {
+        std::mem::take(&mut self.sequence_completed)
     }
 }
 
@@ -636,8 +761,7 @@ impl VoidProjectionState {
 pub(crate) fn collect_void_projection_state(
     text: &str,
     state: &mut VoidProjectionState,
-    squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
-    session_log_path: &std::path::Path,
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
     own_item_shared: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) {
     for line in text.lines() {
@@ -679,17 +803,18 @@ pub(crate) fn collect_void_projection_state(
             } else if lower.contains("has reward info for all players now") {
                 let squad_total = (1 + state.other_ids.len()).clamp(1, 4);
                 if let Ok(mut size) = squad_size.lock() {
-                    *size = Some(squad_total);
+                    *size = Some(SquadHint::handshake(squad_total));
                 }
                 state.in_sequence = false;
                 state.sequence_completed = true;
-                let _ = append_to_file(
-                    session_log_path,
-                    &format!(
+                state.squad_block = Some(
+                    format!(
                         "[EE.log] VoidProjections squad\n\
+                         ├─ Time : {}\n\
                          ├─ Local item : {}\n\
                          ├─ Other players (unique IDs) : {}\n\
                          └─ Squad size : {} total (upper bound on reward cards — some may be empty-handed)\n\n",
+                        chrono::Local::now().format("%H:%M:%S%.3f"),
                         if state.own_item.is_empty() { "(not found)" } else { &state.own_item },
                         state.other_ids.len(),
                         squad_total,
@@ -698,48 +823,6 @@ pub(crate) fn collect_void_projection_state(
             }
         }
     }
-}
-
-/// Apply the local player's EE.log reward before the next memory scan completes.
-pub(crate) fn apply_reward_inventory_update(
-    app: &tauri::AppHandle,
-    store_path: String,
-    session_log_path: &std::path::Path,
-) {
-    let inv_path = crate::worldstate::store_to_unique(&store_path);
-    let state: tauri::State<AppState> = app.state();
-    let (old_qty, new_qty) = {
-        let mut quantities = state.current_quantities.lock().unwrap_or_else(|e| e.into_inner());
-        let old = *quantities.get(&inv_path).unwrap_or(&0);
-        let new = old + 1;
-        quantities.insert(inv_path.clone(), new);
-        (old, new)
-    };
-    let item_name = inv_path.split('/').next_back().unwrap_or("?").to_string();
-    let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&state.changes_log_path)
-    {
-        use std::io::Write;
-        let _ = writeln!(
-            file,
-            "[{}] EE.log Reward | {} | {} → {} (gets reward)",
-            timestamp, item_name, old_qty, new_qty
-        );
-    }
-    let _ = app.emit(events::INVENTORY_REWARD, serde_json::json!({ "path": inv_path, "qty": new_qty }));
-    let _ = append_to_file(
-        session_log_path,
-        &format!(
-            "[REWARD] Inventory updated from EE.log\n\
-             ├─ Store path : {}\n\
-             ├─ Inv path   : {}\n\
-             └─ Qty        : {} → {}\n\n",
-            store_path, inv_path, old_qty, new_qty
-        ),
-    );
 }
 
 /// Handle an EE.log reward-screen dismissal and schedule the overlay cleanup.
@@ -764,28 +847,26 @@ pub(crate) fn dismiss_relic_rewards(
         active_since,
         last_dismiss_at,
         session_relics,
-        projection_state,
     } = state;
     let lower = text.to_lowercase();
-    let is_dismiss = lower.contains("relic reward screen shut down")
-        || lower.contains("closevoidprojectionrewardscreen")
-        || lower.contains("matchingservice::endsession");
-    if !is_dismiss {
+    if !is_dismiss_line(&lower) {
         return false;
     }
 
+    // Past this point the handler only tracks state and parks the overlay;
+    // nothing is logged or published while the monitor is off.
+    let monitor_on = app.state::<AppState>().monitor_active.load(Ordering::SeqCst);
+    let log = |entry: &str| {
+        if monitor_on {
+            let _ = append_to_file(session_log_path, entry);
+        }
+    };
     let dismiss_line = text.lines()
-        .find(|line| {
-            let line = line.to_lowercase();
-            line.contains("relic reward screen shut down")
-                || line.contains("closevoidprojectionrewardscreen")
-                || line.contains("matchingservice::endsession")
-        })
+        .find(|line| is_dismiss_line(&line.to_lowercase()))
         .unwrap_or("<unknown dismiss line>")
         .trim();
     let elapsed = active_since.map(|time| time.elapsed().as_secs_f64());
-    let _ = append_to_file(
-        session_log_path,
+    log(
         &format!(
             "[STEP 4] DISMISS\n\
              ├─ Time     : {}\n\
@@ -811,14 +892,6 @@ pub(crate) fn dismiss_relic_rewards(
     if lower.contains("matchingservice::endsession") {
         session_relics.clear();
     }
-    if let Some(store_path) = projection_state.take_own_item() {
-        // The bump previews the next memory scan. With the monitor off no scan
-        // follows to confirm it, so the count is left alone.
-        if app.state::<AppState>().monitor_active.load(Ordering::SeqCst) {
-            apply_reward_inventory_update(app, store_path, session_log_path);
-        }
-    }
-
     // EE.log is sometimes buffered: the "shut down" line can arrive 1-2 s after
     // the trigger even though the in-game screen was open much longer, so the
     // overlay stays up at least this long once rewards were shown.
@@ -833,15 +906,14 @@ pub(crate) fn dismiss_relic_rewards(
     // but a confirmed partial match may be sitting ready — publish it now instead of
     // discarding it, so the user sees something rather than nothing. The full grace
     // period applies from this moment since the overlay hasn't been visible yet.
-    let late_payload = if emitted_at == 0 {
+    let late_payload = if emitted_at == 0 && monitor_on {
         best_reward_payload.lock().ok().and_then(|mut guard| guard.take())
     } else {
         None
     };
     let delay_ms = if let Some(payload) = &late_payload {
         publish_relic_rewards(app, Some(payload));
-        let _ = append_to_file(session_log_path,
-            "[STEP 3] OVERLAY OPENED (published on dismiss — partial result)\n\n");
+        log("[STEP 3] OVERLAY OPENED (published on dismiss — partial result)\n\n");
         MIN_DISPLAY_MS
     } else if emitted_at > 0 {
         MIN_DISPLAY_MS.saturating_sub(now_ms.saturating_sub(emitted_at))
@@ -859,7 +931,9 @@ pub(crate) fn dismiss_relic_rewards(
         if let Ok(mut rewards) = dismiss_app.state::<AppState>().pending_relic_rewards.lock() {
             *rewards = None;
         }
-        let _ = dismiss_app.emit(events::RELIC_REWARDS, serde_json::Value::Null);
+        if monitor_on {
+            let _ = dismiss_app.emit(events::RELIC_REWARDS, serde_json::Value::Null);
+        }
     });
     true
 }
@@ -941,15 +1015,10 @@ pub(crate) fn build_relic_reward_catalog(
             "  No relics collected — using full catalog (FrameForge started mid-mission?)".to_string(),
         );
     }
-    let mut rewards: Vec<(String, String)> = {
+    let rewards = {
         let state = app.state::<AppState>();
         let reward_map = state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner());
-        session_relics
-            .iter()
-            .filter_map(|path| reward_map.get(path.as_str()))
-            .flat_map(|rewards| rewards.iter().map(|reward| (reward.unique_name.clone(), reward.name.clone())))
-            .filter(|(_, name)| !name.is_empty())
-            .collect()
+        session_reward_cards(session_relics, &reward_map)
     };
     if rewards.is_empty() {
         return (
@@ -960,8 +1029,6 @@ pub(crate) fn build_relic_reward_catalog(
             ),
         );
     }
-    rewards.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    rewards.dedup_by(|a, b| !a.0.is_empty() && a.0 == b.0);
     let names: Vec<&str> = rewards.iter().map(|(_, name)| name.as_str()).collect();
     let sample = &names[..names.len().min(8)];
     let log = format!(
@@ -969,6 +1036,18 @@ pub(crate) fn build_relic_reward_catalog(
         session_relics.len(), rewards.len(), session_relics, sample
     );
     (std::sync::Arc::new(rewards), log)
+}
+
+pub(crate) fn session_reward_cards(
+    session_relics: &[String],
+    tables: &HashMap<String, Vec<crate::wfcd::RelicReward>>,
+) -> Vec<(String, String)> {
+    ocr::reward_cards(
+        session_relics
+            .iter()
+            .filter_map(|path| tables.get(path.as_str()))
+            .flat_map(|rewards| rewards.iter().map(|reward| (reward.unique_name.clone(), reward.name.clone()))),
+    )
 }
 
 /// Build a fallback OCR catalog when the initial cache was empty at monitor startup.
@@ -1007,6 +1086,19 @@ pub(crate) fn build_fallback_reward_catalog(
     catalog.sort_by(|a, b| a.0.cmp(&b.0));
     catalog.dedup_by(|a, b| a.0 == b.0);
     (!catalog.is_empty()).then(|| std::sync::Arc::new(catalog))
+}
+
+/// The EE.log line that fired a reward trigger, handshake completion included.
+pub(crate) fn reward_trigger_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| {
+            let line = line.to_lowercase();
+            line.contains("voidprojections: openvoidprojectionrewardscreenrmi")
+                || line.contains("voidprojections: getvoidprojectionreward")
+                || line.contains("has reward info for all players now")
+        })
+        .unwrap_or("<unknown trigger line>")
+        .trim()
 }
 
 /// Start the diagnostic files for a relic-reward OCR session.
@@ -1074,8 +1166,8 @@ pub(crate) fn prepare_reward_session(
 pub(crate) fn prepare_reward_trigger(
     app: &tauri::AppHandle,
     squad_names: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
-    session_relics: &[String],
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
+    round_relics: &[String],
 ) {
     if let Ok(local_player) = app.state::<AppState>().local_player_name.lock() {
         if let Some(name) = local_player.as_ref() {
@@ -1086,11 +1178,19 @@ pub(crate) fn prepare_reward_trigger(
             }
         }
     }
-    let relic_hint = session_relics.len().min(4);
+    seed_relic_hint(squad_size, round_relics);
+}
+
+fn seed_relic_hint(
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
+    round_relics: &[String],
+) {
+    let relic_hint = round_relics.len().min(4);
     if relic_hint >= 1 {
         if let Ok(mut hint) = squad_size.lock() {
-            if hint.is_none() {
-                *hint = Some(relic_hint);
+            // A handshake count is exact; an earlier relic count is only a guess.
+            if hint.is_none_or(|held| held.source == HintSource::RelicCount) {
+                *hint = Some(SquadHint::relic_count(relic_hint));
             }
         }
     }
@@ -1098,7 +1198,7 @@ pub(crate) fn prepare_reward_trigger(
 
 /// Give the VoidProjections sequence a short window to provide an OCR card-count hint.
 pub(crate) async fn wait_for_squad_hint(
-    squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
 ) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
     while std::time::Instant::now() < deadline {
@@ -1113,11 +1213,13 @@ pub(crate) async fn wait_for_squad_hint(
 pub(crate) async fn capture_reward_items(
     app: &tauri::AppHandle,
     catalog: std::sync::Arc<Vec<(String, String)>>,
-    squad_size: std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+    squad_size: std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
     squad_names: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     own_item: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) -> Option<RewardOcrResult> {
-    let frame = std::sync::Arc::clone(&app.state::<AppState>().last_ocr_frame);
+    let state = app.state::<AppState>();
+    let frame = std::sync::Arc::clone(&state.last_ocr_frame);
+    let debug_root = state.debug_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (pixels, width, capture_height, game_height, capture_info) =
             crate::ocr::capture_warframe_reward_area()?;
@@ -1138,6 +1240,7 @@ pub(crate) async fn capture_reward_items(
             hint_squad_size,
             player_names: &player_names,
             own_item: own_item.as_deref(),
+            debug_dir: &debug_root,
         }))
     })
     .await
@@ -1207,6 +1310,13 @@ pub(crate) fn publish_relic_rewards(
         }
     }
     let _ = app.emit(events::RELIC_REWARDS, payload);
+}
+
+/// A later successful read still publishes rewards and replaces the failed state.
+pub(crate) fn publish_relic_read_failed(app: &tauri::AppHandle) {
+    if app.state::<AppState>().overlays_enabled.load(Ordering::SeqCst) {
+        let _ = app.emit(events::RELIC_REWARD_READ_FAILED, ());
+    }
 }
 
 /// Emit the best partial result after OCR timed out, hide the overlay, and
@@ -1777,7 +1887,11 @@ mod login_scan_tests {
 
 #[cfg(test)]
 mod void_projection_tests {
-    use super::{collect_void_projection_state, VoidProjectionState};
+    use super::{
+        collect_session_relics, collect_void_projection_state, prepare_reward_session,
+        reward_trigger_line, riven_trigger_line, seed_relic_hint, RewardTrigger,
+        SquadHint, VoidProjectionState,
+    };
     use std::sync::{Arc, Mutex};
 
     const SEQUENCE: &str = "\
@@ -1788,17 +1902,73 @@ mod void_projection_tests {
 100.400 Script [Info]: Still waiting on response from 3c4d\n\
 100.500 Script [Info]: Client has reward info for all players now\n";
 
+    fn relic_loads(paths: &[&str]) -> String {
+        paths
+            .iter()
+            .map(|path| format!("1.0 Sys [Info]: Resource load completed ({path})\n"))
+            .collect()
+    }
+
+    const DISMISS: &str = "2.0 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n";
+
+    #[test]
+    fn each_round_seeds_the_hint_from_its_own_relics() {
+        let (mut session, mut round) = (Vec::new(), Vec::new());
+        let hint = Arc::new(Mutex::new(None));
+        let round_one = ["A", "B", "C"].map(|name| format!("/Lotus/Types/Game/Projections/{name}"));
+        collect_session_relics(&relic_loads(&round_one.each_ref().map(String::as_str)), &mut session, &mut round);
+        collect_session_relics(DISMISS, &mut session, &mut round);
+        // Same paths again: the second round loads the squad's relics afresh.
+        collect_session_relics(&relic_loads(&round_one.each_ref().map(String::as_str)), &mut session, &mut round);
+
+        seed_relic_hint(&hint, &round);
+
+        assert_eq!(
+            *hint.lock().expect("test holds the only lock"),
+            Some(SquadHint::relic_count(3)),
+        );
+        assert_eq!(session.len(), 3);
+    }
+
+    #[test]
+    fn a_relic_loaded_after_the_dismiss_counts_toward_the_next_round() {
+        let (mut session, mut round) = (Vec::new(), Vec::new());
+        let text = format!(
+            "{}{DISMISS}{}",
+            relic_loads(&["/Lotus/Types/Game/Projections/A", "/Lotus/Types/Game/Projections/B"]),
+            relic_loads(&["/Lotus/Types/Game/Projections/C"]),
+        );
+
+        collect_session_relics(&text, &mut session, &mut round);
+
+        assert_eq!(round, ["/Lotus/Types/Game/Projections/C"]);
+        assert_eq!(session.len(), 3, "the prefilter keeps every relic of the mission");
+    }
+
+    #[test]
+    fn a_handshake_hint_is_not_replaced_by_a_relic_count() {
+        let hint = Arc::new(Mutex::new(Some(SquadHint::handshake(2))));
+        seed_relic_hint(&hint, &["a".into(), "b".into(), "c".into()]);
+        assert_eq!(*hint.lock().expect("test holds the only lock"), Some(SquadHint::handshake(2)));
+    }
+
+    #[test]
+    fn the_hint_names_its_source() {
+        let relic = SquadHint::relic_count(3).describe();
+        let handshake = SquadHint::handshake(3).describe();
+        assert_eq!(relic, "3 players (from relic count)");
+        assert_eq!(handshake, "3 players (from VoidProjections handshake)");
+    }
+
     #[test]
     fn a_completed_sequence_sets_the_squad_size_and_fires_once() {
-        let dir = tempfile::tempdir().expect("system temp dir is writable");
-        let session_log = dir.path().join("session.txt");
-        let squad_size = Arc::new(Mutex::new(Some(4)));
+        let squad_size = Arc::new(Mutex::new(Some(SquadHint::relic_count(4))));
         let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();
 
-        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &session_log, &own_item);
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
 
-        assert_eq!(*squad_size.lock().expect("test holds the only lock"), Some(3));
+        assert_eq!(*squad_size.lock().expect("test holds the only lock"), Some(SquadHint::handshake(3)));
         assert_eq!(
             own_item.lock().expect("test holds the only lock").as_deref(),
             Some("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel"),
@@ -1806,8 +1976,102 @@ mod void_projection_tests {
         assert!(state.consume_sequence_completed());
         assert!(!state.consume_sequence_completed());
         assert_eq!(
-            state.take_own_item().as_deref(),
+            Some(state.own_item.as_str()),
             Some("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel"),
         );
+    }
+
+    #[test]
+    fn the_squad_block_follows_the_step_1_header_when_it_shares_the_triggers_chunk() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let session_log = dir.path().join("session.txt");
+        let squad_size = Arc::new(Mutex::new(None));
+        let own_item = Arc::new(Mutex::new(None));
+        let mut state = VoidProjectionState::default();
+
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        prepare_reward_session(
+            &session_log,
+            &Arc::new(Mutex::new(Vec::new())),
+            RewardTrigger {
+                timestamp: "12:00:00.000",
+                trigger_line: reward_trigger_line(SEQUENCE),
+                prefilter_log: "",
+                catalog_len: 0,
+            },
+            None,
+            &Arc::new(Mutex::new(None)),
+            &dir.path().join("last.txt"),
+        );
+        state.flush_squad_block(&session_log, true);
+
+        let log = std::fs::read_to_string(&session_log).expect("session log was written");
+        let step1 = log.find("[STEP 1]").expect("header present");
+        let squad = log.find("[EE.log] VoidProjections squad").expect("squad block survives");
+        assert!(step1 < squad);
+        assert!(log[squad..].contains("├─ Time : "));
+    }
+
+    #[test]
+    fn a_squad_block_is_dropped_when_the_monitor_is_off() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let session_log = dir.path().join("session.txt");
+        let mut state = VoidProjectionState::default();
+        let squad_size = Arc::new(Mutex::new(None));
+        let own_item = Arc::new(Mutex::new(None));
+
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        state.flush_squad_block(&session_log, false);
+
+        assert!(!session_log.exists());
+    }
+
+    #[test]
+    fn the_handshake_closing_line_is_a_trigger_line() {
+        let chunk = "100.500 Script [Info]: Client has reward info for all players now\n";
+        assert_eq!(reward_trigger_line(chunk), chunk.trim());
+        assert_eq!(reward_trigger_line("nothing here\n"), "<unknown trigger line>");
+    }
+
+    #[test]
+    fn the_riven_trigger_line_is_found_in_a_chunk() {
+        let chunk = "1.0 Sys: x\n2.0 UI: OmegaRerollSelection.swf loaded\n";
+        assert_eq!(riven_trigger_line(chunk), "2.0 UI: OmegaRerollSelection.swf loaded");
+    }
+}
+
+#[cfg(test)]
+mod riven_close_tests {
+    use super::take_riven_hudvis_close;
+    use std::time::{Duration, Instant};
+
+    const LINE: &str = "diegeticartifactcards.lua: dbg: hudvis 0";
+
+    #[test]
+    fn closes_an_open_session_and_clears_it() {
+        let mut fire = Some(Instant::now() - Duration::from_secs(2));
+        assert!(take_riven_hudvis_close(LINE, &mut fire));
+        assert!(fire.is_none());
+    }
+
+    #[test]
+    fn does_nothing_without_an_open_session() {
+        let mut fire = None;
+        assert!(!take_riven_hudvis_close(LINE, &mut fire));
+    }
+}
+
+#[cfg(test)]
+mod era_fallback_tests {
+    use super::era_or_all;
+
+    #[test]
+    fn unread_era_opens_all() {
+        assert_eq!(era_or_all(None), ("ALL".to_string(), true));
+    }
+
+    #[test]
+    fn detected_era_is_kept() {
+        assert_eq!(era_or_all(Some("MESO".into())), ("MESO".to_string(), false));
     }
 }

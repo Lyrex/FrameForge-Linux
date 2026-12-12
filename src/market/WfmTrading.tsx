@@ -3,8 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ItemMarketPopup from "./ItemMarketPopup";
 import { usePlatformCapabilities } from "../lib/platform";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { fmt } from "../utils";
+import { notifyFailure } from "../lib/notices";
 import { useClickOutside } from "../shared/useClickOutside";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import type { WfmAuction, WfmItem, WfmManagedOrder, WfmWhisper } from "../types/market";
@@ -126,7 +127,7 @@ const WFM_SM_DEL      = `${WFM_SM_BASE} bg-white/6 border-border/50 text-muted h
 const WFM_SM_SAVE     = `${WFM_SM_BASE} bg-white/6 border-[var(--color-success)] text-success hover:bg-white/12 hover:text-foreground`;
 const WFM_SM_INVITE   = `${WFM_SM_BASE} bg-white/6 border-[var(--color-accent)] text-accent hover:bg-white/12 hover:text-foreground`;
 const WFM_SM_REVERT   = `${WFM_SM_BASE} bg-white/6 !border-confirm/45 !text-success hover:bg-white/12 hover:!bg-confirm/12 disabled:opacity-50 disabled:cursor-default`;
-const WFM_AE_OVERLAY  = "fixed inset-0 size-auto max-h-none max-w-none bg-black/60 flex items-center justify-center z-1000 text-inherit backdrop:bg-transparent";
+const WFM_AE_OVERLAY  = `${MODAL_OVERLAY} z-1000 bg-black/60`;
 const WFM_AE_CARD     = "bg-transparent border border-border rounded-8 w-75 max-w-[95vw] flex flex-col overflow-hidden";
 const WFM_AE_HEADER   = "flex items-center gap-2 px-3.5 py-3 border-b border-border";
 const WFM_AE_TITLE    = "text-14 font-semibold text-foreground";
@@ -203,12 +204,12 @@ function LoginPanel({ onLogin, onSaveFailed }: { onLogin: (u: string) => void; o
 
         <div className={WFM_FIELD}>
           <label className={WFM_FIELD_LABEL}>Email</label>
-          <input className={WFM_INPUT} type="email" value={email} onChange={e => setEmail(e.target.value)}
+          <input aria-label="Email" className={WFM_INPUT} type="email" value={email} onChange={e => setEmail(e.target.value)}
             onKeyDown={e => e.key === "Enter" && submit()} autoComplete="email" />
         </div>
         <div className={WFM_FIELD}>
           <label className={WFM_FIELD_LABEL}>Password</label>
-          <input className={WFM_INPUT} type="password" value={password} onChange={e => setPassword(e.target.value)}
+          <input aria-label="Password" className={WFM_INPUT} type="password" value={password} onChange={e => setPassword(e.target.value)}
             onKeyDown={e => e.key === "Enter" && submit()} />
         </div>
         {error && <div className={WFM_ERROR}>{error}</div>}
@@ -299,20 +300,20 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
 
   const modal = useModal(onClose);
   return (
-    <dialog className={WFM_AE_OVERLAY} {...modal}>
+    <dialog className={WFM_AE_OVERLAY} aria-label={`Edit ${weaponName} auction`} {...modal}>
       <div className={WFM_AE_CARD} onClick={e => e.stopPropagation()}>
         <div className={WFM_AE_HEADER}>
           <span className={WFM_AE_TITLE}>
             {weaponName}{modName && <em className={WFM_RIVEN_MOD}> {modName}</em>}
           </span>
-          <button className={`${WFM_LOGOUT} text-lg`} onClick={onClose}>×</button>
+          <button aria-label="Close" className={`${WFM_LOGOUT} text-lg`} onClick={onClose}>×</button>
         </div>
         <div className={WFM_AE_BODY}>
           <div className={WFM_AE_FIELD}>
             <label className={WFM_AE_LABEL}>Listing type</label>
             <div className={WFM_AE_VIS_ROW}>
-              <button className={isDirect ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => switchType(false)}>Auction</button>
-              <button className={isDirect ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => switchType(true)}>Direct Sale</button>
+              <button aria-pressed={!isDirect} className={isDirect ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => switchType(false)}>Auction</button>
+              <button aria-pressed={isDirect} className={isDirect ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => switchType(true)}>Direct Sale</button>
             </div>
             {typeChanged && (
               <span className={WFM_AE_TYPE_WARN}>
@@ -325,7 +326,7 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
             <div className={WFM_AE_FIELD}>
               <label className={WFM_AE_LABEL}>Price</label>
               <div className={WFM_AE_INPUT_ROW}>
-                <input type="number" min={1} className={WFM_AE_INPUT} value={price}
+                <input aria-label="Price" type="number" min={1} className={WFM_AE_INPUT} value={price}
                   onChange={e => setPrice(+e.target.value)} />
                 <span className={WFM_PLAT}>p</span>
               </div>
@@ -335,7 +336,7 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
               <div className={WFM_AE_FIELD}>
                 <label className={WFM_AE_LABEL}>Start price</label>
                 <div className={WFM_AE_INPUT_ROW}>
-                  <input type="number" min={1} className={WFM_AE_INPUT} value={startPrice}
+                  <input aria-label="Start price" type="number" min={1} className={WFM_AE_INPUT} value={startPrice}
                     onChange={e => setStartPrice(+e.target.value)} />
                   <span className={WFM_PLAT}>p</span>
                 </div>
@@ -343,7 +344,7 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
               <div className={WFM_AE_FIELD}>
                 <label className={WFM_AE_LABEL}>Buyout price</label>
                 <div className={WFM_AE_INPUT_ROW}>
-                  <input type="number" min={1} placeholder="none" className={WFM_AE_INPUT} value={buyoutPrice}
+                  <input aria-label="Buyout price" type="number" min={1} placeholder="none" className={WFM_AE_INPUT} value={buyoutPrice}
                     onChange={e => setBuyoutPrice(e.target.value)} />
                   <span className={WFM_PLAT}>p</span>
                   <span className={WFM_AE_HINT}>empty = no buyout</span>
@@ -355,8 +356,8 @@ function AuctionEditPopup({ auction, onSave, onClose }: {
           <div className={WFM_AE_FIELD}>
             <label className={WFM_AE_LABEL}>Visibility</label>
             <div className={WFM_AE_VIS_ROW}>
-              <button className={visible ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => setVisible(true)}>Visible</button>
-              <button className={visible ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => setVisible(false)}>Hidden</button>
+              <button aria-pressed={visible} className={visible ? WFM_VIS_ON : WFM_SM_OFF} onClick={() => setVisible(true)}>Visible</button>
+              <button aria-pressed={!visible} className={visible ? WFM_SM_OFF : WFM_VIS_ON} onClick={() => setVisible(false)}>Hidden</button>
             </div>
           </div>
           {error && <div className={WFM_AE_ERROR}>{error}</div>}
@@ -389,7 +390,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
       const res = await invokeWfm<{ payload?: { auctions?: WfmAuction[] } }>("wfm_get_my_riven_auctions");
       const list = (res?.payload?.auctions ?? []).filter((a: WfmAuction) => !a.is_closed);
       setAuctions([...list].sort((a, b) => (b.visible ? 1 : 0) - (a.visible ? 1 : 0)));
-    } catch {}
+    } catch (e) { notifyFailure("Could not load your riven auctions")(e); }
     setBusy(false);
   }, []); // eslint-disable-line
 
@@ -398,18 +399,18 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
   const toggleAuctionVisible = (id: string, currentlyVisible: boolean) => {
     invoke("wfm_set_auction_visible", { auctionId: id, visible: !currentlyVisible } satisfies WfmSetAuctionVisibleArgs)
       .then(() => load())
-      .catch((e: unknown) => alert(String(e)));
+      .catch(notifyFailure("Could not change auction visibility"));
   };
 
   const deleteAuction = (id: string) => {
     invoke("wfm_delete_auction", { auctionId: id })
       .then(() => load())
-      .catch((e: unknown) => alert(String(e)));
+      .catch(notifyFailure("Could not delete the auction"));
   };
 
   const setAllAuctionsVisible = async (visible: boolean) => {
     await Promise.all(auctions.map(a =>
-      invoke("wfm_set_auction_visible", { auctionId: a.id, visible } satisfies WfmSetAuctionVisibleArgs).catch(() => {})
+      invoke("wfm_set_auction_visible", { auctionId: a.id, visible } satisfies WfmSetAuctionVisibleArgs).catch(notifyFailure("Could not change auction visibility"))
     ));
     load();
   };
@@ -451,7 +452,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
     <div className="mt-4">
       <div className={`${WFM_SECTION_LABEL} ${WFM_SECTION_ROW}`}>
         <span>Rivens ({totalCount})</span>
-        <button className={WFM_REFRESH} onClick={load} title="Refresh" disabled={busy}>↻</button>
+        <button aria-label="Refresh" className={WFM_REFRESH} onClick={load} title="Refresh" disabled={busy}>↻</button>
         {totalCount > 0 && <>
           <button className={WFM_BULK_SHOW} onClick={() => setAllVisible(true)} title="Set all rivens visible">Vis All</button>
           <button className={WFM_BULK_HIDE} onClick={() => setAllVisible(false)} title="Set all rivens hidden">Hide All</button>
@@ -465,7 +466,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
         <div className={WFM_ORDERS}>
           {rivenOrders.map(o => (
             <div key={o.id} className={`${WFM_ORDER_ROW}${o.visible ? "" : " opacity-50"}`}>
-              <button
+              <button aria-label="Visible" aria-pressed={o.visible}
                 className={WFM_VIS_BTN}
                 title={o.visible ? "Visible — click to hide" : "Hidden — click to show"}
                 onClick={() => onToggleOrderVisible(o)}>
@@ -476,7 +477,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
               <span className={WFM_ORDER_PRICE}>{fmt(o.platinum)}p</span>
               <span className={WFM_ORDER_QTY}>×{o.quantity}</span>
               <button className={WFM_SM_OFF} onClick={() => onEditOrder(o)}>Edit</button>
-              <button className={WFM_SM_DEL} onClick={() => onDeleteOrder(o.id)}>✕</button>
+              <button aria-label="Delete order" className={WFM_SM_DEL} onClick={() => onDeleteOrder(o.id)}>✕</button>
             </div>
           ))}
           {auctions.map(a => {
@@ -484,7 +485,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
             const modName = a.item.name ? a.item.name.charAt(0).toUpperCase() + a.item.name.slice(1) : "";
             return (
               <div key={a.id} className={`${WFM_ORDER_ROW}${a.visible ? "" : " opacity-50"}`}>
-                <button
+                <button aria-label="Visible" aria-pressed={a.visible}
                   className={WFM_VIS_BTN}
                   title={a.visible ? "Visible — click to hide" : "Hidden — click to show"}
                   onClick={() => toggleAuctionVisible(a.id, a.visible)}>
@@ -510,7 +511,7 @@ function RivensSection({ rivenOrders, itemIdMap, auctionRefreshKey, onEditOrder,
                   </span>
                 )}
                 <button className={WFM_SM_OFF} onClick={() => openAuctionEdit(a)}>Edit</button>
-                <button className={WFM_SM_DEL} onClick={() => deleteAuction(a.id)}>✕</button>
+                <button aria-label="Delete auction" className={WFM_SM_DEL} onClick={() => deleteAuction(a.id)}>✕</button>
               </div>
             );
           })}
@@ -551,36 +552,38 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
         sell: (all ?? []).filter(o => o.type === "sell"),
         buy:  (all ?? []).filter(o => o.type === "buy"),
       });
-    } catch {}
+    } catch (e) { notifyFailure("Could not load your listings")(e); }
     setLoading(false);
   }, []);
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
 
   const deleteOrder = async (id: string) => {
-    await invokeWfm("wfm_delete_order", { orderId: id }).catch(() => {});
+    await invokeWfm("wfm_delete_order", { orderId: id }).catch(notifyFailure("Could not delete the listing"));
     loadOrders();
   };
 
   const toggleOrderVisible = async (o: WfmManagedOrder) => {
     const cur = orders.sell.find(x => x.id === o.id) ?? orders.buy.find(x => x.id === o.id);
     if (!cur) return;
-    await invokeWfm("wfm_update_order", { orderId: o.id, platinum: cur.platinum, quantity: cur.quantity, visible: !cur.visible } satisfies WfmUpdateOrderArgs).catch(() => {});
+    await invokeWfm("wfm_update_order", { orderId: o.id, platinum: cur.platinum, quantity: cur.quantity, visible: !cur.visible } satisfies WfmUpdateOrderArgs).catch(notifyFailure("Could not change listing visibility"));
     loadOrders();
   };
 
   const setAllOrdersVisible = async (vis: boolean) => {
     const all = [...orders.sell, ...orders.buy];
     await Promise.all(all.map(o =>
-      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(() => {})
+      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(notifyFailure("Could not change listing visibility"))
     ));
     loadOrders();
   };
 
   const saveEdit = async () => {
     if (!editing) return;
-    await invokeWfm("wfm_update_order", { orderId: editing.id, platinum: editing.pt, quantity: editing.qty, visible: editing.visible } satisfies WfmUpdateOrderArgs).catch(() => {});
-    setEditing(null);
+    try {
+      await invokeWfm("wfm_update_order", { orderId: editing.id, platinum: editing.pt, quantity: editing.qty, visible: editing.visible } satisfies WfmUpdateOrderArgs);
+      setEditing(null);
+    } catch (e) { notifyFailure("Could not save the listing")(e); }
     loadOrders();
   };
 
@@ -600,7 +603,7 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
 
   const bulkRivenOrdersVisible = async (vis: boolean) => {
     await Promise.all(rivenOrders.map(o =>
-      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(() => {})
+      invokeWfm("wfm_update_order", { orderId: o.id, platinum: o.platinum, quantity: o.quantity, visible: vis } satisfies WfmUpdateOrderArgs).catch(notifyFailure("Could not change listing visibility"))
     ));
     loadOrders();
   };
@@ -609,14 +612,14 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
     <div className={WFM_PANEL}>
       <div className={`${WFM_SECTION_LABEL} ${WFM_SECTION_ROW}`}>
         <span>Active Listings ({nonRivenOrders.length})</span>
-        <button className={WFM_REFRESH} onClick={loadOrders} title="Refresh">↻</button>
+        <button aria-label="Refresh" className={WFM_REFRESH} onClick={loadOrders} title="Refresh">↻</button>
         {nonRivenOrders.length > 0 && <>
           <button className={WFM_BULK_SHOW} onClick={() => setAllOrdersVisible(true)} title="Set all listings visible">Vis All</button>
           <button className={WFM_BULK_HIDE} onClick={() => setAllOrdersVisible(false)} title="Set all listings hidden">Hide All</button>
         </>}
       </div>
       <div className={WFM_HINT}>To post a new listing, click any set in the Prime Sets tab.</div>
-      <input
+      <input aria-label="Search listings"
         className={WFM_SEARCH}
         type="text"
         placeholder="Search listings…"
@@ -628,7 +631,7 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
        <div className={WFM_ORDERS}>
          {visibleOrders.map(o => (
            <div key={o.id} className={`${WFM_ORDER_ROW}${o.visible ? "" : " opacity-50"}`}>
-             <button
+             <button aria-label="Visible" aria-pressed={o.visible}
                className={WFM_VIS_BTN}
                title={o.visible ? "Visible — click to hide" : "Hidden — click to show"}
                onClick={() => toggleOrderVisible(o)}>
@@ -639,7 +642,7 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
              <span className={WFM_ORDER_PRICE}>{fmt(o.platinum)}p</span>
              <span className={WFM_ORDER_QTY}>×{o.quantity}</span>
              <button className={WFM_SM_OFF} onClick={() => startEdit(o)}>Edit</button>
-             <button className={WFM_SM_DEL} onClick={() => deleteOrder(o.id)}>✕</button>
+             <button aria-label="Delete order" className={WFM_SM_DEL} onClick={() => deleteOrder(o.id)}>✕</button>
            </div>
          ))}
        </div>
@@ -768,7 +771,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
   const saveSplitAmount = (item: TradeSplitItem) => {
     if (item.id == null) return;
     invoke(TAURI_COMMANDS.UPDATE_TRADE, { id: item.id, platinum: item.platinum } satisfies UpdateTradeArgs)
-      .catch((e) => console.error("[trade-log] update_trade failed:", e));
+      .catch(notifyFailure("Could not save the split amount"));
   };
 
   const dismissSplitReview = (reviewKey: number) => {
@@ -802,6 +805,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
           const reply = w.direction === "sell"
             ? `/w ${w.from} ${w.item} sold! Thank you.`
             : `/w ${w.from} Got it, thanks!`;
+          // The user can still type the reply by hand.
           navigator.clipboard.writeText(reply).catch(() => {});
         }
 
@@ -907,7 +911,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
               await completeOrder(match, soldItem.qty, soldItem.name);
             }
           } catch (err) {
-            console.warn("[trade-completed] WFM order update failed:", err);
+            notifyFailure("Could not update the warframe.market listing after the trade")(err);
           }
         })();
       }
@@ -960,7 +964,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
       notes: "",
     };
     invoke(TAURI_COMMANDS.ADD_TRADE, { params: args })
-      .catch((e) => console.error("[trade-log] add_trade failed:", e));
+      .catch(notifyFailure("Could not record the trade"));
   };
 
   const revertOrder = async (w: WfmWhisper, idx: number) => {
@@ -982,7 +986,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
         return updated;
       });
     } catch (err) {
-      console.error("[revert] failed:", err);
+      notifyFailure("Could not revert the listing")(err);
     }
     setReverting(null);
   };
@@ -1001,7 +1005,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
             {r.items.map((item, i) => (
               <div key={i} className="flex justify-between items-center gap-2">
                 <span className={WFM_W_ITEM}>{item.name}{item.qty > 1 ? ` ×${item.qty}` : ""}</span>
-                <input
+                <input aria-label={`${item.name} amount`}
                   type="number"
                   min={0}
                   className="w-20 bg-white/6 border border-border/50 rounded-4 px-1.5 py-0.5 text-12 text-right text-foreground"
@@ -1129,7 +1133,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
       }
       setListingChangelog(prev => prev.map(e => e.id === entry.id ? { ...e, reverted: true, reverting: false } : e));
     } catch (err) {
-      console.error("[undo listing]", err);
+      notifyFailure("Could not undo the listing change")(err);
       setListingChangelog(prev => prev.map(e => e.id === entry.id ? { ...e, reverting: false } : e));
     }
   }, []);
@@ -1152,6 +1156,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
           setWfmStatus(s);
         }
       })
+      // The next poll retries, and the dots keep the last status meanwhile.
       .catch(() => {});
   };
 
@@ -1194,7 +1199,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
           // Fresh session start — default to invisible so the user controls when they appear.
           setWfmStatus("invisible");
           targetStatusRef.current = "invisible";
-          invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {});
+          invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(notifyFailure("Could not set your warframe.market status to invisible"));
         }
       }
       setChecking(false);
@@ -1222,6 +1227,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
   const switchToMessages = () => { setTab("messages"); setUnread(0); };
 
   const logout = () => {
+    // The local session is dropped either way, so a failed server logout changes nothing here.
     invoke("wfm_logout").catch(() => {});
     setUsername(null);
     onLoginChange(null);
@@ -1248,8 +1254,8 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
       )}
       <div className={WFM_HEADER}>
         <div className={WFM_TABS}>
-          <button className={tab === "listings" ? WFM_TAB_ON : WFM_TAB} onClick={() => setTab("listings")}>Listings</button>
-          <button className={tab === "messages" ? WFM_TAB_ON : WFM_TAB} onClick={switchToMessages}>
+          <button aria-pressed={tab === "listings"} className={tab === "listings" ? WFM_TAB_ON : WFM_TAB} onClick={() => setTab("listings")}>Listings</button>
+          <button aria-pressed={tab === "messages"} className={tab === "messages" ? WFM_TAB_ON : WFM_TAB} onClick={switchToMessages}>
             Messages {unread > 0 && <span className={WFM_BADGE}>{unread}</span>}
           </button>
         </div>
@@ -1291,7 +1297,7 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
             )}
           </div>
           <span className={WFM_USERNAME}>{username}</span>
-          <button className={WFM_LOGOUT} onClick={logout} title="Log out">⏻</button>
+          <button aria-label="Log out" className={WFM_LOGOUT} onClick={logout} title="Log out">⏻</button>
         </div>
       </div>
 

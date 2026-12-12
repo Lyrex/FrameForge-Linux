@@ -1,15 +1,15 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "../ItemImg";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { TAURI_COMMANDS } from "../constants/tauri";
 import type { WfmItemInfo, WfmItemOrders, WfmPublicOrder, WfmStatPoint } from "../types/market";
 import type { WfmCreateOrderArgs } from "../types/tauri";
+import { notifyFailure } from "../lib/notices";
 
 // ── Tailwind class constants (formerly ItemMarketPopup.css) ───────────────────
 
-const IMP_OVERLAY =
-  "fixed inset-0 size-auto max-h-none max-w-none bg-black/65 flex items-center justify-center z-200 p-4 text-inherit backdrop:bg-transparent";
+const IMP_OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/65 p-4`;
 const IMP_MODAL =
   "bg-surface border border-border/80 rounded-10 w-full max-w-170 max-h-[calc(85vh_/_var(--ff-scale,1))] flex flex-col overflow-hidden";
 
@@ -209,7 +209,7 @@ function OrderRow({ o, type, displayName, onList }: {
       <span className={IMP_ORDER_USER}>{o.user.ingameName}</span>
       {o.mod_rank !== undefined && <span className={IMP_ORDER_RANK}>r{o.mod_rank}</span>}
       {displayName && (
-        <button
+        <button aria-label="Copy whisper"
           className={copied ? IMP_COPY_BTN_DONE : IMP_COPY_BTN}
           onClick={copyWhisper}
           title={whisper}
@@ -266,25 +266,25 @@ function CreateOrderForm({ urlName, itemId, prefillPrice, prefillType, modRank, 
     <div className={IMP_CREATE_FORM}>
       <div className={IMP_CREATE_ROW}>
         <div className={IMP_TYPE_BTNS}>
-          <button className={orderType === "sell" ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setOrderType("sell")}>Sell</button>
-          <button className={orderType === "buy" ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setOrderType("buy")}>Buy</button>
+          <button aria-pressed={orderType === "sell"} className={orderType === "sell" ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setOrderType("sell")}>Sell</button>
+          <button aria-pressed={orderType === "buy"} className={orderType === "buy" ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setOrderType("buy")}>Buy</button>
         </div>
         <label className={IMP_CREATE_LABEL}>Price</label>
-        <input type="number" value={price} min={1} step={1} onChange={e => setPrice(Math.round(+e.target.value))} className={IMP_NUM_INPUT} />
+        <input aria-label="Price" type="number" value={price} min={1} step={1} onChange={e => setPrice(Math.round(+e.target.value))} className={IMP_NUM_INPUT} />
         <span className={IMP_PLAT_LABEL}>p</span>
         <label className={IMP_CREATE_LABEL}>Qty</label>
-        <input type="number" value={qty} min={1} max={99} onChange={e => setQty(+e.target.value)} className={IMP_NUM_INPUT_SM} />
+        <input aria-label="Quantity" type="number" value={qty} min={1} max={99} onChange={e => setQty(+e.target.value)} className={IMP_NUM_INPUT_SM} />
         {modMaxRank !== null && (
           <>
             <label className={IMP_CREATE_LABEL}>Rank</label>
-            <input type="number" value={modRank} min={0} max={modMaxRank}
+            <input aria-label="Rank" type="number" value={modRank} min={0} max={modMaxRank}
               onChange={e => onModRankChange(Math.max(0, Math.min(modMaxRank, +e.target.value)))}
               className={IMP_NUM_INPUT_SM} title={`Mod rank (0–${modMaxRank})`} />
           </>
         )}
         <div className={IMP_TYPE_BTNS + " ml-auto"}>
-          <button className={visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setVisible(true)} title="Order appears on warframe.market">Visible</button>
-          <button className={!visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setVisible(false)} title="Order is saved but hidden from other players">Hidden</button>
+          <button aria-pressed={visible} className={visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setVisible(true)} title="Order appears on warframe.market">Visible</button>
+          <button aria-pressed={!visible} className={!visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => setVisible(false)} title="Order is saved but hidden from other players">Hidden</button>
         </div>
         <button className={IMP_POST_BTN} onClick={submit} disabled={loading || !price}>
           {loading ? "…" : "Post"}
@@ -325,7 +325,7 @@ export default function ItemMarketPopup({ urlName, displayName, imageName, onClo
         if (info?.id) setItemId(info.id);
         if (info?.modMaxRank !== undefined && info.modMaxRank > 0) setModMaxRank(info.modMaxRank);
       })
-      .catch(() => {});
+      .catch(notifyFailure("Could not load item details from warframe.market"));
     invoke<WfmStatPoint[]>("wfm_get_item_statistics", { urlName })
       .then(s => { setStats(Array.isArray(s) ? s : []); setLoadingS(false); })
       .catch(() => setLoadingS(false));
@@ -357,7 +357,7 @@ export default function ItemMarketPopup({ urlName, displayName, imageName, onClo
 
   const modal = useModal(onClose);
   return (
-    <dialog className={IMP_OVERLAY} {...modal}>
+    <dialog className={IMP_OVERLAY} aria-label={displayName} {...modal}>
       <div className={IMP_MODAL} onClick={e => e.stopPropagation()}>
 
         {/* ── Header ── */}
@@ -370,7 +370,7 @@ export default function ItemMarketPopup({ urlName, displayName, imageName, onClo
               {median48h && <div className={IMP_MEDIAN}>48h median <span className={IMP_MEDIAN_VALUE}>{fmt(median48h)}p</span></div>}
             </div>
           </div>
-          <button className={IMP_CLOSE} onClick={onClose}>×</button>
+          <button aria-label="Close" className={IMP_CLOSE} onClick={onClose}>×</button>
         </div>
 
         {/* ── Price chart ── */}
@@ -380,7 +380,7 @@ export default function ItemMarketPopup({ urlName, displayName, imageName, onClo
         {modMaxRank !== null && (
           <div className={IMP_RANK_ROW}>
             <span className={IMP_RANK_LABEL}>Showing rank</span>
-            <input
+            <input aria-label="Showing rank"
               type="number" value={modRankInput} min={0} max={modMaxRank}
               onChange={e => setModRankInput(Math.max(0, Math.min(modMaxRank, +e.target.value)))}
               className={IMP_NUM_INPUT_SM}
@@ -428,15 +428,15 @@ export default function ItemMarketPopup({ urlName, displayName, imageName, onClo
         {editMode ? (
           <div className={IMP_ACTION_BAR + " " + IMP_EDIT_BAR}>
             <span className={IMP_EDIT_LABEL}>Price</span>
-            <input className={IMP_EDIT_INPUT} type="number" min={1} value={editMode.pt}
+            <input aria-label="Price" className={IMP_EDIT_INPUT} type="number" min={1} value={editMode.pt}
               onChange={e => editMode.onPtChange(+e.target.value)} />
             <span className={IMP_EDIT_LABEL}>p</span>
             <span className={IMP_EDIT_LABEL + " ml-2"}>Qty</span>
-            <input className={IMP_EDIT_INPUT_SM} type="number" min={1} value={editMode.qty}
+            <input aria-label="Quantity" className={IMP_EDIT_INPUT_SM} type="number" min={1} value={editMode.qty}
               onChange={e => editMode.onQtyChange(+e.target.value)} />
             <div className={IMP_TYPE_BTNS + " ml-2"}>
-              <button className={editMode.visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => editMode.onVisibleChange(true)}>Visible</button>
-              <button className={!editMode.visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => editMode.onVisibleChange(false)}>Hidden</button>
+              <button aria-pressed={editMode.visible} className={editMode.visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => editMode.onVisibleChange(true)}>Visible</button>
+              <button aria-pressed={!editMode.visible} className={!editMode.visible ? IMP_TYPE_BTN_ACTIVE : IMP_TYPE_BTN} onClick={() => editMode.onVisibleChange(false)}>Hidden</button>
             </div>
             <button className={IMP_ACTION_SELL + " ml-auto"} onClick={editMode.onSave}>Save</button>
             <button className={IMP_ACTION_BUY} onClick={onClose}>Cancel</button>

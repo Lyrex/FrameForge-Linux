@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
 import { overlayScale } from "../lib/uiScale";
+import { logRelicFe, parkRelicOverlay } from "../lib/overlayWindows";
 import { PlatIcon, DucatIcon } from "../shared/icons";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
@@ -16,6 +17,8 @@ import type { InventoryUpdate } from "../types/inventory";
 // Note: theme vars + body transparency stay in the Tailwind entry (document context).
 
 const OV_ROOT = "relative w-full h-full";
+const OV_READ_FAILED =
+  "absolute top-8.5 left-1/2 -translate-x-1/2 bg-surface/82 border border-danger/60 rounded-8 px-3 py-1.5 text-12 text-danger shadow-[0_4px_16px_rgba(0,0,0,0.55)]";
 const OV_ARROW =
   "absolute top-0.5 w-9 h-7 pointer-events-none opacity-65 drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)]";
 
@@ -327,7 +330,7 @@ const DUMMY_REWARDS: RewardItem[] = [
 
 export default function Overlay() {
   const [rewards, setRewards] = useState<RewardItem[]>([]);
-  const [source, setSource] = useState<"idle" | "preview" | "live">("idle");
+  const [source, setSource] = useState<"idle" | "preview" | "live" | "failed">("idle");
   // winW = the overlay window's own pixel width, which equals the Warframe client
   // width (App.tsx creates the window with width: ww). No URL param needed.
   //
@@ -342,10 +345,10 @@ export default function Overlay() {
   const sessionCatalogRef = useRef<Record<string, any>>({}); // populated per-session by get_items_by_paths
   const quantRef     = useRef<QuantityMap>({});
   const craftingRef  = useRef<QuantityMap>({});  // normalized unique_name → crafting count
-  const sourceRef = useRef<"idle" | "preview" | "live">("idle");
+  const sourceRef = useRef<"idle" | "preview" | "live" | "failed">("idle");
   const sessionRef = useRef(0);
 
-  const startSource = (next: "idle" | "preview" | "live") => {
+  const startSource = (next: "idle" | "preview" | "live" | "failed") => {
     sessionRef.current += 1;
     sourceRef.current = next;
     setSource(next);
@@ -364,24 +367,24 @@ export default function Overlay() {
   }, []);
 
   useEffect(() => {
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] Overlay.tsx useEffect start" }).catch(() => {});
+      logRelicFe("[OV] Overlay.tsx useEffect start");
     let pendingEvent: RelicRewardsPayload | null = null;
     let dataReady = false;
 
-    const processPayload = (paths: string[], positions: number[]) => {
+    const processPayload = (paths: string[], positions: number[], counts: number[] = []) => {
       const session = sessionRef.current;
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] processPayload(${paths.length} items)` }).catch(() => {});
+      logRelicFe(`[OV] processPayload(${paths.length} items)`);
       const key = paths.join(",");
-      if (key === prevKey.current) { invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] processPayload: duplicate key, skipping" }).catch(() => {}); return; }
+      if (key === prevKey.current) { logRelicFe("[OV] processPayload: duplicate key, skipping"); return; }
 
       const currentCount = rewards.length;
-      if (paths.length <= currentCount && currentCount > 0) { invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] processPayload: count guard (${paths.length}<=${currentCount}), skipping` }).catch(() => {}); return; }
+      if (paths.length <= currentCount && currentCount > 0) { logRelicFe(`[OV] processPayload: count guard (${paths.length}<=${currentCount}), skipping`); return; }
 
       prevKey.current = key;
 
       const byUnique = sessionCatalogRef.current;
       const qty      = quantRef.current;
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] building ${paths.length} base items` }).catch(() => {});
+      logRelicFe(`[OV] building ${paths.length} base items`);
       const base: RewardItem[] = paths.map((path, i) => {
         if (path.startsWith("?:")) {
           // Low-confidence OCR read that never cleared the match threshold —
@@ -398,18 +401,20 @@ export default function Overlay() {
         }
         const lk   = path.replace("/Lotus/StoreItems/", "/Lotus/");
         const meta = byUnique[lk] ?? byUnique[path];
+        const name = meta?.name ?? path.split("/").pop() ?? path;
+        const count = counts[i] ?? 1;
         return {
           unique_name: path + "-" + i,
           raw_unique: lk,
           slot_x: positions[i] ?? 0.5,
-          name:      meta?.name    ?? path.split("/").pop() ?? path,
+          name:      count > 1 ? `${count} X ${name}` : name,
           category:  meta?.category,
           vaulted:   meta?.vaulted,
           ducats:    meta?.ducats,
           owned_qty: qty[lk] ?? qty[path] ?? 0,
         };
       });
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] setRewards(${base.length} items)` }).catch(() => {});
+      logRelicFe(`[OV] setRewards(${base.length} items)`);
       if (session !== sessionRef.current) return;
       setRewards(base);
 
@@ -423,7 +428,7 @@ export default function Overlay() {
 
         invoke<number | null>("get_item_price", { itemName: name })
           .then(plat => { if (plat != null && session === sessionRef.current) setRewards(prev => prev.map((r, idx) => idx === i ? { ...r, plat } : r)); })
-          .catch(() => {});
+          .catch(() => {}); // The card renders without a price.
 
         const setName = getSetName(name);
         if (!setName) return;
@@ -543,36 +548,45 @@ export default function Overlay() {
       startSource("idle");
       setRewards([]);
       prevKey.current = "";
-      invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+      parkRelicOverlay();
     });
     const unsubOverlaysDisabled = listen(TAURI_EVENTS.OVERLAYS_DISABLED, () => {
       startSource("idle");
       setRewards([]);
       prevKey.current = "";
-      invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+      parkRelicOverlay();
     });
 
     // Clear stale rewards when a new fissure starts. The window stays transparent
     // until live OCR data arrives; only an explicit preview may render dummy data.
     const unsubTrigger = listen<null>(TAURI_EVENTS.RELIC_TRIGGER, () => {
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] relic-trigger → clearing rewards" }).catch(() => {});
+      logRelicFe("[OV] relic-trigger → clearing rewards");
       startSource("live");
       setRewards([]);
       prevKey.current = "";
     });
 
-    invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] registering relic-rewards listener" }).catch(() => {});
+    // The next trigger, a result or a dismiss clears this state, as it clears rewards.
+    const unsubReadFailed = listen(TAURI_EVENTS.RELIC_REWARD_READ_FAILED, () => {
+      if (sourceRef.current === "preview") return;
+      logRelicFe("[OV] relic-reward-read-failed");
+      startSource("failed");
+      setRewards([]);
+      prevKey.current = "";
+    });
+
+    logRelicFe("[OV] registering relic-rewards listener");
     const unsub = listen<PendingRelicRewards>(
       TAURI_EVENTS.RELIC_REWARDS,
       async (e) => {
         const payload = e.payload;
-        invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] relic-rewards event: items=${payload?.items?.length ?? "null"} dataReady=${dataReady} catalogSize=${Object.keys(sessionCatalogRef.current).length}` }).catch(() => {});
+        logRelicFe(`[OV] relic-rewards event: items=${payload?.items?.length ?? "null"} dataReady=${dataReady} catalogSize=${Object.keys(sessionCatalogRef.current).length}`);
         if (!payload || payload.items.length === 0) {
-          invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] null/empty payload → moving off-screen" }).catch(() => {});
+          logRelicFe("[OV] null/empty payload → moving off-screen");
           startSource("idle");
           setRewards([]);
           prevKey.current = "";
-          invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+          parkRelicOverlay();
           return;
         }
 
@@ -587,13 +601,13 @@ export default function Overlay() {
             const byUnique: Record<string, any> = {};
             for (const i of items) byUnique[i.unique_name] = i;
             sessionCatalogRef.current = byUnique;
-            invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] session catalog: ${items.length} items for ${payload.items.length} rewards` }).catch(() => {});
+            logRelicFe(`[OV] session catalog: ${items.length} items for ${payload.items.length} rewards`);
           } catch (err) {
-            invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] get_items_by_paths failed: ${err}` }).catch(() => {});
+            logRelicFe(`[OV] get_items_by_paths failed: ${err}`);
           }
-          processPayload(payload.items, payload.positions);
+          processPayload(payload.items, payload.positions, payload.counts);
         } else {
-          invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] buffering event (dataReady=false)" }).catch(() => {});
+          logRelicFe("[OV] buffering event (dataReady=false)");
           pendingEvent = payload;
         }
       }
@@ -603,22 +617,22 @@ export default function Overlay() {
     // tauri://created firing (in App.tsx) and this listener being registered.
     // .take() on the Rust side clears the stored value atomically, so there is no
     // double-processing if the listener also receives the event.
-    invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] calling get_pending_relic_rewards" }).catch(() => {});
+    logRelicFe("[OV] calling get_pending_relic_rewards");
     invoke<PendingRelicRewards>("get_pending_relic_rewards")
       .then(pending => {
-        invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] pull result: ${pending ? pending.items.length + " items" : "null"}` }).catch(() => {});
+        logRelicFe(`[OV] pull result: ${pending ? pending.items.length + " items" : "null"}`);
         if (pending && pending.items.length > 0) {
           if (sourceRef.current !== "live") startSource("live");
           if (dataReady) {
-            processPayload(pending.items, pending.positions);
+            processPayload(pending.items, pending.positions, pending.counts);
           } else {
             pendingEvent = pending;
           }
         }
       })
-      .catch((err) => { invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] pull error: ${err}` }).catch(() => {}); });
+      .catch((err) => { logRelicFe(`[OV] pull error: ${err}`); });
 
-    invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: "[OV] starting Promise.allSettled for qty/crafting" }).catch(() => {});
+    logRelicFe("[OV] starting Promise.allSettled for qty/crafting");
     Promise.allSettled([
       invoke<QuantityMap>(TAURI_COMMANDS.GET_CURRENT_QUANTITIES),
       invoke<CraftingJob[]>("get_current_crafting"),
@@ -635,7 +649,7 @@ export default function Overlay() {
         craftingRef.current = byCraft;
       }
       dataReady = true;
-      invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] dataReady=true — pendingEvent=${pendingEvent ? pendingEvent.items.length + " items" : "null"}` }).catch(() => {});
+      logRelicFe(`[OV] dataReady=true — pendingEvent=${pendingEvent ? pendingEvent.items.length + " items" : "null"}`);
 
       if (pendingEvent) {
         const ev = pendingEvent;
@@ -645,11 +659,11 @@ export default function Overlay() {
           const byUnique: Record<string, any> = {};
           for (const i of items) byUnique[i.unique_name] = i;
           sessionCatalogRef.current = byUnique;
-          invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] pending: session catalog: ${items.length} items` }).catch(() => {});
+          logRelicFe(`[OV] pending: session catalog: ${items.length} items`);
         } catch (err) {
-          invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg: `[OV] pending: get_items_by_paths failed: ${err}` }).catch(() => {});
+          logRelicFe(`[OV] pending: get_items_by_paths failed: ${err}`);
         }
-        processPayload(ev.items, ev.positions);
+        processPayload(ev.items, ev.positions, ev.counts);
       }
     });
 
@@ -696,9 +710,16 @@ export default function Overlay() {
       }));
     });
 
-    return () => { unsub.then(fn => fn()); unsubInv.then(fn => fn()); unsubTrigger.then(fn => fn()); unsubPreview.then(fn => fn()); unsubPreviewClose.then(fn => fn()); unsubOverlaysDisabled.then(fn => fn()); };
+    return () => { unsub.then(fn => fn()); unsubInv.then(fn => fn()); unsubTrigger.then(fn => fn()); unsubPreview.then(fn => fn()); unsubPreviewClose.then(fn => fn()); unsubOverlaysDisabled.then(fn => fn()); unsubReadFailed.then(fn => fn()); };
   }, []);
 
+  if (source === "failed") {
+    return (
+      <div className={OV_ROOT}>
+        <div role="status" className={OV_READ_FAILED}>Couldn't read the rewards</div>
+      </div>
+    );
+  }
   const shown = source === "preview" ? DUMMY_REWARDS : rewards;
   if (shown.length === 0) return null;
   const bestIdx = bestPickIndex(shown, priority);

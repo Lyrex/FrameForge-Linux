@@ -69,7 +69,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
     // completes, read by OCR loop for each attempt. This lets late-arriving squad
     // data (VoidProjections often arrives 1-2 s after the screen opens) inform
     // subsequent OCR retries so the card count is always correct.
-    let shared_squad_size: Arc<Mutex<Option<usize>>> = Arc::new(Mutex::new(None));
+    let shared_squad_size: Arc<Mutex<Option<log_watcher::SquadHint>>> = Arc::new(Mutex::new(None));
 
     // Squad member names collected from EE.log "AddSquadMember:" lines.
     // Passed to OCR so it can reject any text that fuzzy-matches a player name.
@@ -133,11 +133,13 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
         // while squad loadouts download. Used at trigger time to narrow the OCR
         // candidate list from ~700 items to the ~6-24 rewards of the active relics.
         let mut session_relics: Vec<String> = Vec::new();
+        // Relics loaded since the last dismiss: seeds the squad-size hint.
+        let mut round_relics: Vec<String> = Vec::new();
         // Catch up relics already loaded this mission before this thread
         // started (e.g. FrameForge launched mid-mission) — otherwise the
         // live tailer below, which only reads past the backfill, would
         // never see those earlier "Resource load completed" lines.
-        log_watcher::seed_session_relics(&log_path, &mut session_relics);
+        log_watcher::seed_session_relics(&log_path, &mut session_relics, &mut round_relics);
         // One diagnostics folder per trigger→dismiss cycle.
         // Created at trigger, BMP written after overlay confirmed, session log at dismiss.
         let diag_arc: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::new(Mutex::new(None));
@@ -156,6 +158,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                 trade_buffer.clear();
                 vp_state = log_watcher::VoidProjectionState::default();
                 session_relics.clear();
+                round_relics.clear();
                 last_dismiss_at = None;
                 line_carry.clear();
             }
@@ -199,12 +202,11 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     &buf,
                     &mut vp_state,
                     &shared_squad_size,
-                    &session_log_path,
                     &shared_own_item,
                 );
 
                 // Relics are announced before the reward screen opens, narrowing OCR candidates.
-                log_watcher::collect_session_relics(&buf, &mut session_relics);
+                log_watcher::collect_session_relics(&buf, &mut session_relics, &mut round_relics);
 
                 // AddSquadMember, avatar changes and local login all feed the OCR filter.
                 log_watcher::collect_ee_log_names(&buf, &shared_squad_names, &app);
@@ -214,7 +216,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     log_watcher::parse_and_emit_wfm_whisper(&app, &buf);
                 }
 
-                log_watcher::handle_riven_events(&app, &lower, &mut last_riven_fire);
+                log_watcher::handle_riven_events(&app, &buf, &lower, &mut last_riven_fire);
                 log_watcher::handle_relic_pick_events(&app, &lower, &mut last_relic_pick_trigger);
                 log_watcher::handle_trade_completion(&app, &buf, &mut trade_buffer);
 
@@ -253,7 +255,6 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         active_since: &mut active_since,
                         last_dismiss_at: &mut last_dismiss_at,
                         session_relics: &mut session_relics,
-                        projection_state: &mut vp_state,
                     },
                 );
 
@@ -283,8 +284,9 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     .any(|path| path.contains("T5VoidProjection"));
 
                 // active_since.is_none() guards against duplicate triggers: multiple
-                // matching lines (e.g. "Client has reward info" + "relic rewards
-                // initialized" 250 ms later) can arrive in consecutive reads while the
+                // matching lines (e.g. "OpenVoidProjectionRewardScreenRMI", then
+                // "GetVoidProjectionReward" a few seconds later, then the completed
+                // sequence) can arrive in consecutive reads while the
                 // same reward screen is still open. A second OCR task would emit
                 // different card positions and make the overlay stutter.
                 let trigger_allowed = !has_dismiss
@@ -300,19 +302,10 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         &app,
                         &shared_squad_names,
                         &shared_squad_size,
-                        &session_relics,
+                        &round_relics,
                     );
 
-                    // Find the exact EE.log line that matched so we can log it
-                    let trigger_line = buf.lines()
-                        .find(|l| {
-                            let ll = l.to_lowercase();
-                            ll.contains("voidprojections: openvoidprojectionrewardscreenrmi")
-                                || ll.contains("voidprojections: getvoidprojectionreward")
-                        })
-                        .unwrap_or("<unknown trigger line>")
-                        .trim()
-                        .to_string();
+                    let trigger_line = log_watcher::reward_trigger_line(&buf).to_string();
 
                     let ts0 = now_hms();
 
@@ -370,6 +363,9 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     });
                 }
 
+                // After the trigger so the block lands under the new session's header.
+                vp_state.flush_squad_block(&session_log_path, flag.load(Ordering::SeqCst));
+
                 log_watcher::auto_dismiss_relic_rewards(
                     &app,
                     &session_log_path,
@@ -396,7 +392,7 @@ struct RewardOcrTask {
     slog: std::path::PathBuf,
     active: Arc<AtomicBool>,
     emitted_ms: Arc<std::sync::atomic::AtomicU64>,
-    squad_arc: Arc<Mutex<Option<usize>>>,
+    squad_arc: Arc<Mutex<Option<log_watcher::SquadHint>>>,
     names_arc: Arc<Mutex<Vec<String>>>,
     diag_arc: Arc<Mutex<Option<std::path::PathBuf>>>,
     own_item_arc: Arc<Mutex<Option<String>>>,
@@ -460,6 +456,9 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
         // 45 s timeout: after a few extra retries the stable partial is shown.
         let mut incomplete_stable_at: Option<usize> = None;
         const INCOMPLETE_STABLE_GRACE: usize = 4;
+        // Healthy reads confirm an item by the first to third attempt. Six attempts
+        // also outlast the switch to the full catalog after three no-match reads.
+        const READ_FAILED_AFTER: u32 = 6;
         loop {
             attempt += 1;
             // Rebuild catalog if WFCD hadn't loaded when this OCR session started.
@@ -482,16 +481,14 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                 screenshot_saved = true;
             }
             // Re-read hint for confirm_ready logic below (same mutex, post-capture value).
-            let hint_squad = squad_arc.lock().ok().and_then(|g| *g);
+            let hint_squad = squad_arc.lock().ok().and_then(|g| *g).map(|hint| hint.size);
 
             let ts = now_hms();
             let sleep_ms = match &result {
                 // ✅ 1+ items found (solo=1, duo=2, trio=3, full squad=4)
                 Some((complete, low_confidence, ref items, ref positions, ref dbg)) if !items.is_empty() => {
                     no_match_streak = 0;
-                    let payload = Some(serde_json::json!({
-                        "items": items, "positions": positions
-                    }));
+                    let payload = Some(reward_payload(items, positions, &cat));
 
                     // Determine whether this complete result should be locked now.
                     // If we have an EE squad hint the count is authoritative.
@@ -552,7 +549,7 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                                 last_path: &lpath,
                             },
                         );
-                    } else if !*complete {
+                    } else if !*complete || !confirm_ready {
                         // Logged so a read that matched nothing new (e.g. the
                         // "Retrieving rewards..." transition) leaves no gap in the session log.
                         log_watcher::log_reward_partial_no_improvement(
@@ -663,6 +660,10 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                 }
             };
 
+            if attempt == READ_FAILED_AFTER && best_payload.is_none() && active.load(Ordering::SeqCst) {
+                log_watcher::publish_relic_read_failed(&app);
+            }
+
             if std::time::Instant::now() >= deadline {
                 log_watcher::finalize_reward_ocr_timeout(
                     &app,
@@ -692,18 +693,76 @@ fn store_now_ms(cell: &std::sync::atomic::AtomicU64) {
     );
 }
 
-/// Build the OCR catalog from relic rewards.
-/// Two keys per relic (uniqueName + display name); dedup by unique_name.
+fn reward_payload(cards: &[String], positions: &[f32], catalog: &[(String, String)]) -> serde_json::Value {
+    let (items, counts): (Vec<&str>, Vec<u32>) = cards.iter()
+        .map(|card| match catalog.iter().find(|(_, text)| text == card) {
+            Some((unique, text)) => (unique.as_str(), crate::ocr::split_count(text).0),
+            None => (card.as_str(), 1),
+        })
+        .unzip();
+    serde_json::json!({ "items": items, "counts": counts, "positions": positions })
+}
+
 fn full_reward_catalog(
     relic_rewards: &HashMap<String, Vec<RelicReward>>,
 ) -> Vec<(String, String)> {
-    let mut catalog_pairs: Vec<(String, String)> = relic_rewards
-        .values()
-        .flat_map(|rewards| rewards.iter())
-        .filter(|r| !r.name.is_empty())
-        .map(|r| (r.unique_name.clone(), r.name.clone()))
-        .collect();
-    catalog_pairs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    catalog_pairs.dedup_by(|a, b| !a.0.is_empty() && a.0 == b.0);
-    catalog_pairs
+    crate::ocr::reward_cards(
+        relic_rewards.values().flatten().map(|r| (r.unique_name.clone(), r.name.clone())),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FORMA: &str = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+
+    fn reward(unique_name: &str, name: &str) -> RelicReward {
+        RelicReward { unique_name: unique_name.into(), name: name.into(), rarity: String::new(), image_name: None, chance: None }
+    }
+
+    #[test]
+    fn both_forma_cards_stay_in_the_catalogue() {
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            ("lith".to_string(), vec![reward(FORMA, "Forma Blueprint"), reward("/Lotus/Lex", "Lex Prime Barrel")]),
+            ("meso".to_string(), vec![reward(FORMA, "2X Forma Blueprint"), reward("", "2X Forma Blueprint")]),
+        ].into();
+        let mut catalog = full_reward_catalog(&tables);
+        catalog.sort();
+        assert_eq!(catalog, vec![
+            ("/Lotus/Lex".to_string(), "Lex Prime Barrel".to_string()),
+            (FORMA.to_string(), "2 X Forma Blueprint".to_string()),
+            (FORMA.to_string(), "Forma Blueprint".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn the_payload_names_each_card_by_unique_name_and_count() {
+        let catalog = crate::ocr::reward_cards([
+            (FORMA, "Forma Blueprint"), (FORMA, "2X Forma Blueprint"), ("/Lotus/Lex", "Lex Prime Barrel"),
+        ].map(|(u, n)| (u.to_string(), n.to_string())));
+        let items = ["2 X Forma Blueprint", "Forma Blueprint", "Lex Prime Barrel", "?:Lex Pr"].map(String::from);
+        assert_eq!(
+            reward_payload(&items, &[0.25, 0.5, 0.75, 1.0], &catalog),
+            serde_json::json!({
+                "items": [FORMA, FORMA, "/Lotus/Lex", "?:Lex Pr"],
+                "counts": [2, 1, 1, 1],
+                "positions": [0.25, 0.5, 0.75, 1.0],
+            })
+        );
+    }
+
+    #[test]
+    fn the_reward_catalogue_lists_each_reward_once() {
+        const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
+        let table = vec![reward(BARREL, "Braton Prime Barrel"), reward("", "2X Forma Blueprint")];
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeABronze".to_string(), table.clone()),
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeAPlatinum".to_string(), table),
+        ].into();
+        assert_eq!(full_reward_catalog(&tables), [
+            (String::new(), "2 X Forma Blueprint".to_string()),
+            (BARREL.to_string(), "Braton Prime Barrel".to_string()),
+        ]);
+    }
 }

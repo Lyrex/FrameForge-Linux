@@ -26,6 +26,8 @@ import type { ClockFormat } from "../lib/clockFormat";
 import type { FilterPresetSettings } from "../types/filterPresets";
 import { parseFilterPresetSettings } from "../types/filterPresets";
 import type { SettingsFile, SettingsPatch } from "../types/tauri";
+import { createSettingsPersister } from "../lib/settingsPersister";
+import { notifyFailure } from "../lib/notices";
 
 interface UseSettingsReturn {
   // Settings state
@@ -87,7 +89,10 @@ interface UseSettingsReturn {
   wfmInvisibleOnCloseRef: React.MutableRefObject<boolean>;
 
   // Callbacks
-  saveAllSettings: () => Promise<void>;
+  saveSettings: (patch: SettingsPatch) => Promise<boolean>;
+  settingsLoaded: () => void;
+  settingsReloaded: (file: SettingsFile) => boolean;
+  settingsIdle: () => Promise<void>;
   loadSettings: () => Promise<SettingsFile | null>;
 }
 
@@ -178,16 +183,25 @@ export function useSettings(): UseSettingsReturn {
   const wfmInvisibleOnCloseRef = useRef(false);
 
   // ── Save settings ───────────────────────────────────────────────────────────
-  const saveAllSettings = useCallback(() => {
+  const [persister] = useState(() => createSettingsPersister(json => invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json })));
+  const saveSettings = useCallback((patch: SettingsPatch) => {
     if (!settingsLoadedRef.current) {
       console.error("save_settings skipped: settings not loaded yet, saving now would clobber the file");
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
-    const settings: SettingsPatch = { ...settingsRef.current };
-    return invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(settings) }).then(() => {}).catch((e) => {
-      console.error("save_settings failed:", e);
-    });
-  }, []);
+    return persister.save(patch);
+  }, [persister]);
+
+  // The first commit after load becomes the baseline, so loading must render
+  // even when it changed no state; otherwise the user's first change would be
+  // taken as the baseline and never saved.
+  const [, setLoadCount] = useState(0);
+  const settingsLoaded = useCallback(() => setLoadCount(n => n + 1), []);
+
+  // Runs after every render, when settingsRef holds the snapshot App assigned during it.
+  useEffect(() => {
+    if (settingsLoadedRef.current) void persister.commit({ ...settingsRef.current });
+  });
 
   // ── Load settings from file ─────────────────────────────────────────────────
   const loadSettings = useCallback(async (): Promise<SettingsFile | null> => {
@@ -286,16 +300,16 @@ export function useSettings(): UseSettingsReturn {
 
   // ── Blob log toggle ─────────────────────────────────────────────────────────
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_BLOB_LOG, { enabled: blobLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_BLOB_LOG, { enabled: blobLogEnabled }).catch(notifyFailure("Could not change the blob log setting"));
   }, [blobLogEnabled]); // eslint-disable-line
 
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(notifyFailure("Could not change the auto-capture setting"));
   }, [autoDiagEnabled]);
 
   // ── WFM whisper log toggle ───────────────────────────────────────────────────
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_WFM_WHISPER_LOG, { enabled: wfmWhisperLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_WFM_WHISPER_LOG, { enabled: wfmWhisperLogEnabled }).catch(notifyFailure("Could not change the whisper log setting"));
   }, [wfmWhisperLogEnabled]); // eslint-disable-line
 
   return {
@@ -358,7 +372,10 @@ export function useSettings(): UseSettingsReturn {
     wfmInvisibleOnCloseRef,
 
     // Callbacks
-    saveAllSettings,
+    saveSettings,
+    settingsLoaded,
+    settingsReloaded: persister.reloaded,
+    settingsIdle: persister.idle,
     loadSettings,
   };
 }

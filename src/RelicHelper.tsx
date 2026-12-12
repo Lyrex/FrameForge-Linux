@@ -592,9 +592,9 @@ function PlannerTab({
             }
             setPlatPrices(m);
           })
-          .catch(() => {});
+          .catch(() => {}); // Prices only annotate relics, which render without them.
       })
-      .catch(() => {});
+      .catch(() => {}); // Without the lookup there are no prices to annotate with.
     return () => { cancelled = true; };
   }, []);
 
@@ -756,7 +756,7 @@ function PlannerTab({
                     ? <span className={PL_GAIN_POS}>+{gain.toFixed(1)}{unit}</span>
                     : <span className={PL_GAIN_NEG}>{gain.toFixed(1)}{unit}</span>}
                 </div>
-                <button className={PL_EXPAND_BTN}>{isOpen ? "▲" : "▼"}</button>
+                <button className={PL_EXPAND_BTN} aria-label={`${drop.fullName} details`} aria-expanded={isOpen}>{isOpen ? "▲" : "▼"}</button>
               </div>
 
               {isOpen && (
@@ -928,8 +928,8 @@ export default function RelicHelper({ inventory, colorblindMode = false, filters
     <div className={RL_ROOT}>
       {/* Sub-tab bar */}
       <div className={RL_SUBTAB_BAR}>
-        <button className={plannerActive ? RL_SUBTAB_OFF : RL_SUBTAB_ON} onClick={() => setPlannerActive(false)}>Relics</button>
-        <button className={plannerActive ? RL_SUBTAB_ON : RL_SUBTAB_OFF} onClick={() => setPlannerActive(true)}>Planner</button>
+        <button aria-pressed={!plannerActive} className={plannerActive ? RL_SUBTAB_OFF : RL_SUBTAB_ON} onClick={() => setPlannerActive(false)}>Relics</button>
+        <button aria-pressed={plannerActive} className={plannerActive ? RL_SUBTAB_ON : RL_SUBTAB_OFF} onClick={() => setPlannerActive(true)}>Planner</button>
       </div>
 
       {plannerActive ? (
@@ -941,7 +941,7 @@ export default function RelicHelper({ inventory, colorblindMode = false, filters
         />
       ) : (<>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-2.5 py-1.5">
-        <FoundrySearch
+        <FoundrySearch aria-label="Search relics"
           className="w-55"
           placeholder="Relic or item names (comma-separated)…"
           value={inputSearch} onChange={e => setInputSearch(e.target.value)}
@@ -968,8 +968,8 @@ export default function RelicHelper({ inventory, colorblindMode = false, filters
           <FilterChip active={sortMode === "count"} onClick={() => set("sortMode", "count")}>Most Owned</FilterChip>
           <FilterChip active={sortMode === "plat"} onClick={() => set("sortMode", "plat")}>Avg Plat</FilterChip>
           <FilterChip active={sortMode === "ducats"} onClick={() => set("sortMode", "ducats")}>Avg Ducats</FilterChip>
-          <FilterChip active={sortMode === "az"} onClick={() => set("sortMode", "az")}>A–Z</FilterChip>
-          <FilterChip active={sortMode === "za"} onClick={() => set("sortMode", "za")}>Z–A</FilterChip>
+          <FilterChip aria-label="Sort A to Z" active={sortMode === "az"} onClick={() => set("sortMode", "az")}>A–Z</FilterChip>
+          <FilterChip aria-label="Sort Z to A" active={sortMode === "za"} onClick={() => set("sortMode", "za")}>Z–A</FilterChip>
           <FilterSeparator />
           {dropError && <SecondaryButton className="ml-1" onClick={() => loadDrops(true)}>↺ Retry</SecondaryButton>}
           <span className="ml-auto text-11 text-muted">

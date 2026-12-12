@@ -1,4 +1,5 @@
 import type { MasteryState } from "../types/mastery";
+import { MODAL_OVERLAY } from "../shared/useModal";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 const ROW_HOVER = "hover:border-border hover:bg-white/6 focus-visible:border-border focus-visible:bg-white/6";
@@ -108,7 +109,7 @@ export const OPP_STATE = "shrink-0 text-11 text-[var(--ring)]";
 
 // These copy the Foundry recipe modal's classes. The overlay's extra resets undo the browser's default <dialog>
 // box, so the overlay fills the top layer.
-export const OPP_MODAL_OVERLAY = "fixed inset-0 z-200 flex size-auto max-h-none max-w-none items-center justify-center bg-black/72 p-5 text-inherit backdrop:bg-transparent";
+export const OPP_MODAL_OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/72 p-5`;
 export const OPP_MODAL = "flex max-h-[calc(82vh_/_var(--ff-scale,1))] w-[min(680px,95vw)] flex-col overflow-hidden rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,.6)]";
 export const OPP_MODAL_HEADER = "flex shrink-0 items-center gap-2.5 border-b border-border px-4.5 py-3.5";
 export const OPP_MODAL_TITLE = "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-15 font-semibold";

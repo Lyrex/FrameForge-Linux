@@ -118,13 +118,13 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
         <div className="flex [&>button.active+button]:border-l-border/50">
           {RANGES.map(r => (
             <button key={r.label} className={`cursor-pointer border border-border/50 border-r-0 bg-transparent px-1.5 py-0.5 text-10 leading-1.4 text-muted transition-[background,color,border-color] duration-100 first:rounded-l-3 last:mr-1 last:rounded-r-3 last:border-r hover:bg-white/6 hover:text-foreground ${filters.days === r.value ? "active border-accent! border-r! bg-accent/15 text-accent" : ""}`}
-              onClick={() => setFilter({ days: r.value })}>{r.label}</button>
+              aria-pressed={filters.days === r.value} onClick={() => setFilter({ days: r.value })}>{r.label}</button>
           ))}
         </div>
         <div className="flex [&>button.active+button]:border-l-border/50">
           {(["all", ...MISSION_TYPES] as (MissionType | "all")[]).map(t => (
             <button key={t} className={`cursor-pointer border border-border/50 border-r-0 bg-transparent px-1.5 py-0.5 text-10 leading-1.4 text-muted transition-[background,color,border-color] duration-100 first:rounded-l-3 last:mr-1 last:rounded-r-3 last:border-r hover:bg-white/6 hover:text-foreground ${filters.missionType === t ? "active border-accent! border-r! bg-accent/15 text-accent" : ""}`}
-              onClick={() => setFilter({ missionType: t })}>{cap(t)}</button>
+              aria-pressed={filters.missionType === t} onClick={() => setFilter({ missionType: t })}>{cap(t)}</button>
           ))}
         </div>
         <span className="ml-auto text-11 text-muted">{shown.length} of {runs.length} runs</span>
@@ -138,6 +138,7 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Incomplete</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.incomplete}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Playtime (all runs)</span><span className="text-14 font-bold tabular-nums text-foreground">{fmtMs(summary.playtimeSec * 1000)}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Kills</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.kills.toLocaleString()}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Drones</span><span className="text-14 font-bold tabular-nums text-foreground">{summary.droneKills?.toLocaleString() ?? "–"}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Vitus (est.)</span><span className="text-14 font-bold tabular-nums text-foreground">{Math.round(summary.vitus)}</span></div>
           <div className="flex flex-col gap-px"><span className="text-10 uppercase tracking-0.04 text-muted">Vitus/min</span><span className="text-14 font-bold tabular-nums text-foreground">{fmtRate(summary.perMinute)}</span></div>
         </div>
@@ -160,7 +161,11 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
             </span>
             <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{fmtMs(run.duration_sec * 1000)}</span>
             <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{run.waves > 0 ? `${run.waves} waves` : `${run.rotations} rotations`}</span>
-            <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{run.kills} kills</span>
+            {/* Drones share the kills cell because another column would take its width from the node name. */}
+            <span className="flex min-w-16 shrink-0 flex-col gap-px text-right text-11 tabular-nums text-muted">
+              <span>{run.kills} kills</span>
+              <span>{run.host_telemetry ? run.drone_kills : "–"} drones</span>
+            </span>
             <span className="min-w-16 shrink-0 text-right text-11 tabular-nums text-muted">{fmtRate(run.vitus_per_minute)}/min</span>
             {confirmUid === run.uid ? (
               <span className="flex shrink-0 items-center gap-1.5">
@@ -169,7 +174,7 @@ export default function ArbitrationHistory({ clockFormat }: { clockFormat: Clock
                 <button className="cursor-pointer rounded-3 border border-border/60 bg-white/6 px-2 py-0.5 text-11 text-muted transition-colors duration-100 hover:bg-white/12 hover:text-foreground" onClick={() => setConfirmUid(null)}>Cancel</button>
               </span>
             ) : (
-              <button className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-16 leading-none text-muted transition-colors duration-100 hover:text-danger" title="Delete run" onClick={() => setConfirmUid(run.uid)}>×</button>
+              <button aria-label="Delete run" className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-16 leading-none text-muted transition-colors duration-100 hover:text-danger" title="Delete run" onClick={() => setConfirmUid(run.uid)}>×</button>
             )}
           </div>
         ))}

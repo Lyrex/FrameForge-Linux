@@ -2,17 +2,15 @@
 
 A desktop companion for Warframe — live inventory, market prices, trading, timers, relic overlay, and riven analysis. Read-only, no game modification.
 
-> **Windows 10/11 for the full feature set.** Inventory scanning requires Warframe to be running; all other features work standalone.
->
-> **Linux** runs against Warframe under Steam Proton: memory scanning goes through `/proc`, and screen capture and OCR through X11 and Tesseract. Only the saved warframe.market session is Windows-only, since there is no OS credential store behind it.
+> **Linux, with Warframe running under Steam Proton.** Inventory scanning requires Warframe to be running; all other features work standalone. Memory scanning goes through `/proc`, screen capture and OCR through X11 and Tesseract, and the saved warframe.market session through your desktop keyring.
 
 ---
 
 ## About this fork
 
-This is the Linux fork of [WyrmStudios/FrameForge](https://github.com/WyrmStudios/FrameForge). It exists because the Linux port was declined upstream, not because of a disagreement: upstream is the project, this is its platform branch, and fixes that are not Linux-specific are still sent upstream as individual pull requests. The app, its name and its bundle identifier are unchanged from upstream. Versions here are plain semver and count this repository's own releases; they do not track upstream's numbering.
+This is the Linux fork of [WyrmStudios/FrameForge](https://github.com/WyrmStudios/FrameForge). It exists because the Linux port was declined upstream, not because of a disagreement: upstream is the project, this is its platform branch, and fixes that are not Linux-specific are still sent upstream as individual pull requests. The app, its name and its bundle identifier are unchanged from upstream. Versions follow upstream's release numbering, and fork-only fixes between upstream releases bump the patch.
 
-Releases carry `.deb`, `.rpm` and `.AppImage` for Linux and an NSIS installer for Windows, all built from one version. **Upstream's Windows builds live at [upstream's releases](https://github.com/WyrmStudios/FrameForge/releases)**.
+Releases carry `.deb`, `.rpm` and `.AppImage` packages for Linux. **On Windows, use [upstream's releases](https://github.com/WyrmStudios/FrameForge/releases)**.
 
 The overlay stack, the `EE.log` discovery and several cross-platform fixes started from [xamionex/FrameForge-Linux](https://github.com/xamionex/FrameForge-Linux). That material was reworked here rather than taken as-is, so defects in it are ours and belong in this repository's issues, not theirs.
 
@@ -78,7 +76,7 @@ Full warframe.market integration — manage active listings, post new orders, an
 - **One-click whisper copy** — every order row has a 📋 button that copies the correct WFM trade message to your clipboard: `I want to buy` from sellers, `I want to sell` to buyers.
 - **Auto trade detection** — when a trade completes in-game, the matching WFM whisper is automatically marked complete, the sold reply is copied to your clipboard, and the whisper stays visible as a ghost for 5 minutes.
 - **Auto listing update** — after a sale is detected, the corresponding WFM sell listing is automatically decremented (or deleted if the last copy). Works regardless of which tab is active. An **Auto-updated listings** changelog at the bottom of the Listings tab shows every automatic change with an Undo button per entry.
-- **Status auto-reconnect** — if WFM drops your status to offline, it is automatically restored without any action needed. Session token stored in Windows Credential Manager.
+- **Status auto-reconnect** — if WFM drops your status to offline, it is automatically restored without any action needed. With **Remember credentials** on, the session token is kept in your desktop keyring.
 - **Riven auction management** — view all active riven auctions with AUC/DIR badges, starting price, and buyout price. Edit price, visibility, and auction type (AUC↔DIR) via a dedicated popup. Type switching is handled server-side with a guaranteed full data fetch.
 - **In-app WFM login** — authenticate via a built-in WebView browser popup instead of entering credentials manually.
 
@@ -114,7 +112,7 @@ When you open the Void Relics / Refinement screen, FrameForge detects the fissur
 The overlay auto-sizes to its content and dismisses when you return to the star map.
 
 ### OCR Relic Reward Overlay
-When a void fissure reward screen opens, FrameForge automatically captures it — via WinRT OCR on Windows, Tesseract on Linux — and shows a transparent overlay with platinum price, ducat value, and set completion for each card. Priority mode: Completion / Plat / Ducats / Set Value.
+When a void fissure reward screen opens, FrameForge automatically captures it through X11, reads it with Tesseract, and shows a transparent overlay with platinum price, ducat value, and set completion for each card. Priority mode: Completion / Plat / Ducats / Set Value.
 
 The item catalog used for OCR matching is built exclusively from known relic reward names — no false matches from non-reward items. Survival fissure multi-round sessions are fully supported: the selected relic carries over between rounds correctly.
 
@@ -135,7 +133,7 @@ Tabbed sidebar layout: **General** (Foundry page size, Mastery exclusions for Fo
 
 One feature touches a EULA grey area and is **off by default** with an explicit opt-in warning:
 
-- **Memory Scanner** — `ReadProcessMemory` for live inventory. Read-only, same API as Overwolf.
+- **Memory Scanner** — reads the game process through `/proc` for live inventory. Read-only, the same kind of access Overwolf uses.
 
 FrameForge never contacts the official Warframe account or inventory API. Account state comes from the running game only, so console and cross-platform players are out of scope.
 
@@ -147,10 +145,10 @@ Everything else (Foundry, Market, Relics, Timers, Statistics) runs on public dat
 
 | | |
 |---|---|
-| Memory access | Read-only `ReadProcessMemory` — never writes, never injects |
+| Memory access | Read-only reads of the game process through `/proc` — never writes, never injects |
 | Game modification | None |
 | Network | warframe.market, DE worldstate, WFCD GitHub repos, browse.wf, FrameForgePricing mirror. No FrameForge server, no telemetry |
-| Credentials | WFM token in Windows Credential Manager (on Linux the session is not saved). Warframe API credentials never written to disk |
+| Credentials | WFM token saved in the desktop's Secret Service keyring when **Remember credentials** is on and a keyring is reachable, otherwise not saved. Warframe API credentials never written to disk |
 
 Source code is fully public under GPLv3 — build and verify it yourself.
 
@@ -158,7 +156,7 @@ Source code is fully public under GPLv3 — build and verify it yourself.
 
 ## Requirements
 
-- Windows 10 or 11 (64-bit) from upstream, or Linux with glibc 2.39 or newer running Warframe through Steam Proton
+- Linux with glibc 2.39 or newer, running Warframe through Steam Proton
 - Warframe installed for inventory scanning (other features work without it)
 - [warframe.market](https://warframe.market) account for trading features (optional)
 
@@ -168,38 +166,17 @@ Source code is fully public under GPLv3 — build and verify it yourself.
 
 **Linux** — download the `.deb`, `.rpm` or `.AppImage` from [**Releases**](../../releases). Ubuntu 24.04, Debian 13 and Fedora 40 are all above the glibc floor; Debian 12 is below it and will install cleanly but fail to launch.
 
-**Windows** — download the installer from [upstream's Releases](https://github.com/WyrmStudios/FrameForge/releases), run it (click **More info → Run anyway** if SmartScreen warns you — there is no code-signing certificate), and launch FrameForge from Start or the desktop shortcut.
-
 ---
 
 ## Building From Source
-
-### Windows
-
-Build Windows from upstream rather than from this fork — see [About this
-fork](#about-this-fork) for why.
-
-```powershell
-# Prerequisites: Node.js 20+, pnpm, Rust MSVC toolchain
-# `pnpm test` needs Node 22.6+ (it runs the TypeScript tests through --experimental-strip-types)
-rustup default stable-x86_64-pc-windows-msvc
-
-git clone https://github.com/WyrmStudios/FrameForge.git
-cd FrameForge
-pnpm install
-pnpm tauri dev      # dev mode with hot reload
-pnpm tauri build    # installer → src-tauri/target/release/bundle/
-pnpm test           # unit tests (Node 22.6+)
-```
-
-### Linux
 
 Releases carry the three packages, so building is for development or for a
 branch no release covers.
 
 ```sh
 # Prerequisites: Node.js 20+, pnpm, a Rust toolchain, and the system
-# development headers listed in .github/actions/linux-build-deps/action.yml
+# development headers listed in .github/actions/linux-build-deps/action.yml.
+# `pnpm test` needs Node 22.6+ (it runs the TypeScript tests through --experimental-strip-types).
 git clone https://github.com/Lyrex/FrameForge-Linux.git
 cd FrameForge-Linux
 pnpm install
@@ -239,9 +216,9 @@ it aborts the bundle rather than skipping the library. Building only `deb` and
 Warframe must be running through Steam Proton — `EE.log` is read from the
 Proton prefix, and memory scanning reads the game process with
 `process_vm_readv`, which requires `kernel.yama.ptrace_scope` to permit
-same-user process access. Persistent
-warframe.market sessions are unavailable, and the "remember me" control is
-hidden rather than offered.
+same-user process access. Staying logged in to warframe.market needs a Secret
+Service provider such as gnome-keyring, KWallet or KeePassXC; without one the
+**Remember credentials** control is hidden.
 
 ---
 
@@ -253,7 +230,7 @@ hidden rather than offered.
 | Desktop shell | Tauri 2 |
 | Backend | Rust 2021 edition |
 | Database | SQLite (local only) |
-| Windows APIs | ReadProcessMemory, WinRT OCR, DXGI, GDI, Windows Credential Manager |
+| Platform | `/proc` memory reads, X11 window capture, Tesseract OCR, Secret Service |
 
 ---
 
@@ -261,8 +238,12 @@ hidden rather than offered.
 
 - No account required for most features
 - No telemetry — no FrameForge server
-- All data stored locally at `%LOCALAPPDATA%\warframe-companion\` (Windows) or `~/.local/share/warframe-companion/` (Linux)
-- WFM session token stored in Windows Credential Manager if "Stay logged in" is enabled
+- All data stored locally, in the XDG directories (defaults shown):
+  - `~/.config/frameforge/` — settings
+  - `~/.local/share/frameforge/` — database and warframe.market auction IDs
+  - `~/.cache/frameforge/` — downloaded catalogues, prices, images and OCR models
+  - `~/.local/state/frameforge/` — logs and debug output (`Debugging/`)
+- WFM session token saved in the desktop's Secret Service keyring if **Remember credentials** is on
 
 ---
 

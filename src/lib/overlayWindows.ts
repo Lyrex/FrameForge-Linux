@@ -5,6 +5,12 @@ import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { ensureRivenWindow, rivenPlacement } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
 
+// A lost diagnostics line must never interrupt the relic overlay.
+export const logRelicFe = (msg: string) => invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg }).catch(() => {});
+
+// The next trigger positions the relic overlay again regardless.
+export const parkRelicOverlay = () => invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
+
 type Rect = [number, number, number, number];
 let rewardPreviewRequest = 0;
 let pickPreviewRequest = 0;
@@ -47,7 +53,7 @@ export async function showPickOverlay(): Promise<void> {
   const request = ++pickPreviewRequest;
   await emit(TAURI_EVENTS.RELIC_PICK_PREVIEW, {});
   if (request !== pickPreviewRequest) return;
-  await invoke(TAURI_COMMANDS.SHOW_RELIC_PICK).catch(() => {});
+  await invoke(TAURI_COMMANDS.SHOW_RELIC_PICK).catch(() => {}); // Only the settings preview is lost; the game shows the real overlay.
   if (request !== pickPreviewRequest) await emit(TAURI_EVENTS.RELIC_PICK_PREVIEW_CLOSE, {});
 }
 
@@ -148,5 +154,5 @@ export async function showRivenDummy(): Promise<void> {
     ],
     isComparison: false,
   });
-  await placed.win.show().catch(() => {});
+  await placed.win.show().catch(() => {}); // Only the settings preview is lost; the game shows the real overlay.
 }

@@ -18,6 +18,8 @@ export interface MasterySource {
   unique_name: string;
   name: string;
   category: string;
+  /** The Collection's group within the category: a variant such as Prime or Zaw, an Intrinsic system, or a star chart row's planet. */
+  group: string;
   image_name: string | null;
   mastery_req: number | null;
   cap: number;
@@ -50,6 +52,7 @@ export type RouteKind =
   /** `blueprint` is false where the Market sells the built item. */
   | { kind: "market_credits"; credits: number; blueprint: boolean }
   | { kind: "baro" }
+  | { kind: "invasion" }
   | { kind: "nightwave" }
   | { kind: "quest"; quest?: string }
   | { kind: "research"; lab: string };
@@ -97,6 +100,7 @@ export type Blocker =
   | { kind: "mastery_rank_below"; required: number }
   | { kind: "mastery_rank_unknown" }
   | { kind: "credits_short"; short: number }
+  | { kind: "forma_short"; short: number }
   | { kind: "credit_cost_unknown" }
   | { kind: "credits_unknown" }
   | { kind: "standing_unknown" }
@@ -106,9 +110,12 @@ export type Blocker =
   | { kind: "missing_gate"; path: string; name: string }
   | { kind: "junction_tasks_unknown" }
   | { kind: "node_unlock_unknown" }
+  | { kind: "steel_path_locked" }
   | { kind: "baro_away" }
   | { kind: "baro_not_stocking" }
-  | { kind: "baro_visit_unknown" };
+  | { kind: "baro_visit_unknown" }
+  | { kind: "no_invasion_offering" }
+  | { kind: "invasion_unknown" };
 
 export interface VendorOffer {
   syndicate: string;
@@ -296,6 +303,8 @@ export interface Opportunity extends MasterySource {
   spend: Spend | null;
   /** Present on a row that comes from Baro, once a worldstate is in hand. */
   baro: Baro | null;
+  /** Names what an active invasion rewards toward an invasion row. */
+  invasion: string | null;
   /** A source that is neither owned nor building carries its plan whenever a recipe exists. */
   craft: CraftPlan | null;
   /** Present when something short in the plan drops from a relic. */

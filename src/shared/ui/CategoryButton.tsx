@@ -21,7 +21,7 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function CategoryButton({ active = false, label, labelClassName = "", className = "", children, ...rest }: Props) {
   return (
-    <button className={`${CAT_BASE} ${active ? CAT_ON : CAT_OFF}${className ? ` ${className}` : ""}`} {...rest}>
+    <button className={`${CAT_BASE} ${active ? CAT_ON : CAT_OFF}${className ? ` ${className}` : ""}`} aria-pressed={active} {...rest}>
       <span className={`${CAT_LABEL}${labelClassName ? ` ${labelClassName}` : ""}`}>{label}</span>
       {children}
     </button>

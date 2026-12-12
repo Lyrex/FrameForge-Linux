@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, memo, type Dispatch,
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "../ItemImg";
 import { PlatIcon, DucatIcon } from "../shared/icons";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { listen } from "@tauri-apps/api/event";
 import { HelpTip } from "../shared/HelpTip";
 import FilterPresets from "../shared/FilterPresets";
@@ -30,6 +30,8 @@ import polZenurik  from "../assets/polarity/zenurik.svg";
 import polUnairu   from "../assets/polarity/unairu.svg";
 import polPenjaga  from "../assets/polarity/penjaga.svg";
 import polUmbra    from "../assets/polarity/umbra.svg";
+import { notices, notifyFailure } from "../lib/notices";
+import { pressable } from "../shared/pressable";
 
 interface Props {
   inventory: Record<string, InventoryItem>;
@@ -137,7 +139,7 @@ const RIV_STAT      = "text-11 rounded-3 px-1.5 py-0.25";
 const RIV_BUFF      = "bg-riven-buff/18 text-success";
 const RIV_CURSE     = "bg-danger/14 text-danger";
 const RIV_SELL      = "bg-accent/12 border border-accent/35 text-accent text-10 font-semibold py-0.5 px-2 rounded-3 cursor-pointer transition-[background] duration-100 whitespace-nowrap hover:bg-accent/25";
-const RIV_OVERLAY   = "fixed inset-0 size-auto max-h-none max-w-none bg-black/60 flex items-center justify-center z-200 text-inherit backdrop:bg-transparent";
+const RIV_OVERLAY   = `${MODAL_OVERLAY} z-200 bg-black/60`;
 const RIV_MODAL     = "bg-surface border border-border rounded-10 px-5 py-4.5 w-90 max-w-[calc(100vw_-_32px)] flex flex-col gap-3";
 const RIV_M_TITLE   = "text-14 font-bold text-foreground flex items-center gap-2";
 const RIV_M_CLOSE   = "bg-transparent border-0 text-muted text-16 cursor-pointer ml-auto px-0.5 transition-[color] duration-100 hover:text-foreground";
@@ -179,13 +181,13 @@ const SetCard = memo(function SetCard({ setKey, parts, parentItem, setPrice, set
   const isComplete   = satisfiedCount === parts.length;
   const hasDupes     = parts.some(p => p.qty > p.required_count);
   const isCrafting   = crafting.some(c =>
-    c.unique_name === parentItem?.unique_name ||
+    c.result === parentItem?.unique_name ||
     parts.some(p => p.item.unique_name === c.unique_name)
   );
 
   return (
     <div className={`${MK_CARD} ${isComplete ? "border-success/40" : "border-border"}`}>
-      <div className={`${MK_CARD_LEFT}${onCardClick ? ` ${MK_CARD_CLICK}` : ""}`} onClick={onCardClick} title={onCardClick ? "View orders & prices" : undefined}>
+      <div className={`${MK_CARD_LEFT}${onCardClick ? ` ${MK_CARD_CLICK}` : ""}`} {...(onCardClick && pressable)} onClick={onCardClick} title={onCardClick ? "View orders & prices" : undefined}>
         <div className="relative inline-block">
           <ItemImg imageName={parentItem?.image_name} size={64} fallbackText="P" />
           {isCrafting && (
@@ -228,6 +230,7 @@ const SetCard = memo(function SetCard({ setKey, parts, parentItem, setPrice, set
             <div
               key={part.item.unique_name}
               className={`${MK_PART}${qty === 0 ? " opacity-40" : ""}${canClick ? ` ${MK_PART_CLICK}` : ""}`}
+              {...(canClick && pressable)}
               onClick={canClick ? () => onPartClick(part.urlName, part.item.name, part.item.image_name ?? undefined) : undefined}
               title={canClick ? "View orders & prices" : undefined}
             >
@@ -287,6 +290,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
   useEffect(() => {
     invoke<WfmSession | null>(TAURI_COMMANDS.WFM_GET_SESSION)
       .then(existing => { if (existing) setWfmUsername(existing[0]); })
+      // No session reads the same as logged out, which the Sell buttons already handle.
       .catch(() => {});
   }, []); // eslint-disable-line
 
@@ -297,13 +301,14 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
 
   // Start the Rust-side WFM queue drain thread once on mount.
   useEffect(() => {
+    // Rows show "—" until a price arrives.
     invoke("start_wfm_queue").catch(() => {});
   }, []); // eslint-disable-line
 
   // Fetch rivens from cache whenever the tab is opened or data refreshes.
   useEffect(() => {
     if (activeMarketTab === "rivens") {
-      invoke<BlobRivenEntry[]>("get_rivens").then(setRivens).catch(() => {});
+      invoke<BlobRivenEntry[]>("get_rivens").then(setRivens).catch(notifyFailure("Could not load rivens"));
     }
   }, [activeMarketTab, refreshKey]);
 
@@ -364,6 +369,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
         for (const comps of Object.values(result)) flattenRecipeCounts(comps, 1, map);
         setRecipeCountMap(map);
       })
+      // Recipe counts only annotate rows that already render without them.
       .catch(() => {});
   }, [parentItems]);
 
@@ -473,6 +479,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
     }
 
     // Owned sets are queued first so they appear quickly; unowned follow.
+    // Rows show "—" until a price arrives.
     invoke("wfm_queue_prices", { urlNames: [...owned, ...unowned] }).catch(() => {});
   }, [wfmLookup.size, sets.size]); // eslint-disable-line
 
@@ -571,19 +578,19 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
     <div className={MK_HELPER}>
       {/* ── Market tab strip ── */}
       <div className={MK_TABS}>
-        <button className={activeMarketTab === "trading" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => { set("activeMarketTab", "trading"); setWfmBadge(0); }}>
+        <button aria-pressed={activeMarketTab === "trading"} className={activeMarketTab === "trading" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => { set("activeMarketTab", "trading"); setWfmBadge(0); }}>
           Trading {wfmBadge > 0 && <span className={MK_BADGE}>{wfmBadge}</span>}
         </button>
-        <button className={activeMarketTab === "sets" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "sets")}>
+        <button aria-pressed={activeMarketTab === "sets"} className={activeMarketTab === "sets" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "sets")}>
           Prime Sets
         </button>
-        <button className={activeMarketTab === "mods" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "mods")}>
+        <button aria-pressed={activeMarketTab === "mods"} className={activeMarketTab === "mods" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "mods")}>
           Mods &amp; Arcanes
         </button>
-        <button className={activeMarketTab === "rivens" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "rivens")}>
+        <button aria-pressed={activeMarketTab === "rivens"} className={activeMarketTab === "rivens" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "rivens")}>
           Rivens
         </button>
-        <button className={activeMarketTab === "sisters" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "sisters")}>
+        <button aria-pressed={activeMarketTab === "sisters"} className={activeMarketTab === "sisters" ? MK_TAB_ON : MK_TAB_OFF} onClick={() => set("activeMarketTab", "sisters")}>
           Variants
         </button>
       </div>
@@ -627,7 +634,7 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
 
       {activeMarketTab === "sets" && <>
       <div className={MK_HEADER}>
-        <FoundrySearch className="w-50" placeholder="Search sets (comma-separated)…"
+        <FoundrySearch aria-label="Search sets" className="w-50" placeholder="Search sets (comma-separated)…"
           value={inputSearch} onChange={e => setInputSearch(e.target.value)} />
         <FilterBar className="flex-1 flex-wrap border-0 p-0">
           <FilterChip active={ownership.includes("owned")} onClick={() => set("ownership", toggle(ownership, "owned"))}>Owned</FilterChip>
@@ -646,8 +653,8 @@ export default function MarketHelper({ inventory, refreshKey, crafting, onWfmLog
           <FilterLabel>Sort:</FilterLabel>
           <FilterChip active={sortMode === "plat"} onClick={() => set("sortMode", "plat")}>Most Plat</FilterChip>
           <FilterChip active={sortMode === "ducats"} onClick={() => set("sortMode", "ducats")}>Most Ducats</FilterChip>
-          <FilterChip active={sortMode === "az"} onClick={() => set("sortMode", "az")}>A–Z</FilterChip>
-          <FilterChip active={sortMode === "za"} onClick={() => set("sortMode", "za")}>Z–A</FilterChip>
+          <FilterChip aria-label="Sort A to Z" active={sortMode === "az"} onClick={() => set("sortMode", "az")}>A–Z</FilterChip>
+          <FilterChip aria-label="Sort Z to A" active={sortMode === "za"} onClick={() => set("sortMode", "za")}>Z–A</FilterChip>
           <FilterSeparator />
           <span className="ml-auto text-11 text-muted">{visibleSets.length} sets</span>
           <HelpTip items={[
@@ -763,6 +770,7 @@ function ModsTab({ catalog: allCatalog, inventory, wfmLookup, prices, modCopiesM
     const urls = pageItems
       .map(i => wfmLookup.get(normalizeForWfm(i.name)))
       .filter((u): u is string => !!u);
+    // Rows show "—" until a price arrives.
     if (urls.length) invoke("wfm_queue_prices", { urlNames: urls }).catch(() => {});
   }, [pageItems, wfmLookup]);
 
@@ -774,7 +782,7 @@ function ModsTab({ catalog: allCatalog, inventory, wfmLookup, prices, modCopiesM
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className={MK_HEADER}>
-        <FoundrySearch className="w-50" placeholder="Search mods &amp; arcanes…"
+        <FoundrySearch aria-label="Search mods and arcanes" className="w-50" placeholder="Search mods &amp; arcanes…"
           value={inputSearch} onChange={e => setInputSearch(e.target.value)} />
         <FilterBar className="flex-1 flex-wrap border-0 p-0">
           <FilterChip active={catFilter === "all"} onClick={() => setCatFilter("all")}>All</FilterChip>
@@ -788,8 +796,8 @@ function ModsTab({ catalog: allCatalog, inventory, wfmLookup, prices, modCopiesM
           <FilterLabel>Sort:</FilterLabel>
           <FilterChip active={sortMode === "qty"} onClick={() => setSortMode("qty")}>Most Owned</FilterChip>
           <FilterChip active={sortMode === "plat"} onClick={() => setSortMode("plat")}>Most Plat</FilterChip>
-          <FilterChip active={sortMode === "az"} onClick={() => setSortMode("az")}>A–Z</FilterChip>
-          <FilterChip active={sortMode === "za"} onClick={() => setSortMode("za")}>Z–A</FilterChip>
+          <FilterChip aria-label="Sort A to Z" active={sortMode === "az"} onClick={() => setSortMode("az")}>A–Z</FilterChip>
+          <FilterChip aria-label="Sort Z to A" active={sortMode === "za"} onClick={() => setSortMode("za")}>Z–A</FilterChip>
         </FilterBar>
       </div>
 
@@ -822,7 +830,7 @@ function ModsTab({ catalog: allCatalog, inventory, wfmLookup, prices, modCopiesM
               <div className={MOD_IMG}>
                 <ItemImg imageName={item.image_name ?? undefined} size={56} fallbackText="P" />
               </div>
-              <div className={MOD_NAME}>{item.name}</div>
+              <div className={MOD_NAME} {...pressable}>{item.name}</div>
               <div className={MOD_FOOTER}>
                 {rankedCopies.length > 0 ? (
                   <div className={MOD_CHIPS}>
@@ -831,6 +839,7 @@ function ModsTab({ catalog: allCatalog, inventory, wfmLookup, prices, modCopiesM
                         key={c.rank ?? "null"}
                         className={MOD_CHIP}
                         title={`Open market for rank ${c.rank ?? "?"}`}
+                        {...pressable} aria-label={`Open market for rank ${c.rank ?? "?"}`}
                         onClick={e => {
                           e.stopPropagation();
                           onOpenPopup(urlName, item.name, item.image_name ?? undefined, c.rank ?? undefined);
@@ -1312,11 +1321,11 @@ export function RivenSellModal({ riven, weaponName, disposition, category, onClo
 
   const modal = useModal(onClose);
   return (
-    <dialog className={RIV_OVERLAY} {...modal}>
+    <dialog className={RIV_OVERLAY} aria-label="Post Riven Auction" {...modal}>
       <div className={RIV_MODAL}>
         <div className={RIV_M_TITLE}>
           Post Riven Auction
-          <button className={RIV_M_CLOSE} onClick={onClose}>×</button>
+          <button aria-label="Close" className={RIV_M_CLOSE} onClick={onClose}>×</button>
         </div>
 
         <div>
@@ -1344,9 +1353,9 @@ export function RivenSellModal({ riven, weaponName, disposition, category, onClo
         <div className={RIV_M_ROW}>
           <span className={RIV_M_LABEL}>Type</span>
           <div className={RIV_SALE_TYPE}>
-            <button className={saleType === "auction" ? RIV_SALE_ON : RIV_SALE_OFF}
+            <button aria-pressed={saleType === "auction"} className={saleType === "auction" ? RIV_SALE_ON : RIV_SALE_OFF}
               onClick={() => setSaleType("auction")}>Auction</button>
-            <button className={saleType === "direct" ? RIV_SALE_ON : RIV_SALE_OFF}
+            <button aria-pressed={saleType === "direct"} className={saleType === "direct" ? RIV_SALE_ON : RIV_SALE_OFF}
               onClick={() => setSaleType("direct")}>Direct Sale</button>
           </div>
         </div>
@@ -1354,30 +1363,30 @@ export function RivenSellModal({ riven, weaponName, disposition, category, onClo
         {saleType === "direct" ? (
           <div className={RIV_M_ROW}>
             <span className={RIV_M_LABEL}>Selling price (plat)</span>
-            <input className={RIV_M_INPUT} type="number" min={1} value={directPrice}
+            <input aria-label="Selling price" className={RIV_M_INPUT} type="number" min={1} value={directPrice}
               onChange={e => setDirectPrice(e.target.value)} />
           </div>
         ) : (<>
           <div className={RIV_M_ROW}>
             <span className={RIV_M_LABEL}>Starting price (plat)</span>
-            <input className={RIV_M_INPUT} type="number" min={1} value={startPrice}
+            <input aria-label="Starting price" className={RIV_M_INPUT} type="number" min={1} value={startPrice}
               onChange={e => setStartPrice(e.target.value)} />
           </div>
           <div className={RIV_M_ROW}>
             <span className={RIV_M_LABEL}>Buyout price (opt.)</span>
-            <input className={RIV_M_INPUT} type="number" min={1} placeholder="—"
+            <input aria-label="Buyout price" className={RIV_M_INPUT} type="number" min={1} placeholder="—"
               value={buyoutPrice} onChange={e => setBuyoutPrice(e.target.value)} />
           </div>
           <div className={RIV_M_ROW}>
             <span className={RIV_M_LABEL}>Min. reputation</span>
-            <input className={RIV_M_INPUT} type="number" min={0} max={5} value={minRep}
+            <input aria-label="Minimum reputation" className={RIV_M_INPUT} type="number" min={0} max={5} value={minRep}
               onChange={e => setMinRep(e.target.value)} />
           </div>
         </>)}
 
         <div className={RIV_M_ROW}>
           <span className={RIV_M_LABEL}>Note (optional)</span>
-          <textarea className={`${RIV_M_INPUT} ${RIV_M_NOTE}`} value={note}
+          <textarea aria-label="Note" className={`${RIV_M_INPUT} ${RIV_M_NOTE}`} value={note}
             onChange={e => setNote(e.target.value)} />
         </div>
         <div className={`${RIV_M_ROW} ${RIV_M_TOGROW}`}>
@@ -1442,11 +1451,11 @@ function VeiledSellModal({ category, count, onClose, onSuccess }: VeiledSellModa
 
   const modal = useModal(onClose);
   return (
-    <dialog className={RIV_OVERLAY} {...modal}>
+    <dialog className={RIV_OVERLAY} aria-label="Sell Unrevealed Riven" {...modal}>
       <div className={RIV_MODAL}>
         <div className={RIV_M_TITLE}>
           Sell Unrevealed Riven
-          <button className={RIV_M_CLOSE} onClick={onClose}>×</button>
+          <button aria-label="Close" className={RIV_M_CLOSE} onClick={onClose}>×</button>
         </div>
 
         <div>
@@ -1458,12 +1467,12 @@ function VeiledSellModal({ category, count, onClose, onSuccess }: VeiledSellModa
 
         <div className={RIV_M_ROW}>
           <span className={RIV_M_LABEL}>Price per riven (plat)</span>
-          <input className={RIV_M_INPUT} type="number" min={1} value={price}
+          <input aria-label="Price per riven" className={RIV_M_INPUT} type="number" min={1} value={price}
             onChange={e => setPrice(e.target.value)} />
         </div>
         <div className={RIV_M_ROW}>
           <span className={RIV_M_LABEL}>Quantity to list</span>
-          <input className={RIV_M_INPUT} type="number" min={1} max={count} value={quantity}
+          <input aria-label="Quantity to list" className={RIV_M_INPUT} type="number" min={1} max={count} value={quantity}
             onChange={e => setQuantity(e.target.value)} />
         </div>
         <div className={`${RIV_M_ROW} ${RIV_M_TOGROW}`}>
@@ -1503,6 +1512,7 @@ const RivensTab = memo(function RivensTab({ rivens, catalog, wfmUsername, onAuct
   useEffect(() => {
     invoke<Record<string, number>>("get_weapon_dispositions")
       .then(setDispositions)
+      // Dispositions only annotate cards that render without them.
       .catch(() => {});
   }, []);
 
@@ -1574,7 +1584,7 @@ const RivensTab = memo(function RivensTab({ rivens, catalog, wfmUsername, onAuct
                       );
                     })()}
                     <button className={RIV_SELL} title={wfmUsername ? "Post auction on warframe.market" : "Login to WFM to sell"}
-                      onClick={() => { if (wfmUsername) setSellTarget(r); else alert("Log in to warframe.market first (Market → Trading tab)."); }}>
+                      onClick={() => { if (wfmUsername) setSellTarget(r); else notices.info("Log in to warframe.market first (Market → Trading tab)."); }}>
                       Sell ↗
                     </button>
                   </div>
@@ -1633,7 +1643,7 @@ const RivensTab = memo(function RivensTab({ rivens, catalog, wfmUsername, onAuct
                   <span className={RIV_WEAPON}>{rivenCategory(r.item_type)} Riven Mod</span>
                   {r.count > 1 && <span className={RIV_META}>×{r.count}</span>}
                   <button className={RIV_SELL} title={wfmUsername ? "List sell order on warframe.market" : "Login to WFM to sell"}
-                    onClick={() => { if (wfmUsername) setSellVeiled(r); else alert("Log in to warframe.market first (Market → Trading tab)."); }}>
+                    onClick={() => { if (wfmUsername) setSellVeiled(r); else notices.info("Log in to warframe.market first (Market → Trading tab)."); }}>
                     Sell ↗
                   </button>
                 </div>

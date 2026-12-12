@@ -2,32 +2,17 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSources, masteryGroup, matchesSearch, sectionCategories, systemRank } from "./masteryGroups.ts";
+import { catalogueLoading, groupSources, matchesSearch, rowNotes, sectionCategories, systemRank } from "./masteryGroups.ts";
 import type { MasterySource } from "../types/mastery.ts";
 
-const source = (name: string, unique_name = `/Lotus/Weapons/Tenno/${name}`): MasterySource => ({
-  unique_name, name, category: "Melee", image_name: null, mastery_req: null,
+const source = (name: string, group = "Standard", unique_name = `/Lotus/Weapons/Tenno/${name}`): MasterySource => ({
+  unique_name, name, category: "Melee", group, image_name: null, mastery_req: null,
   cap: 30, earned_rank: 0, remaining_mastery: 3000, state: "missing", unobtainable: null, excluded: false,
-});
-
-test("variant prefixes and modular paths decide the group", () => {
-  assert.equal(masteryGroup(source("Braton")), "Standard");
-  assert.equal(masteryGroup(source("Braton Prime")), "Prime");
-  assert.equal(masteryGroup(source("Kuva Karak")), "Kuva");
-  assert.equal(masteryGroup(source("Tenet Envoy")), "Tenet");
-  assert.equal(masteryGroup(source("Coda Motovore")), "Coda");
-  assert.equal(masteryGroup(source("Prisma Skana")), "Prisma");
-  assert.equal(masteryGroup(source("Latron Wraith")), "Wraith");
-  assert.equal(masteryGroup(source("Prova Vandal")), "Vandal");
-  assert.equal(masteryGroup(source("Mk1-Bo")), "MK1");
-  assert.equal(masteryGroup(source("Balla", "/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOne")), "Zaw");
-  assert.equal(masteryGroup(source("Catchmoon", "/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/A")), "Kitgun");
-  assert.equal(masteryGroup(source("Raplak Prism", "/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/A")), "Amp");
 });
 
 test("Intrinsic tracks group by system, Railjack first, with the summed rank over the cap", () => {
   const track = (name: string, field: string, rank: number | null): MasterySource =>
-    ({ ...source(name, field), category: "Intrinsics", cap: 10, earned_rank: rank });
+    ({ ...source(name, field.startsWith("LPS_DRIFT_") ? "Drifter" : "Railjack", field), category: "Intrinsics", cap: 10, earned_rank: rank });
   const groups = groupSources([track("Combat", "LPS_DRIFT_COMBAT", 10), track("Piloting", "LPS_PILOTING", 9), track("Tactical", "LPS_TACTICAL", 10)]);
   assert.deepEqual(groups.map(g => g.group), ["Railjack", "Drifter"]);
   assert.equal(systemRank(groups[0].sources), "19/20");
@@ -36,7 +21,7 @@ test("Intrinsic tracks group by system, Railjack first, with the summed rank ove
 
 test("star chart rows group by planet in the order they arrive, junctions and mode pairs intact", () => {
   const node = (name: string, key: string, planet: string, mode: "normal" | "steel_path", junction = false): MasterySource => ({
-    ...source(name, mode === "normal" ? key : `${key}/steel_path`), category: "Star Chart", cap: 1, node: { key, planet, mode, junction, amount: 18 },
+    ...source(name, planet, mode === "normal" ? key : `${key}/steel_path`), category: "Star Chart", cap: 1, node: { key, planet, mode, junction, amount: 18 },
   });
   const rows = [
     node("Mercury Junction", "VenusToMercuryJunction", "Venus", "normal", true),
@@ -53,16 +38,16 @@ test("star chart rows group by planet in the order they arrive, junctions and mo
 
 test("groups keep the fixed order and unknown groups trail", () => {
   const groups = groupSources([
-    source("Zzz Prime"), source("Kuva Karak"), source("Braton"), source("Aaa Prime"),
+    source("Zzz Prime", "Prime"), source("Kuva Karak", "Kuva"), source("Braton"), source("Aaa Prime", "Prime"),
   ]);
   assert.deepEqual(groups.map(g => g.group), ["Standard", "Prime", "Kuva"]);
   assert.deepEqual(groups[1].sources.map(s => s.name), ["Aaa Prime", "Zzz Prime"]);
 });
 
 test("search matches inside the name or at the start of the group, case-insensitively", () => {
-  const casta: MasterySource = { ...source("Casta", "SolNode1"), category: "Star Chart", cap: 1, node: { key: "SolNode1", planet: "Ceres", mode: "normal", junction: false, amount: 18 } };
-  const piloting: MasterySource = { ...source("Piloting", "LPS_PILOTING"), category: "Intrinsics", cap: 10 };
-  assert.ok(matchesSearch(source("Braton Prime"), "PRIME"));
+  const casta: MasterySource = { ...source("Casta", "Ceres", "SolNode1"), category: "Star Chart", cap: 1, node: { key: "SolNode1", planet: "Ceres", mode: "normal", junction: false, amount: 18 } };
+  const piloting: MasterySource = { ...source("Piloting", "Railjack", "LPS_PILOTING"), category: "Intrinsics", cap: 10 };
+  assert.ok(matchesSearch(source("Braton Prime", "Prime"), "PRIME"));
   assert.ok(matchesSearch(casta, "cer"));
   assert.ok(matchesSearch(piloting, "railjack"));
   assert.ok(matchesSearch(source("Braton"), ""));
@@ -73,12 +58,18 @@ test("search matches inside the name or at the start of the group, case-insensit
 const category = (name: string, sources: MasterySource[]) => ({
   category: name, sources, counts: { total: 0, mastered: 0, partial: 0, missing: 0, unknown: 0, unobtainable: 0 },
 });
-const melee = category("Melee", [source("Braton"), source("Braton Prime")]);
+const melee = category("Melee", [source("Braton"), source("Braton Prime", "Prime")]);
 const vehicles = category("Vehicles", [source("Bonewidow")]);
 const intrinsics = category("Intrinsics", [
-  { ...source("Piloting", "LPS_PILOTING"), category: "Intrinsics", cap: 10, earned_rank: 9 },
-  { ...source("Combat", "LPS_DRIFT_COMBAT"), category: "Intrinsics", cap: 10, earned_rank: 10 },
+  { ...source("Piloting", "Railjack", "LPS_PILOTING"), category: "Intrinsics", cap: 10, earned_rank: 9 },
+  { ...source("Combat", "Drifter", "LPS_DRIFT_COMBAT"), category: "Intrinsics", cap: 10, earned_rank: 10 },
 ]);
+
+test("the catalogue reads as loading until an equipment category arrives", () => {
+  const chart = category("Star Chart", [{ ...source("Casta", "Ceres", "SolNode1"), category: "Star Chart", cap: 1 }]);
+  assert.ok(catalogueLoading([intrinsics, chart]));
+  assert.ok(!catalogueLoading([melee, intrinsics, chart]));
+});
 
 test("one category's sections carry group headers, none for a lone group", () => {
   assert.deepEqual(sectionCategories([melee], () => true).map(s => s.header), ["Standard", "Prime"]);
@@ -96,4 +87,12 @@ test("a filter narrows the rows but reads the lone-group test and the system ran
   assert.deepEqual(sections.map(s => s.header), ["Melee · Prime", "Intrinsics · Drifter 10/10"]);
   assert.deepEqual(sections.map(s => s.sources.map(r => r.name)), [["Braton Prime"], ["Combat"]]);
   assert.deepEqual(sectionCategories([vehicles], () => false), []);
+});
+
+test("a row's hover notes name the rank lock, an unknown remainder and an excluded class", () => {
+  assert.deepEqual(rowNotes(source("Braton")), []);
+  assert.deepEqual(rowNotes({ ...source("Braton"), mastery_req: 0 }), []);
+  assert.deepEqual(rowNotes({ ...source("Excalibur Prime", "Prime"), unobtainable: "founders", excluded: true, mastery_req: 8, remaining_mastery: null }),
+    ["Not counted toward progress; see Settings › Mastery", "Mastery Rank 8 required", "Remaining mastery unknown: no scan yet"]);
+  assert.deepEqual(rowNotes({ ...source("Excalibur Prime", "Prime"), unobtainable: "founders" }), []);
 });

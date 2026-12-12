@@ -13,6 +13,7 @@ export default function SearchBar({ value, onChange, placeholder, className = SE
   return (
     <input
       id={id}
+      aria-label={id ? undefined : placeholder}
       className={className}
       placeholder={placeholder}
       value={value}

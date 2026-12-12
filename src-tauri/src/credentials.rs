@@ -3,8 +3,10 @@
 // ==============================================================================
 //
 // gnome-keyring, KWallet and KeePassXC all implement this interface, so one
-// client reaches every mainstream desktop. Why this client and not libsecret or
-// the `keyring` crate: docs/adr/0001.
+// client reaches every mainstream desktop. It is used instead of libsecret,
+// which would bundle a C library and OpenSSL into the AppImage, and instead of
+// the `keyring` crate, which does not expose async Secret Service over
+// async-io.
 //
 // The commands are async and hand their D-Bus calls to spawn_blocking.
 // Unlocking a keyring can put a dialog in front of the user for as long as

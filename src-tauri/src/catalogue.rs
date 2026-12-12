@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::collections::HashMap;
 use tauri::{Emitter, Manager, State};
-use crate::app_state::AppState;
+use crate::app_state::{AppState, CorrectionEntry};
 use crate::inventory_state::{persist_inventory_state_cache, CachedItem};
 use crate::monitor::CraftingJob;
 use crate::wfcd::{RecipeComponent, WfcdItem};
@@ -79,7 +79,7 @@ pub(crate) fn camel_to_words(s: &str) -> String {
 
 /// Determine the correct display category for an item, using all three WFCD fields
 /// in priority order: type → productCategory → category (display) → name/path heuristics.
-pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, wfcd_cat: &str, path: &str) -> String {
+pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, display_cat: &str, path: &str) -> String {
     // ── Tier 0: explicit exclusions ────────────────────────────────────────────
     // Exalted Weapons are frame abilities, not player inventory items.
     if matches!(item_type, "Exalted Weapon" | "Node") {
@@ -95,8 +95,8 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     // ── Tier 1: Mods and Arcanes ───────────────────────────────────────────────
     // Checked BEFORE the Blueprint name rule — some mods/arcanes have "Blueprint"
     // in their display name (e.g. "Balefire Surge Blueprint") and must not flip.
-    if wfcd_cat == "Mods"    { return "Mods".to_string(); }
-    if wfcd_cat == "Arcanes" { return "Arcanes".to_string(); }
+    if display_cat == "Mods"    { return "Mods".to_string(); }
+    if display_cat == "Arcanes" { return "Arcanes".to_string(); }
 
     // ── Tier 2: Blueprint name rule ────────────────────────────────────────────
     if name.contains("Blueprint") { return "Blueprints".to_string(); }
@@ -104,7 +104,7 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     // ── Tier 3: type field — most reliable, covers all 17 000 items ───────────
     match item_type {
         // Venari carries type Warframe; the game's profile files it with Kavats.
-        "Warframe" => return if wfcd_cat == "Companions" { "Companions" } else { "Warframes" }.to_string(),
+        "Warframe" => return if display_cat == "Companions" { "Companions" } else { "Warframes" }.to_string(),
 
         // Companion weapons MUST come before Primary/Secondary checks — WFCD stores
         // Sentinel weapons (Akaten, Sweeper, Verglas, etc.) with category=Primary.
@@ -189,8 +189,8 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
         _ => {}
     }
 
-    // ── Tier 5: wfcd_cat display-category fallback ─────────────────────────────
-    match wfcd_cat {
+    // ── Tier 5: display-category fallback ─────────────────────────────────────
+    match display_cat {
         "Companions"  => return "Companions".to_string(),
         "Archwing"    => return "Archwing".to_string(),
         "Railjack"    => return "Railjack".to_string(),
@@ -241,7 +241,7 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     }
 
     // WFCD mis-tags some direct-drop components as "Blueprints" (no "Blueprint" in name).
-    if wfcd_cat == "Blueprints" {
+    if display_cat == "Blueprints" {
         return "Parts".to_string();
     }
 
@@ -262,6 +262,15 @@ fn prime_set_prefix(name: &str) -> Option<String> {
     let lower = name.to_lowercase();
     let pos = lower.find("prime")?;
     Some(name[..pos + 5].to_string()) // 5 = "prime".len()
+}
+
+/// WFCD gives a cap only to items above 30, and none to Necramechs, prisms
+/// or Kitgun chambers.
+fn catalogue_cap(corrections: &HashMap<String, CorrectionEntry>, i: &WfcdItem) -> Option<u32> {
+    let correction = corrections.get(&i.unique_name);
+    if mastery_rules::masterable(correction, i.masterable, &i.unique_name) == Some(true) {
+        Some(mastery_rules::rank_cap(correction, &i.unique_name, i.max_level_cap))
+    } else { i.max_level_cap }
 }
 
 #[tracing::instrument(level = "info", skip_all)]
@@ -381,7 +390,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
             vaulted,
             ducats:        i.ducats,
             mastery_req:   i.mastery_req,
-            max_level_cap: i.max_level_cap,
+            max_level_cap: catalogue_cap(corrections, i),
             masterable:    i.masterable,
             tradeable_wfm: None,
             source_type:   None,
@@ -581,6 +590,27 @@ pub(crate) fn get_current_crafting(state: State<AppState>) -> Vec<CraftingJob> {
     state.current_crafting.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Drop locations for parts the fetched data no longer locates, keyed by the
+/// blueprint path a plan runs short of. Entries come from warframe-drop-data,
+/// except those with a `note`, which were curated by hand.
+const BUNDLED_DROP_LOCATIONS: &str = include_str!("../resources/drop_locations.json");
+
+#[derive(serde::Deserialize)]
+struct CuratedDropLocations {
+    path: String,
+    locations: Vec<wfcd::DropLocation>,
+}
+
+/// Runs on every load, so an edit to the table ships with the build and
+/// needs no catalogue refetch.
+pub(crate) fn patch_drop_locations(mut fetched: HashMap<String, Vec<wfcd::DropLocation>>) -> HashMap<String, Vec<wfcd::DropLocation>> {
+    let curated: Vec<CuratedDropLocations> = serde_json::from_str(BUNDLED_DROP_LOCATIONS).expect("bundled drop_locations.json is valid");
+    for entry in curated {
+        fetched.entry(entry.path).or_insert(entry.locations);
+    }
+    fetched
+}
+
 #[tracing::instrument(level = "info", skip_all)]
 #[tauri::command]
 pub(crate) fn get_item_list_status(state: State<AppState>) -> serde_json::Value {
@@ -595,7 +625,7 @@ pub(crate) fn get_item_list_status(state: State<AppState>) -> serde_json::Value 
     })
 }
 
-pub(crate) const CATALOGUE_CACHE: &str = "catalogue-v7.json";
+pub(crate) const CATALOGUE_CACHE: &str = "catalogue-v8.json";
 
 /// Game updates land far more slowly than once a day, and a conditional GET
 /// makes an unchanged catalogue nearly free anyway.
@@ -604,8 +634,8 @@ const CATALOGUE_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3
 /// Corrections that live in the code rather than in the payload, so they are
 /// reapplied on every load and a new build never needs the cache cleared.
 #[tracing::instrument(level = "info", skip_all)]
-pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>) -> Vec<WfcdItem> {
-    dedup_known_aliases(
+pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+    with_uncatalogued_masterables(dedup_known_aliases(
         items
             .into_iter()
             .map(|mut i| {
@@ -614,7 +644,29 @@ pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>) -> Vec<WfcdItem> {
                 i
             })
             .collect(),
-    )
+    ), corrections)
+}
+
+/// The Plexus has no WFCD entry. A masterable, named corrections row the
+/// catalogue lacks joins the item list as a stand-in carrying the row's
+/// name and category.
+pub(crate) fn with_uncatalogued_masterables(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+    let catalogued: std::collections::HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
+    let mut table_only: Vec<WfcdItem> = corrections.values()
+        .filter(|c| !catalogued.contains(c.path.as_str())
+            && c.name.as_deref().is_some_and(|n| !n.is_empty())
+            && mastery_rules::masterable(Some(c), None, &c.path) == Some(true))
+        .map(|c| WfcdItem {
+            unique_name: c.path.clone(),
+            name: c.name.clone().unwrap_or_default(),
+            category: c.category.clone().unwrap_or_default(),
+            masterable: Some(true),
+            ..Default::default()
+        })
+        .collect();
+    table_only.sort_by(|a, b| a.unique_name.cmp(&b.unique_name));
+    items.extend(table_only);
+    items
 }
 
 #[tracing::instrument(level = "info", skip_all)]
@@ -648,8 +700,20 @@ pub(crate) fn refresh_catalogue(app: &tauri::AppHandle, force: bool) -> Result<(
         // by whichever refresh stored it), so only new data is worth applying.
         Some(_) if warning.is_none() && source == cache::Source::Fresh => Ok(()),
         Some(result) if warning.is_none() => {
-            let count = apply_catalogue(&app.state::<AppState>(), result);
+            let state = app.state::<AppState>();
+            let running = state.monitor_active.load(std::sync::atomic::Ordering::SeqCst);
+            let before = if running { state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Vec::new() };
+            let count = apply_catalogue(&state, result);
             tracing::info!(items = count, "catalogue refreshed in background");
+            let restart = monitor_needs_restart(running, &before, &state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()));
+            // Leave the monitor stopped if the user stopped it while the catalogue was applied.
+            if restart && state.monitor_active.load(std::sync::atomic::Ordering::SeqCst) {
+                crate::monitor::end_monitor_run(&state.monitor_active, &state.monitor_generation);
+                match crate::launch_monitor(app, &state) {
+                    Ok(()) => tracing::info!(items = count, "monitor restarted on the refreshed item list"),
+                    Err(e) => tracing::warn!("monitor stopped: restart after the catalogue refresh failed: {e}"),
+                }
+            }
             let _ = app.emit(events::CATALOGUE_UPDATED, count);
             Ok(())
         }
@@ -657,10 +721,20 @@ pub(crate) fn refresh_catalogue(app: &tauri::AppHandle, force: bool) -> Result<(
     }
 }
 
+/// A running monitor matches against the item list it started with, so it
+/// needs a restart to see items a refresh added or renamed.
+fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem]) -> bool {
+    let names = |items: &[WfcdItem]| -> std::collections::BTreeSet<(String, String)> {
+        items.iter().map(|i| (i.unique_name.clone(), i.name.clone())).collect()
+    };
+    running && names(before) != names(after)
+}
+
 #[tracing::instrument(level = "info", skip_all)]
 fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     let count = result.items.len();
-    let deduped = patch_catalogue_items(result.items);
+    let recipes = mastery_recipe::with_correction_names(mastery_recipe::normalize_recipes(result.recipes), &state.corrections);
+    let deduped = patch_catalogue_items(result.items, &state.corrections);
 
     // Write mod_max_rank into inventory_state_cache.json for every mod/arcane so it is
     // available at startup without requiring wfcd_items to be loaded first.
@@ -685,10 +759,10 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     });
 
     *state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()) = deduped;
-    *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&result.recipes));
-    *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.recipes);
+    *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&recipes));
+    *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(recipes);
     *state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_drops;
-    *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.drop_locations);
+    *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(patch_drop_locations(result.drop_locations));
     *state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_rewards;
     *state.blueprint_to_result.lock().unwrap_or_else(|e| e.into_inner()) = result.blueprint_names;
     if !result.weapon_dispositions.is_empty() {
@@ -712,7 +786,7 @@ const FOUNDERS_ITEMS: [&str; 3] = [
 fn acquired_source_label(name: &str, path: &str) -> &'static str {
     if FOUNDERS_ITEMS.contains(&path) { return "founders"; }
     if name.ends_with(" Prisma") || name.starts_with("Prisma ") { return "baro"; }
-    if name.ends_with(" Wraith") || name.ends_with(" Vandal") || name.starts_with("MK1-") { return "event"; }
+    if name.ends_with(" Wraith") || name.ends_with(" Vandal") || name.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("mk1-")) { return "event"; }
     if name.starts_with("Coda ") { return "duviri"; }
     if path.contains("/ZawWeapon") || path.contains("Zaw/") { return "zaw"; }
     if path.contains("/Amp/") { return "amp"; }
@@ -752,7 +826,7 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
                 vaulted:       i.vaulted,
                 ducats:        i.ducats,
                 mastery_req:   i.mastery_req,
-                max_level_cap: i.max_level_cap,
+                max_level_cap: catalogue_cap(corrections, i),
                 masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
                 tradeable_wfm: None,
                 source_type:   None,
@@ -810,7 +884,7 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
             vaulted:       i.vaulted,
             ducats:        i.ducats,
             mastery_req:   i.mastery_req,
-            max_level_cap: i.max_level_cap,
+            max_level_cap: catalogue_cap(corrections, i),
             masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
             tradeable_wfm: None,
             source_type:   Some(source.to_string()),
@@ -827,17 +901,6 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
 pub(crate) fn get_recipe(state: State<AppState>, unique_name: String) -> Vec<RecipeComponent> {
     let recipes = state.recipes.lock().unwrap_or_else(|e| e.into_inner());
     recipes.get(&unique_name).cloned().unwrap_or_default()
-}
-
-/// Maps each blueprint path to the item its recipe builds. A Foundry job
-/// carries the blueprint path.
-#[tracing::instrument(level = "debug", skip_all)]
-#[tauri::command]
-pub(crate) fn get_blueprint_results(state: State<AppState>) -> HashMap<String, String> {
-    let recipes = state.recipes.lock().unwrap_or_else(|e| e.into_inner());
-    mastery_recipe::blueprint_results(&recipes).into_iter()
-        .map(|(blueprint, result)| (blueprint.to_string(), result.to_string()))
-        .collect()
 }
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -929,9 +992,101 @@ mod acquired_source_label_tests {
     fn non_founders_weapons_still_resolve_existing_labels() {
         assert_eq!(acquired_source_label("Soma Prisma", "/Lotus/Weapons/Grineer/SomaPrisma"), "baro");
         assert_eq!(acquired_source_label("Braton Vandal", "/Lotus/Weapons/Corpus/BratonVandal"), "event");
+        assert_eq!(acquired_source_label("Mk1-Braton", "/Lotus/Weapons/MK1Series/MK1Braton"), "event");
         assert_eq!(acquired_source_label("Coda Broadblade", "/Lotus/Weapons/Tenno/CodaBroadblade"), "duviri");
         assert_eq!(acquired_source_label("Plinx", "/Lotus/Weapons/Tenno/ZawWeapon/Plinx"), "zaw");
         assert_eq!(acquired_source_label("Mote Prism", "/Lotus/Weapons/Tenno/Amp/MotePrism"), "amp");
         assert_eq!(acquired_source_label("Some Other Weapon", "/Lotus/Weapons/Other/Weapon"), "acquired");
+    }
+}
+
+#[cfg(test)]
+mod catalogue_cap_tests {
+    use super::*;
+
+    fn wfcd(path: &str, masterable: Option<bool>) -> WfcdItem {
+        WfcdItem { unique_name: path.into(), masterable, ..Default::default() }
+    }
+
+    #[test]
+    fn a_masterable_table_row_the_catalogue_lacks_joins_it_once_with_its_name() {
+        const PLEXUS: &str = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
+        const NEGATOR: &str = "/Lotus/Types/Recipes/Components/VorBoltRemoverFakeItem";
+        const VOIDRIG: &str = "/Lotus/Powersuits/EntratiMech/NechroTech";
+        let row = |path: &str, name: &str, masterable| (path.to_string(), CorrectionEntry {
+            path: path.into(), name: Some(name.into()), category: Some("Railjack".into()), masterable, ..Default::default()
+        });
+        let corrections = [row(PLEXUS, "Plexus", Some(true)), row(NEGATOR, "Ascaris Negator", None), row(VOIDRIG, "Voidrig", Some(true))].into();
+        let items = with_uncatalogued_masterables(vec![wfcd(VOIDRIG, Some(true))], &corrections);
+        let listed: Vec<_> = items.iter().map(|i| (i.unique_name.as_str(), i.name.as_str(), i.category.as_str(), i.masterable)).collect();
+        assert_eq!(listed, [(VOIDRIG, "", "", Some(true)), (PLEXUS, "Plexus", "Railjack", Some(true))]);
+    }
+
+    #[test]
+    fn masterable_items_without_a_wfcd_cap_get_their_rank_cap() {
+        let none = HashMap::new();
+        // WFCD marks prisms not masterable.
+        let prism = wfcd("/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/SentAmpSet1BarrelPartA", Some(false));
+        let chamber = wfcd("/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/SUModularSecondaryBarrelAPart", Some(true));
+        let voidrig = wfcd("/Lotus/Powersuits/EntratiMech/NechroTech", Some(true));
+        let ferrite = wfcd("/Lotus/Types/Items/MiscItems/Ferrite", None);
+        assert_eq!(catalogue_cap(&none, &prism), Some(30));
+        assert_eq!(catalogue_cap(&none, &chamber), Some(30));
+        assert_eq!(catalogue_cap(&none, &voidrig), Some(40));
+        assert_eq!(catalogue_cap(&none, &ferrite), None);
+    }
+}
+
+#[cfg(test)]
+mod monitor_restart_tests {
+    use super::*;
+
+    fn item(path: &str, name: &str) -> WfcdItem {
+        WfcdItem { unique_name: path.into(), name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_changed_item_list_restarts_only_a_running_monitor() {
+        let before = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta")];
+        let added = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta"), item("/Lotus/C", "Gamma")];
+        let renamed = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta Prime")];
+        let reordered = vec![item("/Lotus/B", "Beta"), item("/Lotus/A", "Alpha")];
+
+        assert!(monitor_needs_restart(true, &before, &added));
+        assert!(monitor_needs_restart(true, &before, &renamed));
+        assert!(!monitor_needs_restart(false, &before, &added));
+        assert!(!monitor_needs_restart(false, &before, &renamed));
+        assert!(!monitor_needs_restart(true, &before, &before));
+        assert!(!monitor_needs_restart(true, &before, &reordered));
+    }
+}
+
+#[cfg(test)]
+mod drop_location_tests {
+    use super::*;
+    use crate::wfcd::DropLocation;
+
+    const FOLLIE_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieBlueprint";
+    const FOLLIE_CHASSIS_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisBlueprint";
+
+    #[test]
+    fn curated_locations_fill_only_what_fetched_data_leaves_unlocated() {
+        let fetched = vec![DropLocation { location: "Earth/Mantle (Capture)".into(), chance: Some(7.5) }];
+        let merged = patch_drop_locations([(FOLLIE_BP.to_string(), fetched.clone())].into());
+        assert_eq!(merged[FOLLIE_BP], fetched);
+        assert_eq!(merged[FOLLIE_CHASSIS_BP].first().map(|d| (d.location.as_str(), d.chance)), Some(("Venus/Vesper Relay (Follie's Hunt), Rotation A", Some(5.0))));
+    }
+
+    #[test]
+    fn bundled_drop_locations_parse_and_hand_entries_cite_a_source() {
+        let entries: Vec<serde_json::Value> = serde_json::from_str(BUNDLED_DROP_LOCATIONS).expect("bundled drop_locations.json is valid");
+        for entry in &entries {
+            let path = entry["path"].as_str().expect("every entry has a path");
+            assert!(entry["locations"].as_array().is_some_and(|l| !l.is_empty()), "{path} lists no location");
+            // Cinta and Feverspine are absent from warframe-drop-data.
+            if path.contains("DaxDuviriAsymmetricalLongBow") || path.contains("HoverboardInfestedB") {
+                assert!(entry["note"].as_str().is_some_and(|n| !n.is_empty()), "{path} has no source note");
+            }
+        }
     }
 }

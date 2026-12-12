@@ -3,8 +3,9 @@
 //! Everything used to sit in a single directory next to the database. The four
 //! functions below split it along the XDG roles instead: throwaway downloads in
 //! the cache root, the user's settings in the config root, the database and the
-//! auction IDs in the data root, and logs and debug dumps in the state root.
-//! `init` carries the irreplaceable files over from the old layout.
+//! auction IDs in the data root, and logs, debug dumps and scan results in the
+//! state root.
+//! `migrate` carries the irreplaceable files over from the old layout.
 
 use std::fs;
 use std::io;
@@ -62,6 +63,14 @@ pub fn factory_reset_marker() -> PathBuf {
     }
 }
 
+/// Made absolute because Tauri resolves a relative directory override against
+/// the binary's directory, while `FRAMEFORGE_ROOT` is relative to the cwd.
+pub fn webview_dir(root: &Path) -> PathBuf {
+    std::path::absolute(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .join("webview")
+}
+
 /// Fails if a root has already been chosen, which is why tests share one.
 #[cfg(test)]
 pub fn set_root_override(root: PathBuf) -> Result<(), PathBuf> {
@@ -76,23 +85,27 @@ pub struct Roots {
 }
 
 /// The only place directories get created: the lookups below are pure so hot
-/// callers can use them freely. Doing nothing when the old directory is gone
-/// makes the migration safe to run on every launch, so no marker file records
-/// that it ran. A root deleted mid-session comes back through the write
-/// helpers, which recreate the parent of whatever they write.
+/// callers can use them freely. A root deleted mid-session comes back through
+/// the write helpers, which recreate the parent of whatever they write.
 pub fn init() -> Result<Roots, PathError> {
     if let Some(root) = std::env::var_os("FRAMEFORGE_ROOT").filter(|root| !root.is_empty()) {
         let _ = ROOT_OVERRIDE.set(PathBuf::from(root));
     }
-    let roots = Roots {
+    Ok(Roots {
         config: ensure(config_dir()?)?,
         data: ensure(data_dir()?)?,
         cache: ensure(cache_dir()?)?,
         state: ensure(state_dir()?)?,
-    };
+    })
+}
+
+/// Doing nothing when the old directory is gone makes the migration safe to
+/// run on every launch, so no marker file records that it ran.
+pub fn migrate(roots: &Roots) {
     touch_cache_tag(&roots.cache);
-    migrate_into(&legacy_root(), &roots.config, &roots.data, &roots.cache, &roots.state);
-    Ok(roots)
+    // First, so a scan file already in the cache dir beats an older legacy copy.
+    move_scan_state(&roots.cache, &roots.state);
+    migrate_into(&legacy_root(), &roots.config, &roots.data, &roots.state);
 }
 
 /// Downloaded catalogues, price snapshots, item images, OCR models: anything
@@ -120,7 +133,7 @@ pub fn data_dir() -> Result<PathBuf, PathError> {
     }
 }
 
-/// Logs, session transcripts, screenshot dumps.
+/// Logs, session transcripts, screenshot dumps, scan results.
 pub fn state_dir() -> Result<PathBuf, PathError> {
     match ROOT_OVERRIDE.get() {
         Some(root) => Ok(root.join("state")),
@@ -170,9 +183,10 @@ fn legacy_root() -> PathBuf {
     }
 }
 
-/// Caches the old layout kept beside the user's real files. These caches are
-/// deleted rather than moved. Each one refills itself on the next fetch.
-const LEGACY_CACHE_FILES: &[&str] = &[
+/// No build reads these caches any more. Early builds also wrote them into the
+/// new cache directory, so the sweep removes them there as well as from the old
+/// layout.
+const RETIRED_CACHE_FILES: &[&str] = &[
     "items_cache.json",
     "recipes_cache.json",
     "relic_drops_cache.json",
@@ -180,62 +194,126 @@ const LEGACY_CACHE_FILES: &[&str] = &[
     "wfm_top_cache.json",
     "syndicate_catalog.json",
     "relics_run_prices.json",
-    "scan_log.txt",       // regenerated on every session; no value in keeping the old copy
 ];
 
 const LEGACY_CACHE_DIRS: &[&str] = &["img_cache", "ocr_models"];
 
-fn migrate_into(old: &Path, config: &Path, data: &Path, cache: &Path, state: &Path) {
+/// Only a live game scan can produce these again, so they live in the state
+/// root: backup tools skip the cache root and cache cleaners may wipe it.
+const SCAN_STATE_FILES: &[&str] = &[
+    "quantities_cache.json",
+    "inventory_state_cache.json",
+    "section_baseline.json",
+];
+
+/// Scan files that earlier builds wrote to the cache root. A copy already in
+/// the state root wins and the stale one is dropped.
+fn move_scan_state(cache: &Path, state: &Path) {
+    for name in SCAN_STATE_FILES {
+        let (src, dst) = (cache.join(name), state.join(name));
+        move_file(&src, &dst);
+        // Only after the destination is confirmed present.
+        if src.exists() && dst.exists() {
+            let _ = fs::remove_file(&src);
+        }
+    }
+}
+
+fn migrate_into(old: &Path, config: &Path, data: &Path, state: &Path) {
     if !old.is_dir() {
         return;
     }
     info!("migrating from {}", old.display());
 
-    move_file(&old.join("settings.json"), &config.join("settings.json"));
-    move_file(
-        &old.join("corrections.json"),
-        &config.join("corrections.json"),
-    );
-    move_file(
-        &old.join("auction_ids.json"),
-        &data.join("auction_ids.json"),
-    );
-    // Named like caches and stored with them, but only a live game scan can
-    // produce them again, so they travel rather than get dropped.
-    move_file(
-        &old.join("quantities_cache.json"),
-        &cache.join("quantities_cache.json"),
-    );
-    move_file(
-        &old.join("inventory_state_cache.json"),
-        &cache.join("inventory_state_cache.json"),
-    );
-    move_file(
-        &old.join("inventory_changes.txt"),
-        &state.join("inventory_changes.txt"),
-    );
-    move_db(old, data);
+    let mut complete = true;
+    let mut carry = |name: &str, dst: PathBuf| {
+        let src = old.join(name);
+        if src.exists() && !move_file(&src, &dst) {
+            complete = false;
+        }
+    };
+    carry("settings.json", config.join("settings.json"));
+    carry("corrections.json", config.join("corrections.json"));
+    carry("auction_ids.json", data.join("auction_ids.json"));
+    for name in SCAN_STATE_FILES {
+        carry(name, state.join(name));
+    }
+    carry("inventory_changes.txt", state.join("inventory_changes.txt"));
+    complete &= move_db(old, data);
 
-    for name in LEGACY_CACHE_FILES {
+    // Each of these refills itself on the next fetch, and scan_log.txt is
+    // rewritten every session, so the migration deletes them.
+    for name in RETIRED_CACHE_FILES.iter().chain(&["scan_log.txt"]) {
         let _ = fs::remove_file(old.join(name));
     }
     for name in LEGACY_CACHE_DIRS {
         let _ = fs::remove_dir_all(old.join(name));
     }
-    // Anything unrecognised still in there keeps the old directory alive; the
-    // user can look at what is left and delete it themselves.
-    let _ = fs::remove_dir(old);
+    if !complete {
+        // Leave it under its own name so the next launch retries.
+        return;
+    }
+    // Renamed even with unrecognised files left in it, and even when empty: a
+    // build from before the split would otherwise keep writing here and
+    // re-trigger this every launch.
+    retire_legacy_dir(old);
+}
+
+fn retire_legacy_dir(old: &Path) {
+    let name = old.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let target = (0u32..)
+        .map(|n| match n {
+            0 => old.with_file_name(format!("{name}.migrated")),
+            n => old.with_file_name(format!("{name}.migrated.{n}")),
+        })
+        .find(|t| !t.exists())
+        .expect("unbounded range");
+    match fs::rename(old, &target) {
+        Ok(()) => info!("renamed {} to {}", old.display(), target.display()),
+        Err(e) => warn!("cannot rename {} to {}: {e}", old.display(), target.display()),
+    }
+}
+
+/// Deletes what earlier builds left in the cache directory. The scanned
+/// quantities share this directory and only a game scan can rebuild them, so
+/// files are matched by exact name and anything unrecognised stays.
+pub(crate) fn sweep_retired_caches(cache: &Path, catalogue: &str, sources: &[String]) {
+    let old_catalogue = |name: &str| {
+        name != catalogue
+            && name.strip_prefix("catalogue-v").and_then(|n| n.strip_suffix(".json"))
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let files = |dir: &Path| -> Vec<(PathBuf, String)> {
+        let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| (e.path(), e.file_name().to_string_lossy().into_owned()))
+            .collect()
+    };
+    let stale = files(cache)
+        .into_iter()
+        .filter(|(_, name)| old_catalogue(name) || RETIRED_CACHE_FILES.contains(&name.as_str()))
+        .chain(files(&cache.join("catalogue")).into_iter().filter(|(path, _)| {
+            !path.file_stem().is_some_and(|stem| sources.iter().any(|s| stem == s.as_str()))
+        }));
+    for (path, _) in stale {
+        match fs::remove_file(&path) {
+            Ok(()) => info!("removed retired cache {}", path.display()),
+            Err(e) => warn!("cannot remove retired cache {}: {e}", path.display()),
+        }
+    }
 }
 
 /// SQLite's write-ahead log and shared-memory files only make sense next to the
 /// database they belong to, so either all three arrive or none do.
-fn move_db(old: &Path, data: &Path) {
+fn move_db(old: &Path, data: &Path) -> bool {
     let db = old.join("data.db");
     if !db.exists() || data.join("data.db").exists() {
-        return;
+        return true;
     }
     if !move_file(&db, &data.join("data.db")) {
-        return;
+        return false;
     }
     for suffix in ["data.db-wal", "data.db-shm"] {
         let src = old.join(suffix);
@@ -248,9 +326,10 @@ fn move_db(old: &Path, data: &Path) {
             for done in ["data.db-wal", "data.db-shm"] {
                 let _ = move_file(&data.join(done), &old.join(done));
             }
-            return;
+            return false;
         }
     }
+    true
 }
 
 /// Returns whether `dst` now holds the file. An existing destination is left
@@ -279,11 +358,25 @@ pub(crate) fn move_file(src: &Path, dst: &Path) -> bool {
 }
 
 fn copy_then_delete(src: &Path, dst: &Path) -> io::Result<()> {
-    fs::copy(src, dst)?;
-    // The delete below makes the copy the only remaining version, so it has to
-    // be on the platter before then, directory entry included: a power loss
-    // right after the unlink would lose the file despite its synced contents.
-    fs::OpenOptions::new().write(true).open(dst)?.sync_all()?;
+    // The copy only takes `dst`'s name once complete. A copy cut short at `dst`
+    // (a full disk) would count as moved on the next launch and lose the
+    // source.
+    let mut partial = dst.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let staged = (|| {
+        fs::copy(src, &partial)?;
+        // The delete below makes the copy the only remaining version, so it
+        // has to be on the platter before then, directory entry included: a
+        // power loss right after the unlink would lose the file despite its
+        // synced contents.
+        fs::OpenOptions::new().write(true).open(&partial)?.sync_all()?;
+        fs::rename(&partial, dst)
+    })();
+    if staged.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    staged?;
     #[cfg(unix)]
     if let Some(dir) = dst.parent() {
         fs::File::open(dir)?.sync_all()?;
@@ -311,6 +404,19 @@ mod tests {
         fs::create_dir(&tag).unwrap();
         touch_cache_tag(&cache);
         assert!(tag.is_dir());
+    }
+
+    #[test]
+    fn webview_dir_is_absolute_under_the_root() {
+        assert_eq!(
+            webview_dir(Path::new("/srv/ff")),
+            PathBuf::from("/srv/ff/webview")
+        );
+        let relative = webview_dir(Path::new("tmp/ff"));
+        assert_eq!(
+            relative,
+            std::env::current_dir().unwrap().join("tmp/ff/webview")
+        );
     }
 
     #[test]
@@ -353,6 +459,7 @@ mod tests {
         fs::create_dir_all(dir.join("config")).unwrap();
         fs::create_dir_all(dir.join("data")).unwrap();
         fs::create_dir_all(dir.join("cache")).unwrap();
+        fs::create_dir_all(dir.join("state")).unwrap();
         dir
     }
 
@@ -363,11 +470,10 @@ mod tests {
     #[test]
     fn moves_user_state_and_drops_caches() {
         let dir = scratch("moves");
-        let (old, config, data, cache, state) = (
+        let (old, config, data, state) = (
             dir.join("old"),
             dir.join("config"),
             dir.join("data"),
-            dir.join("cache"),
             dir.join("state"),
         );
         write(old.join("settings.json"), "{}");
@@ -380,7 +486,7 @@ mod tests {
         write(old.join("items_cache.json"), "[]");
         fs::create_dir_all(old.join("img_cache")).unwrap();
 
-        migrate_into(&old, &config, &data, &cache, &state);
+        migrate_into(&old, &config, &data, &state);
 
         assert_eq!(
             fs::read_to_string(config.join("settings.json")).unwrap(),
@@ -397,26 +503,25 @@ mod tests {
             "[]"
         );
         assert_eq!(
-            fs::read_to_string(cache.join("inventory_state_cache.json")).unwrap(),
+            fs::read_to_string(state.join("inventory_state_cache.json")).unwrap(),
             "inv"
         );
         assert_eq!(
-            fs::read_to_string(cache.join("quantities_cache.json")).unwrap(),
+            fs::read_to_string(state.join("quantities_cache.json")).unwrap(),
             "qty"
         );
         assert!(!old.join("items_cache.json").exists());
         assert!(!old.join("img_cache").exists());
-        assert!(!old.exists(), "emptied old directory should be gone");
+        assert!(!old.exists());
     }
 
     #[test]
     fn never_overwrites_the_destination() {
         let dir = scratch("no-overwrite");
-        let (old, config, data, cache, state) = (
+        let (old, config, data, state) = (
             dir.join("old"),
             dir.join("config"),
             dir.join("data"),
-            dir.join("cache"),
             dir.join("state"),
         );
         write(old.join("settings.json"), "old");
@@ -424,7 +529,7 @@ mod tests {
         write(old.join("data.db"), "old-db");
         write(data.join("data.db"), "new-db");
 
-        migrate_into(&old, &config, &data, &cache, &state);
+        migrate_into(&old, &config, &data, &state);
 
         assert_eq!(
             fs::read_to_string(config.join("settings.json")).unwrap(),
@@ -432,28 +537,30 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(data.join("data.db")).unwrap(), "new-db");
         assert_eq!(
-            fs::read_to_string(old.join("settings.json")).unwrap(),
+            fs::read_to_string(dir.join("old.migrated").join("settings.json")).unwrap(),
             "old"
         );
     }
 
     #[test]
-    fn keeps_the_old_directory_when_something_is_left_in_it() {
+    fn renames_the_old_directory_when_something_is_left_in_it() {
         let dir = scratch("leftovers");
-        let (old, config, data, cache, state) = (
+        let (old, config, data, state) = (
             dir.join("old"),
             dir.join("config"),
             dir.join("data"),
-            dir.join("cache"),
             dir.join("state"),
         );
         write(old.join("settings.json"), "{}");
         write(old.join("notes_from_the_user.txt"), "keep me");
 
-        migrate_into(&old, &config, &data, &cache, &state);
+        migrate_into(&old, &config, &data, &state);
 
-        assert!(old.join("notes_from_the_user.txt").exists());
-        assert!(old.exists());
+        assert!(!old.exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("old.migrated").join("notes_from_the_user.txt")).unwrap(),
+            "keep me"
+        );
     }
 
     #[test]
@@ -464,7 +571,6 @@ mod tests {
             &dir.join("old"),
             &dir.join("config"),
             &dir.join("data"),
-            &dir.join("cache"),
             &dir.join("state"),
         );
         assert!(!dir.join("config").join("settings.json").exists());
@@ -473,21 +579,158 @@ mod tests {
     #[test]
     fn a_second_run_changes_nothing() {
         let dir = scratch("idempotent");
-        let (old, config, data, cache, state) = (
+        let (old, config, data, state) = (
             dir.join("old"),
             dir.join("config"),
             dir.join("data"),
-            dir.join("cache"),
             dir.join("state"),
         );
         write(old.join("settings.json"), "{}");
 
-        migrate_into(&old, &config, &data, &cache, &state);
-        migrate_into(&old, &config, &data, &cache, &state);
+        migrate_into(&old, &config, &data, &state);
+        migrate_into(&old, &config, &data, &state);
 
         assert_eq!(
             fs::read_to_string(config.join("settings.json")).unwrap(),
             "{}"
         );
+    }
+
+    #[test]
+    fn scan_state_moves_from_cache_to_state() {
+        let dir = scratch("scan-state");
+        let (cache, state) = (dir.join("cache"), dir.join("state"));
+        for name in SCAN_STATE_FILES {
+            write(cache.join(name), name);
+        }
+
+        move_scan_state(&cache, &state);
+
+        for name in SCAN_STATE_FILES {
+            assert_eq!(fs::read_to_string(state.join(name)).unwrap(), *name);
+            assert!(!cache.join(name).exists());
+        }
+    }
+
+    #[test]
+    fn scan_state_in_the_state_dir_wins_over_the_cache_copy() {
+        let dir = scratch("scan-state-both");
+        let (cache, state) = (dir.join("cache"), dir.join("state"));
+        write(cache.join("quantities_cache.json"), "stale");
+        write(state.join("quantities_cache.json"), "current");
+
+        move_scan_state(&cache, &state);
+
+        assert_eq!(
+            fs::read_to_string(state.join("quantities_cache.json")).unwrap(),
+            "current"
+        );
+        assert!(!cache.join("quantities_cache.json").exists());
+    }
+
+    #[test]
+    fn legacy_dir_is_renamed_after_a_full_migration() {
+        let dir = scratch("renamed");
+        let (old, config, data, state) =
+            (dir.join("old"), dir.join("config"), dir.join("data"), dir.join("state"));
+        write(old.join("settings.json"), "{}");
+
+        migrate_into(&old, &config, &data, &state);
+
+        assert!(!old.exists());
+        assert!(dir.join("old.migrated").is_dir());
+    }
+
+    #[test]
+    fn a_failed_move_keeps_the_old_directory() {
+        let dir = scratch("failed-move");
+        let (old, config, data) = (dir.join("old"), dir.join("config"), dir.join("data"));
+        write(old.join("settings.json"), "{}");
+        write(old.join("quantities_cache.json"), "qty");
+
+        // A state root that does not exist makes every move into it fail.
+        migrate_into(&old, &config, &data, &dir.join("missing-state"));
+
+        assert!(old.join("quantities_cache.json").exists());
+        assert!(!dir.join("old.migrated").exists());
+    }
+
+    /// Reading /proc/self/mem from offset 0 fails with EIO after the copy has
+    /// created its target, like a disk filling up partway through.
+    #[test]
+    fn a_copy_that_fails_partway_leaves_no_file_at_the_destination() {
+        let dir = scratch("partial-copy");
+        let dst = dir.join("state").join("quantities_cache.json");
+
+        assert!(!move_file(Path::new("/proc/self/mem"), &dst));
+
+        assert_eq!(fs::read_dir(dir.join("state")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_existing_migrated_dir_is_neither_read_nor_duplicated() {
+        let dir = scratch("migrated-twice");
+        let (old, config, data, state) =
+            (dir.join("old"), dir.join("config"), dir.join("data"), dir.join("state"));
+        fs::remove_dir_all(&old).unwrap();
+        fs::create_dir_all(dir.join("old.migrated")).unwrap();
+        write(dir.join("old.migrated").join("settings.json"), "{}");
+
+        migrate_into(&old, &config, &data, &state);
+
+        assert!(!config.join("settings.json").exists());
+        assert!(!dir.join("old.migrated.1").exists());
+    }
+
+    #[test]
+    fn a_taken_migrated_name_gets_a_numeric_suffix() {
+        let dir = scratch("migrated-taken");
+        let (old, config, data, state) =
+            (dir.join("old"), dir.join("config"), dir.join("data"), dir.join("state"));
+        fs::create_dir_all(dir.join("old.migrated")).unwrap();
+        write(old.join("settings.json"), "{}");
+
+        migrate_into(&old, &config, &data, &state);
+
+        assert!(dir.join("old.migrated").is_dir());
+        assert!(dir.join("old.migrated.1").is_dir());
+    }
+
+    #[test]
+    fn sweep_drops_old_catalogues_and_retired_caches_only() {
+        let cache = scratch("sweep").join("cache");
+        let current = crate::catalogue::CATALOGUE_CACHE;
+        for name in ["catalogue-v1.json", "catalogue-v7.json", current, "quantities_cache.json", "catalogue-vx.json"]
+            .iter()
+            .chain(RETIRED_CACHE_FILES)
+        {
+            write(cache.join(name), "{}");
+        }
+
+        sweep_retired_caches(&cache, current, &[]);
+
+        assert!(!cache.join("catalogue-v1.json").exists());
+        assert!(!cache.join("catalogue-v7.json").exists());
+        assert!(RETIRED_CACHE_FILES.iter().all(|name| !cache.join(name).exists()));
+        assert!(cache.join(current).exists());
+        assert!(cache.join("quantities_cache.json").exists());
+        assert!(cache.join("catalogue-vx.json").exists());
+    }
+
+    #[test]
+    fn sweep_drops_bodies_of_sources_no_longer_fetched() {
+        let cache = scratch("sweep-sources").join("cache");
+        let bodies = cache.join("catalogue");
+        fs::create_dir_all(&bodies).unwrap();
+        let sources = crate::wfcd::source_names();
+        for name in &sources {
+            write(bodies.join(format!("{name}.json")), "[]");
+        }
+        write(bodies.join("Retired.json"), "[]");
+
+        sweep_retired_caches(&cache, crate::catalogue::CATALOGUE_CACHE, &sources);
+
+        assert!(!bodies.join("Retired.json").exists());
+        assert!(sources.iter().all(|name| bodies.join(format!("{name}.json")).exists()));
     }
 }

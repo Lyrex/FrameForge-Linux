@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 use crate::app_state::AppState;
@@ -13,9 +13,13 @@ use crate::memory_scanner;
 
 #[derive(serde::Serialize, Clone)]
 pub struct CraftingJob {
+    /// Holds the path of the blueprint in the Foundry.
     pub unique_name: String,
     pub item_name: String,
     pub completion_ms: i64,
+    /// The item the blueprint builds. Holds the blueprint path when the
+    /// recipes were not loaded or name no such blueprint.
+    pub result: String,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -33,7 +37,10 @@ pub struct InventoryUpdate {
     pub owned_levels: HashMap<String, Vec<u32>>,
     pub changes: Vec<QuantityChange>,
     pub warframe_running: bool,
-    pub scanned_at: i64,
+    /// None only on the startup replay of a cache that never recorded a scan time.
+    pub scanned_at: Option<i64>,
+    /// Replayed from the persisted cache at startup rather than read from a live blob.
+    pub from_cache: bool,
     /// Warframe unique-name paths from InfestedFoundry.ConsumedSuits (Helminth subsumed).
     /// Non-empty only when the memory scanner found the ConsumedSuits array this window.
     pub consumed_suits: Vec<String>,
@@ -71,7 +78,31 @@ pub(crate) fn append_to_file(path: &std::path::Path, text: &str) -> std::io::Res
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn stop_monitor(state: State<AppState>) {
-    state.monitor_active.store(false, Ordering::SeqCst);
+    end_monitor_run(&state.monitor_active, &state.monitor_generation);
+}
+
+pub(crate) fn begin_monitor_run(active: &AtomicBool, generation: &AtomicU64) -> Option<u64> {
+    if active.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    // Claimed after the swap, so a stop in between cannot retire this run
+    // before its loop starts and leave the monitor on with no loop running. A
+    // fresh id keeps two starts that race a stop from sharing a run.
+    Some(generation.fetch_add(1, Ordering::SeqCst) + 1)
+}
+
+pub(crate) fn end_monitor_run(active: &AtomicBool, generation: &AtomicU64) {
+    // The generation moves before the flag clears, so a loop that finds the
+    // flag already set again by a quick restart still sees a stale generation.
+    generation.fetch_add(1, Ordering::SeqCst);
+    active.store(false, Ordering::SeqCst);
+}
+
+/// A loop checks this only once per tick. Without the generation, a stop and
+/// restart inside one tick would leave the flag set and the old loop running
+/// next to the new one.
+pub(crate) fn monitor_run_is_current(active: &AtomicBool, generation: &AtomicU64, run: u64) -> bool {
+    active.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst) == run
 }
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -116,12 +147,14 @@ pub(crate) struct MonitorCatalog {
     pub unique_names: Vec<String>,
     pub display_names: Vec<String>,
     pub relic_drops_snapshot: HashMap<String, Vec<String>>,
+    pub blueprint_results: HashMap<String, String>,
 }
 
 pub(crate) fn build_monitor_catalog(
     wfcd_items: &[crate::wfcd::WfcdItem],
     corrections: &HashMap<String, crate::app_state::CorrectionEntry>,
     relic_drops: &HashMap<String, Vec<String>>,
+    recipes: &HashMap<String, Vec<crate::wfcd::RecipeComponent>>,
 ) -> MonitorCatalog {
     let mut unique_names: Vec<String> = wfcd_items.iter().map(|i| i.unique_name.clone()).collect();
     let mut display_names: Vec<String> = wfcd_items.iter().map(|i| i.name.clone()).collect();
@@ -165,11 +198,11 @@ pub(crate) fn build_monitor_catalog(
     let path_to_tradable: HashMap<String, bool> = wfcd_items.iter()
         .filter_map(|i| i.tradable.map(|t| (i.unique_name.clone(), t)))
         .collect();
-    let mut path_to_max_level_cap: HashMap<String, u32> = wfcd_items.iter()
+    let path_to_max_level_cap: HashMap<String, u32> = wfcd_items.iter()
         .filter_map(|i| mastery_rules::known_cap(corrections.get(&i.unique_name), i.max_level_cap)
             .map(|cap| (i.unique_name.clone(), cap)))
         .collect();
-    let mut path_to_masterable: HashMap<String, bool> = wfcd_items.iter()
+    let path_to_masterable: HashMap<String, bool> = wfcd_items.iter()
         .filter_map(|i| mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name)
             .map(|m| (i.unique_name.clone(), m)))
         .collect();
@@ -210,15 +243,6 @@ pub(crate) fn build_monitor_catalog(
         if let Some(ref cat) = c.category {
             path_to_category.insert(path.clone(), cat.clone());
         }
-        // The Plexus has no WFCD entry, so its table row is all the rules see.
-        if !path_to_item_type.contains_key(path) {
-            if let Some(masterable) = mastery_rules::masterable(Some(c), None, path) {
-                path_to_masterable.insert(path.clone(), masterable);
-            }
-            if let Some(cap) = mastery_rules::known_cap(Some(c), None) {
-                path_to_max_level_cap.insert(path.clone(), cap);
-            }
-        }
     }
     // Ignored paths are suppressed from the inventory cache just like alias secondaries.
     alias_excluded.extend(ignored_paths.iter().cloned());
@@ -230,20 +254,19 @@ pub(crate) fn build_monitor_catalog(
         path_to_item_type, path_to_product_category, path_to_wfcd_cat,
         alias_excluded, ignored_paths, unique_names, display_names,
         relic_drops_snapshot: relic_drops.clone(),
+        blueprint_results: crate::mastery_recipe::blueprint_results(recipes).into_iter()
+            .map(|(blueprint, result)| (blueprint.to_string(), result.to_string())).collect(),
     }
 }
 
-pub(crate) fn build_crafting_jobs(
-    recipes: &[(String, i64)],
-    display_names: &[String],
-    unique_names: &[String],
-) -> Vec<CraftingJob> {
+pub(crate) fn build_crafting_jobs(recipes: &[(String, i64)], catalog: &MonitorCatalog) -> Vec<CraftingJob> {
     recipes.iter().map(|(unique_name, completion_ms)| {
-        let item_name = display_names.iter().zip(unique_names.iter())
+        let item_name = catalog.display_names.iter().zip(catalog.unique_names.iter())
             .find(|(_, u)| **u == *unique_name)
             .map(|(d, _)| d.clone())
             .unwrap_or_else(|| unique_name.split('/').next_back().unwrap_or("?").to_string());
-        CraftingJob { unique_name: unique_name.clone(), item_name, completion_ms: *completion_ms }
+        let result = catalog.blueprint_results.get(unique_name).unwrap_or(unique_name).clone();
+        CraftingJob { unique_name: unique_name.clone(), item_name, completion_ms: *completion_ms, result }
     }).collect()
 }
 
@@ -263,6 +286,8 @@ pub(crate) struct MonitorStartupState {
     pub current_forma_counts: HashMap<String, u32>,
     pub last_snapshot_date: String,
     pub current_companions: Vec<crate::companions::ResolvedCompanion>,
+    /// When the startup cache was last observed from a live blob.
+    pub cached_scanned_at: Option<i64>,
 }
 
 pub(crate) fn init_monitor_startup_state(
@@ -326,43 +351,90 @@ pub(crate) fn init_monitor_startup_state(
         .filter(|(_, v)| !v.archon_shards.is_empty())
         .map(|(k, v)| (k.clone(), v.archon_shards.clone()))
         .collect();
-    let current_forma_counts: HashMap<String, u32> = startup_cache.items.iter()
-        .filter_map(|(k, v)| v.forma_count.map(|n| (k.clone(), n)))
-        .collect();
+    let current_forma_counts = startup_cache.forma_counts();
     let current_companions = startup_cache.companions.clone();
+    let cached_scanned_at = startup_cache.last_scanned_at;
 
     MonitorStartupState {
         known, unique_quantities, known_mods, prev_mods,
         current_mastery_rank, current_mastery_data, current_owned_levels,
         current_recipes, current_consumed_suits, current_socketed_shards,
-        current_forma_counts, last_snapshot_date, current_companions,
+        current_forma_counts, last_snapshot_date, current_companions, cached_scanned_at,
     }
 }
 
-pub(crate) fn start_legacy_reward_worker(
-    monitor_active: Arc<std::sync::atomic::AtomicBool>,
-    debug_path: std::path::PathBuf,
-    last_found_path: std::path::PathBuf,
-) {
-    std::thread::spawn(move || {
-        while monitor_active.load(Ordering::SeqCst) {
-            let _relic_screen = false;
-            let mut debug = String::new();
-            let ts = now_hms();
-            debug.push_str(&format!("=== {} ===\n", ts));
+#[cfg(test)]
+mod run_tests {
+    use super::*;
 
-            // OCR is now triggered by the EE.log watcher (AlecaFrame-style),
-            // not by this polling loop. This loop only handles inventory scanning.
-            let rewards: Option<serde_json::Value> = None;
+    #[test]
+    fn stop_then_immediate_start_retires_the_first_loop() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let first = begin_monitor_run(&active, &generation).expect("monitor was off");
+        assert!(monitor_run_is_current(&active, &generation, first));
 
-            let _ = std::fs::write(&debug_path, &debug);
-            if rewards.is_some() {
-                let _ = std::fs::write(&last_found_path, &debug);
-            }
+        end_monitor_run(&active, &generation);
+        let second = begin_monitor_run(&active, &generation).expect("monitor was stopped");
 
-            // Overlay is controlled entirely by the EE.log watcher — do NOT emit here.
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-    });
+        assert!(!monitor_run_is_current(&active, &generation, first));
+        assert!(monitor_run_is_current(&active, &generation, second));
+    }
 
+    #[test]
+    fn start_while_running_is_a_no_op() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let run = begin_monitor_run(&active, &generation).expect("monitor was off");
+        assert_eq!(begin_monitor_run(&active, &generation), None);
+        assert!(monitor_run_is_current(&active, &generation, run));
+    }
+
+    /// Two starts racing a stop could both read the generation the stop left
+    /// behind, and then both loops passed `monitor_run_is_current`.
+    #[test]
+    fn concurrent_starts_and_stops_never_share_a_run() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let runs: Vec<u64> = std::thread::scope(|scope| {
+            let starters: Vec<_> = (0..3).map(|_| scope.spawn(|| {
+                (0..100_000).filter_map(|_| begin_monitor_run(&active, &generation)).collect::<Vec<_>>()
+            })).collect();
+            scope.spawn(|| for _ in 0..100_000 { end_monitor_run(&active, &generation) });
+            starters.into_iter().flat_map(|s| s.join().unwrap()).collect()
+        });
+        let distinct: std::collections::HashSet<u64> = runs.iter().copied().collect();
+        assert_eq!(distinct.len(), runs.len());
+    }
+
+    #[test]
+    fn stop_without_restart_ends_the_loop() {
+        let active = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+        let run = begin_monitor_run(&active, &generation).expect("monitor was off");
+        end_monitor_run(&active, &generation);
+        assert!(!monitor_run_is_current(&active, &generation, run));
+    }
+}
+
+#[cfg(test)]
+mod crafting_tests {
+    use super::*;
+    use crate::wfcd::RecipeComponent;
+
+    #[test]
+    fn a_job_carries_the_result_its_blueprint_builds() {
+        const FORMA: &str = "/Lotus/Types/Items/MiscItems/Forma";
+        const FORMA_BP: &str = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+        const UNKNOWN_BP: &str = "/Lotus/Types/Recipes/Weapons/UnknownBlueprint";
+        let blueprint = RecipeComponent {
+            unique_name: FORMA_BP.into(), name: "Forma Blueprint".into(), count: 1, result_count: 1,
+            components: vec![], credits: Some(35_000), reusable: false,
+        };
+        let recipes = [(FORMA.to_string(), vec![blueprint])].into();
+        let catalog = build_monitor_catalog(&[], &HashMap::new(), &HashMap::new(), &recipes);
+        let jobs = build_crafting_jobs(&[(FORMA_BP.into(), 5), (UNKNOWN_BP.into(), 6)], &catalog);
+        let results: Vec<_> = jobs.iter().map(|j| (j.unique_name.as_str(), j.result.as_str())).collect();
+        assert_eq!(results, [(FORMA_BP, FORMA), (UNKNOWN_BP, UNKNOWN_BP)]);
+    }
 }

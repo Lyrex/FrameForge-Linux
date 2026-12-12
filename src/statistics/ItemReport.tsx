@@ -118,6 +118,7 @@ function TrackedItemCard({ item, allSnapshots, timeframe, onTimeframeChange, onR
               {(["7", "30", "90", "all"] as Timeframe[]).map(tf => (
                 <button
                   key={tf}
+                  aria-pressed={timeframe === tf}
                   className={[
                     IR_TF_BASE,
                     timeframe === tf ? IR_TF_ACTIVE : IR_TF_IDLE,
@@ -132,7 +133,7 @@ function TrackedItemCard({ item, allSnapshots, timeframe, onTimeframeChange, onR
                 </button>
               ))}
             </div>
-            <button className={IR_REMOVE_BTN} onClick={() => setConfirmDelete(true)} title="Remove tracking">×</button>
+            <button aria-label="Remove tracking" className={IR_REMOVE_BTN} onClick={() => setConfirmDelete(true)} title="Remove tracking">×</button>
           </div>
         )}
       </div>
@@ -365,7 +366,7 @@ export default function ItemReport() {
     <div className={IR_ROOT}>
       <div className={IR_ADD_BAR}>
         <div className={IR_SEARCH_WRAP} ref={searchRef}>
-          <input
+          <input aria-label="Search items to track"
             className={IR_SEARCH_INPUT}
             placeholder="Search items to track…"
             value={searchQuery}
@@ -381,7 +382,8 @@ export default function ItemReport() {
                 <button
                   key={item.unique_name}
                   className={IR_DROPDOWN_ROW}
-                  onMouseDown={e => { e.preventDefault(); handleAddItem(item); }}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => handleAddItem(item)}
                 >
                   <span className={IR_DROPDOWN_NAME}>{item.name}</span>
                   <span className={IR_DROPDOWN_CAT}>{item.category}</span>

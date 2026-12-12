@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use tracing::{info, warn};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 use app_state::{load_corrections, AppState};
-use catalogue::{CATALOGUE_CACHE, patch_catalogue_items};
+use catalogue::{CATALOGUE_CACHE, patch_catalogue_items, patch_drop_locations};
 use inventory_state::load_inventory_state_cache;
 use pricing::{BulkPrices, BULK_PRICES_CACHE};
 use relic_pick::park_overlay_offscreen;
-use settings::{restore_window_state, save_window_state};
+use settings::{flush_window_state, queue_window_state, restore_window_state, WindowGeometry};
 use wfm::{PriceQuote, Wfm};
 
 pub mod arbitration;
@@ -65,6 +65,8 @@ mod wfm_commands;
 mod wfm_queue;
 mod wfm_top;
 mod worldstate;
+#[cfg(test)]
+mod test_corpus;
 
 // ─── Structs ──────────────────────────────────────────────────────────────────
 
@@ -75,23 +77,30 @@ pub struct OcrParams<'a> {
     game_h: u32,
     catalog: &'a [(String, String)],
     capture_info: &'a str,
-    hint_squad_size: Option<usize>,
+    hint_squad_size: Option<log_watcher::SquadHint>,
     player_names: &'a [String],
     own_item: Option<&'a str>,
+    /// Where an empty read leaves the captured frame.
+    debug_dir: &'a std::path::Path,
 }
 
 // ─── Live monitor ─────────────────────────────────────────────────────────────
 
 #[tauri::command]
 async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if state.monitor_active.swap(true, Ordering::SeqCst) {
+    launch_monitor(&app, &state)
+}
+
+pub(crate) fn launch_monitor(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    let Some(run) = monitor::begin_monitor_run(&state.monitor_active, &state.monitor_generation) else {
         return Ok(()); // already running
-    }
+    };
 
     let catalog = {
         let items = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let relic_drops = state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        monitor::build_monitor_catalog(&items, &state.corrections, &relic_drops)
+        let recipes = Arc::clone(&state.recipes.lock().unwrap_or_else(|e| e.into_inner()));
+        monitor::build_monitor_catalog(&items, &state.corrections, &relic_drops, &recipes)
     };
 
     // Channel for the blob capture thread to deliver a parsed BlobInventory to the monitor loop.
@@ -99,6 +108,8 @@ async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
     blob_capture::spawn_blob_capture_thread(blob_capture::BlobCaptureDeps {
         app: app.clone(),
         flag: state.monitor_active.clone(),
+        generation: state.monitor_generation.clone(),
+        run,
         db_path: state.db_path.clone(),
         inventory_state_cache_path: state.inventory_state_cache_path.clone(),
         mastery_progress: state.mastery_progress.clone(),
@@ -115,10 +126,6 @@ async fn start_monitor(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
         blob_rx,
         blob_tx,
     }, catalog);
-
-    let debug_path = state.roots.state.join("frameforge_reward_debug.txt");
-    let last_found_path = state.roots.state.join("frameforge_last_reward.txt");
-    monitor::start_legacy_reward_worker(state.monitor_active.clone(), debug_path, last_found_path);
 
     Ok(())
 }
@@ -161,20 +168,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 
+    let roots = paths::init()?;
+    // Before the migration, the DB open and the cache loads below, so their
+    // lines and spans are captured.
+    logging::init(&roots.state);
     // Everything below used to sit in a single directory; carry the files that
     // cannot be refetched over to the split layout before anything opens them.
-    let roots = paths::init()?;
-    // Before the DB open and cache loads below, so their spans are captured.
-    logging::init(&roots.state);
+    paths::migrate(&roots);
     if let Some(root) = paths::root() {
         info!("FRAMEFORGE_ROOT: keeping all files under {}", root.display());
     }
     let paths::Roots { config: config_dir, data: data_dir, cache: cache_dir, state: state_dir } = &roots;
+    paths::sweep_retired_caches(cache_dir, catalogue::CATALOGUE_CACHE, &wfcd::source_names());
 
     let db_path = data_dir.join("data.db");
-    let quantities_cache_path = cache_dir.join("quantities_cache.json");
-    let inventory_state_cache_path = cache_dir.join("inventory_state_cache.json");
+    let quantities_cache_path = state_dir.join("quantities_cache.json");
+    let inventory_state_cache_path = state_dir.join("inventory_state_cache.json");
     let mastery_progress_path = cache_dir.join("mastery-progress-v1.json");
+    let mastery_plan_path = data_dir.join(mastery_progress::PLAN_FILE);
     let wfm_quotes_path = cache_dir.join("wfm-quotes-v1.json");
     let settings_path = config_dir.join("settings.json");
     log_parser::init_watched_log_path(&settings_path);
@@ -227,6 +238,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Serve the last catalogue written, however old — the frontend revalidates
     // it in the background once the window is up. `fallback_items` is the floor
     // for a first launch with no network.
+    let corrections = load_corrections(&config_dir.join("corrections.json"));
     let cached_catalogue = cache::load::<wfcd::FetchResult>(CATALOGUE_CACHE).map(|c| c.data);
     let (
         initial_items,
@@ -238,10 +250,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         initial_syndicate_catalog,
     ) = match cached_catalogue {
         Some(c) => (
-            patch_catalogue_items(c.items),
-            c.recipes,
+            patch_catalogue_items(c.items, &corrections),
+            mastery_recipe::with_correction_names(mastery_recipe::normalize_recipes(c.recipes), &corrections),
             c.relic_drops,
-            c.drop_locations,
+            patch_drop_locations(c.drop_locations),
             c.relic_rewards,
             c.blueprint_names,
             c.syndicate_catalog,
@@ -261,7 +273,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     // Load unified inventory state cache. All data lives in items: unique_name → CachedItem.
     let initial_state = load_inventory_state_cache(&inventory_state_cache_path);
-    let mastery_progress = mastery_progress::MasteryProgress::load(mastery_progress_path, &initial_state);
+    let mastery_progress = mastery_progress::MasteryProgress::load(mastery_progress_path, mastery_plan_path, &initial_state);
     let initial_quantities = initial_state.stackable_quantities();
     let initial_unique = initial_state.unique_quantities();
     // Mods and arcanes.
@@ -278,7 +290,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             (k.clone(), mc)
         })
         .collect();
-    let corrections = load_corrections(&config_dir.join("corrections.json"));
     // Before any command can read the log: rows recorded for a path before it
     // was ignored would otherwise show until the seven-day prune.
     for (path, c) in &corrections {
@@ -288,6 +299,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     info!(elapsed_ms = logging::since_start_ms(), "startup: state seeded");
+
+    let mut context = tauri::generate_context!();
+    if let Some(root) = paths::root() {
+        // Every webview, the frontend's included, stores its data here.
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Directories(
+                tauri::utils::config::AppDirectoryOverrides {
+                    local_data: Some(paths::webview_dir(root)),
+                    ..Default::default()
+                },
+            ));
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -321,6 +344,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             last_ocr_frame: Arc::new(Mutex::new(None)),
             current_crafting: Arc::new(Mutex::new(vec![])),
             monitor_active: Arc::new(AtomicBool::new(false)),
+            monitor_generation: Arc::new(AtomicU64::new(0)),
             raw_scan_active: Arc::new(AtomicBool::new(false)),
             raw_scan_path,
             blob_sync_pending: Arc::new(AtomicBool::new(false)),
@@ -348,6 +372,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             worldstate_cache: Mutex::new(None),
             debug_cat_enabled: Arc::new(AtomicBool::new(false)),
             auto_capture_enabled: Arc::new(AtomicBool::new(false)),
+            debug_root,
             auto_capture_dir,
             manual_capture_dir,
             memory_probe_path,
@@ -522,7 +547,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             diagnostics::toggle_debug_categorization,
             catalogue::get_recipe,
             catalogue::get_recipes_bulk,
-            catalogue::get_blueprint_results,
             catalogue::get_relic_drops,
             wfcd::get_drop_data,
             wfm_commands::fetch_wfm_items,
@@ -620,20 +644,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let prefix = if label == "main" { "window" } else { "modularWin" };
                 match event {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        // Persist good position/size eagerly so a subsequent minimize-then-close
-                        // doesn't overwrite with sentinel coordinates (-32000,-32000).
-                        let app = window.app_handle();
-                        if let Some(wv) = app.get_webview_window(&label) {
-                            let state = app.state::<AppState>();
-                            save_window_state(&wv, &state.settings_path, prefix);
-                        }
+                        // Capture good position/size as they happen so a later minimize-then-close
+                        // doesn't overwrite them with sentinel coordinates (-32000,-32000).
+                        let state = window.app_handle().state::<AppState>();
+                        queue_window_state(&state.settings_path, prefix, WindowGeometry::capture(window));
                     }
                     tauri::WindowEvent::CloseRequested { .. } => {
-                        // Do NOT call save_window_state here — window position/size methods
-                        // can deadlock when called from within a main-thread event handler.
-                        // State is already saved on every Moved/Resized event.
+                        // Don't capture geometry here. The window position/size methods can
+                        // deadlock when called from within a main-thread event handler, and
+                        // every Moved/Resized event has already captured it.
                     }
                     tauri::WindowEvent::Destroyed if label == "main" => {
+                        flush_window_state();
                         let state = window.app_handle().state::<AppState>();
                         state.wfm.flush_quotes(&state.wfm_quotes_path);
                         // Kill the process only when the main window is destroyed
@@ -644,6 +666,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .run(tauri::generate_context!())?;
+        .run(context)?;
     Ok(())
 }

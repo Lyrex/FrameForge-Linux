@@ -1,21 +1,13 @@
 //! Screen capture + OCR for Warframe relic reward detection.
 //!
-//! This module separates platform-specific capture/OCR code (`windows.rs`, `linux.rs`)
-//! from platform-agnostic domain logic (preprocessing, BMP encoding, word matching,
+//! This module separates the capture/OCR code (`linux.rs`) from
+//! platform-agnostic domain logic (preprocessing, BMP encoding, word matching,
 //! catalog matching, and reward item extraction).
 
-#[cfg(target_os = "windows")]
-mod windows;
-
-#[cfg(target_os = "linux")]
 mod linux;
 
 // ─── Re-exports from platform modules ────────────────────────────────────────
 
-#[cfg(target_os = "windows")]
-pub use windows::*;
-
-#[cfg(target_os = "linux")]
 pub use linux::*;
 
 // ─── Domain logic (platform-agnostic) ────────────────────────────────────────
@@ -216,241 +208,153 @@ pub fn normalise(s: &str) -> String {
 
 // ─── Rarity bar detection ─────────────────────────────────────────────────────
 
-/// Rarity-bar colour/brightness heuristic, shared by the full-width band
-/// scan in `find_rarity_bars` and the narrow fixed-window probe in
-/// `probe_card_count`.
-///
-/// Rarity colours (BGRA). Permissive — Warframe's UI
-/// background is very dark (avg_brightness often 30–40), so bar pixels can
-/// be quite dim. The diamond/arrow icon at each card's centre is near-white.
-///   Orange/bronze : R dominant over B
-///   Silver/teal   : B/G dominant, cool cast
-///   Gold/rare     : warm, R > G > B
-///   Diamond icon  : near-white, brightest point in the bar
-#[inline]
-fn is_bar_pixel(b: u32, g: u32, r: u32) -> bool {
-    let lum = (r + g + b) / 3;
-    if lum < 25 { return false; }
-    let is_orange = r > 80  && r > b + 20;
-    let is_teal   = b > 65  && g > 50  && b > r + 8;
-    let is_gold   = r > 100 && g > 80  && b < r.saturating_sub(10);
-    // Near-white only — card artwork at 1440p has mid-lum coloured pixels that
-    // trigger the old r/g/b>70 check and create false bar peaks.
-    let max_ch = r.max(g).max(b);
-    let min_ch = r.min(g).min(b);
-    let is_bright = lum > 160 && max_ch - min_ch < 50;
-    is_orange || is_teal || is_gold || is_bright
-}
-
-// In the full 48% capture (no crops), bar position varies with UI scale:
-//   • Large window / small UI (e.g. 1440p native): bars at ~65–70% of cap_h
-//   • Smaller window / larger UI: bars at ~88–93% of cap_h
-// Starting at 55% skips the card artwork (weapon/helmet icons) while
-// catching both configurations. Upper bound stays at 0.97 to cover all cases.
-const BAR_BAND_Y_LO_FRAC: f32 = 0.55;
+// At UI scale 100 the bars sit at 55% of the capture on 1080p and 4K alike.
+// The margin either side is for UI scales without a recorded frame.
+const BAR_BAND_Y_LO_FRAC: f32 = 0.45;
 const BAR_BAND_Y_HI_FRAC: f32 = 0.97;
 
-/// Direct card-count check: does the *outermost* card's known x-position for
-/// an N-card layout show a real rarity bar? Checked descending from 4 to 1 —
-/// a layout's outer slot only lights up when that many cards are actually
-/// present, so the first hit is the true count.
-fn probe_card_count(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<usize> {
-    const HALF_WIDTH: f32 = 0.03;
-    let y_lo = (pix_h as f32 * BAR_BAND_Y_LO_FRAC) as u32;
-    let y_hi = (pix_h as f32 * BAR_BAND_Y_HI_FRAC) as u32;
-    if y_hi <= y_lo { return None; }
-    let band_height = (y_hi - y_lo) as f32;
+// A bar is a coloured band about 0.006 of the capture height thick, edged by a
+// dark outline above and below. This is the distance from the band's middle
+// row to the outline (7 rows at 4K, 3 at 1080p).
+const BAR_OUTLINE_FRAC: f32 = 0.0038;
 
-    for n in (1..=4usize).rev() {
-        let center = hardcoded_card_centers(n)[0];
-        let x_lo = ((center - HALF_WIDTH) * pix_w as f32).max(0.0) as u32;
-        let x_hi = ((center + HALF_WIDTH) * pix_w as f32).min(pix_w as f32 - 1.0) as u32;
-        if x_hi <= x_lo { continue; }
+// How much brighter the band must be than its outline. Every value tried from
+// 6 to 16 counts the labelled corpus right. From 18 up, the dim outer end of a
+// bronze bar starts to drop out.
+const BAR_CONTRAST: i32 = 12;
 
-        let mut col_score = vec![0u32; (x_hi - x_lo) as usize];
-        for y in y_lo..y_hi {
-            for (xi, x) in (x_lo..x_hi).enumerate() {
-                let i = ((y * pix_w + x) * 4) as usize;
-                if i + 2 < pixels.len()
-                    && is_bar_pixel(pixels[i] as u32, pixels[i+1] as u32, pixels[i+2] as u32)
-                {
-                    col_score[xi] += 1;
-                }
-            }
-        }
-        let max_col = col_score.iter().max().copied().unwrap_or(0);
-        // A real bar lights most of the probe column's height, not a stray pixel.
-        if max_col as f32 >= band_height * 0.4 {
-            return Some(n);
-        }
-    }
-    None
+fn lum_at(pixels: &[u8], pix_w: u32, x: u32, y: u32) -> i32 {
+    let i = ((y * pix_w + x) * 4) as usize;
+    pixels.get(i..i + 3).map_or(0, |p| (p[0] as i32 + p[1] as i32 + p[2] as i32) / 3)
 }
 
-/// Scan the captured image for the coloured rarity bars below each reward card.
-/// Returns (card_x_centers, bar_y_frac) where centers are fractions of image width.
-///
-/// Uses column aggregation: for each X column, count how many rows in the search
-/// band have bar-coloured pixels. Columns that are consistently orange or teal
-/// across many rows score high. This is far more robust than row-by-row detection
-/// because it tolerates thin bars, color gradients, and single-row noise.
-/// Returns `(Some((centers, bar_y_frac)), diagnostic_string)`.
-/// `centers` are fractions of image width — the diamond icon X per card.
-/// The diagnostic string is always populated for session log inclusion.
-pub fn find_rarity_bars(pixels: &[u8], pix_w: u32, pix_h: u32) -> (Option<(Vec<f32>, f32)>, String) {
-    let x_lo = (pix_w as f32 * 0.05) as u32;
-    let x_hi = (pix_w as f32 * 0.95) as u32;
-    let y_lo = (pix_h as f32 * BAR_BAND_Y_LO_FRAC) as u32;
-    let y_hi = (pix_h as f32 * BAR_BAND_Y_HI_FRAC) as u32;
+/// Marks the columns of row `y` where a band at least `d` rows thick is
+/// brighter than the outline `d` rows above and below. Text strokes are too
+/// thin to pass, and out-of-focus scenery has no outline whatever its colour.
+fn bar_stripe(pixels: &[u8], pix_w: u32, y: u32, d: u32) -> Vec<bool> {
+    let half = (d / 2).max(1);
+    (0..pix_w)
+        .map(|x| {
+            let lum = |y| lum_at(pixels, pix_w, x, y);
+            let band = lum(y - half).min(lum(y)).min(lum(y + half));
+            let outline = |c: u32| (c - 1..=c + 1).map(lum).min().unwrap_or(0);
+            band >= outline(y - d).max(outline(y + d)) + BAR_CONTRAST
+        })
+        .collect()
+}
 
-    let scan_w = (x_hi - x_lo) as usize;
-
-    // ── Step 1: Column projection ────────────────────────────────────────────
-    //
-    // For each X column sum how many rows in the search band contain a
-    // bar-coloured pixel.  Accumulating vertically makes this robust to:
-    //   • Thin bars    — even a 1-px-tall bar contributes to every column it covers
-    //   • Small icons  — the rarity diamond is only ~20-30 px wide but several
-    //                    rows tall; rows accumulate into a clear column peak
-    //   • Colour noise — one mis-classified pixel doesn't ruin a whole column
-    //
-    // The previous per-row scan required ≥25 % of scan width (~430 px) lit in a
-    // SINGLE row.  With only the small diamond icons present (~4 × 25 px = 100 px)
-    // NO row ever reached that threshold → "0 coloured rows" in the log.
-    let mut col_score = vec![0u32; scan_w];
-    for y in y_lo..y_hi {
-        for (xi, x) in (x_lo..x_hi).enumerate() {
-            let i = ((y * pix_w + x) * 4) as usize;
-            if i + 2 < pixels.len()
-                && is_bar_pixel(pixels[i] as u32, pixels[i+1] as u32, pixels[i+2] as u32)
-            {
-                col_score[xi] += 1;
-            }
-        }
-    }
-
-    let max_col = col_score.iter().max().copied().unwrap_or(0);
-    if max_col < 2 {
-        return (None, format!(
-            "no bars — column projection: max_col={} (need ≥2; y={:.0}–{:.0}%)",
-            max_col,
-            y_lo as f32 / pix_h as f32 * 100.0,
-            y_hi as f32 / pix_h as f32 * 100.0,
-        ));
-    }
-
-    // ── Step 2: Threshold + gap bridging + segment counting ──────────────────
-    //
-    // A column is "lit" when its score ≥ max_col/4.
-    // Relative threshold handles both full-width bars (many columns, lower peak)
-    // and icon-only bars (few columns but a taller, sharper peak).
-    let col_threshold = (max_col / 4).max(2);
-    let mut lit: Vec<bool> = col_score.iter().map(|&s| s >= col_threshold).collect();
-
-    // Bridge tiny dark notches within one arrow (≤1 % of scan width).
-    // Inter-card gaps are ~10 % of scan width and will NOT be bridged.
-    let bridge = (scan_w / 100).max(3);
-    {
-        let mut xi = 0;
-        while xi < scan_w {
-            if !lit[xi] {
-                let gap_start = xi;
-                while xi < scan_w && !lit[xi] { xi += 1; }
-                let gap_len = xi - gap_start;
-                if gap_len <= bridge && gap_start > 0 && xi < scan_w {
-                    lit[gap_start..xi].fill(true);
-                }
-            } else {
-                xi += 1;
-            }
-        }
-    }
-
-    // Each continuous lit segment = one rarity bar = one reward card.
-    // The rarity indicator is a small downward-pointing arrow (~30 px wide at 1080p).
-    // min_band = 0.7% of scan width — passes arrows of ~10 px and above.
-    let min_band = (scan_w / 150).max(6);
-    let mut bands: Vec<(usize, usize)> = Vec::new();
-    let mut in_band = false;
-    let mut band_start = 0usize;
-    for (xi, &is_lit) in lit.iter().enumerate().take(scan_w) {
-        match (is_lit, in_band) {
-            (true,  false) => { band_start = xi; in_band = true; }
-            (false, true)  => {
-                if xi - band_start >= min_band { bands.push((band_start, xi)); }
-                in_band = false;
-            }
+fn lit_runs(mask: &[bool]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (x, &lit) in mask.iter().chain([&false]).enumerate() {
+        match (lit, start) {
+            (true, None) => start = Some(x),
+            (false, Some(s)) => { runs.push((s, x)); start = None; }
             _ => {}
         }
     }
-    if in_band && scan_w - band_start >= min_band { bands.push((band_start, scan_w)); }
+    runs
+}
 
-    // Discard bands much narrower than the widest one. The `is_bright`
-    // brightness heuristic in `is_bar_pixel` also fires on bright HUD text
-    // (e.g. a stray UI label near the reward row), which can show up as a
-    // thin extra band alongside the real rarity bars and push the count
-    // past the real card count or break `bar_centers_are_valid`'s gap check.
-    if let Some(max_width) = bands.iter().map(|(s, e)| e - s).max() {
-        bands.retain(|(s, e)| (e - s) as f32 >= max_width as f32 * 0.35);
-    }
+/// Finds the row through the middle of the rarity bars and returns it with its
+/// `bar_stripe` mask. Only runs of 2% of the width count toward a row's score,
+/// so text and specks lose to the bars, which are about 12% each.
+fn find_bar_row(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<(u32, Vec<bool>)> {
+    if pixels.len() < (pix_w * pix_h * 4) as usize { return None; }
+    let d = ((pix_h as f32 * BAR_OUTLINE_FRAC).round() as u32).max(2);
+    let y_lo = ((pix_h as f32 * BAR_BAND_Y_LO_FRAC) as u32).max(d + 1);
+    let y_hi = ((pix_h as f32 * BAR_BAND_Y_HI_FRAC) as u32).min(pix_h.saturating_sub(d + 1));
+    let min_run = (pix_w / 50) as usize;
+    (y_lo..y_hi)
+        .map(|y| {
+            let mask = bar_stripe(pixels, pix_w, y, d);
+            let covered: usize = lit_runs(&mask).iter()
+                .map(|(s, e)| e - s)
+                .filter(|&len| len >= min_run)
+                .sum();
+            (covered, y, mask)
+        })
+        .filter(|(covered, _, _)| *covered > 0)
+        .max_by_key(|(covered, _, _)| *covered)
+        .map(|(_, y, mask)| (y, mask))
+}
 
-    let lit_count = lit.iter().filter(|&&b| b).count();
-    if bands.is_empty() {
+/// Direct card-count check on the bar row: is the *outermost* card's known
+/// x-position for an N-card layout inside a bar? Checked from 4 cards down. A
+/// layout's outer slot only lights up when that many cards are actually
+/// present, so the first hit is the true count.
+fn probe_card_count(pixels: &[u8], pix_w: u32, pix_h: u32) -> Option<usize> {
+    const HALF_WIDTH: f32 = 0.03;
+    let (_, mask) = find_bar_row(pixels, pix_w, pix_h)?;
+    (1..=4usize).rev().find(|&n| {
+        let center = hardcoded_card_centers(n)[0];
+        let lo = ((center - HALF_WIDTH) * pix_w as f32).max(0.0) as usize;
+        let hi = (((center + HALF_WIDTH) * pix_w as f32) as usize).min(mask.len());
+        // Requiring 60% of the window allows for the diamond's break at the
+        // slot centre, and the next layout's outer slot covers less than half.
+        lo < hi && mask[lo..hi].iter().filter(|&&lit| lit).count() * 10 >= (hi - lo) * 6
+    })
+}
+
+/// Locates the coloured rarity bars below the reward cards.
+/// Returns `(Some((centers, bar_y_frac)), diagnostic_string)`, where `centers`
+/// are card centres as fractions of image width and `bar_y_frac` is the bar
+/// row as a fraction of image height. The diagnostic string is always
+/// populated for session log inclusion.
+pub fn find_rarity_bars(pixels: &[u8], pix_w: u32, pix_h: u32) -> (Option<(Vec<f32>, f32)>, String) {
+    let Some((y, mask)) = find_bar_row(pixels, pix_w, pix_h) else {
         return (None, format!(
-            "no bars — {} lit columns (threshold={}/{}), no segment ≥{}px (bridge={}px)",
-            lit_count, col_threshold, max_col, min_band, bridge
+            "no bars — no outlined bar row in y={:.0}–{:.0}%",
+            BAR_BAND_Y_LO_FRAC * 100.0, BAR_BAND_Y_HI_FRAC * 100.0,
         ));
-    }
-    if bands.len() > 4 {
-        return (None, format!(
-            "no bars — {} segments after bridging (expected 1–4); max_col={}, threshold={}",
-            bands.len(), max_col, col_threshold
-        ));
-    }
+    };
 
-    // ── Step 3: Bar Y position (for icon classifier) ─────────────────────────
-    //
-    // Restrict the row scan to lit X columns only, then find the row with the
-    // most bar pixels.  classify_card_icon uses bar_y to locate the icon region
-    // above the rarity bar for each card.
-    let lit_xs: Vec<u32> = (0..scan_w as u32)
-        .filter(|&xi| lit[xi as usize])
-        .map(|xi| x_lo + xi)
-        .collect();
-
-    let mut best_row_y = (y_lo + y_hi) / 2; // fallback: geometric centre
-    let mut best_row_cnt = 0u32;
-    for y in y_lo..y_hi {
-        let mut cnt = 0u32;
-        for &x in &lit_xs {
-            let i = ((y * pix_w + x) * 4) as usize;
-            if i + 2 < pixels.len()
-                && is_bar_pixel(pixels[i] as u32, pixels[i+1] as u32, pixels[i+2] as u32)
-            {
-                cnt += 1;
-            }
+    // Each bar is broken by its diamond, and a dim stretch of a bronze bar can
+    // break it again, by up to about 1.2% of the width. Runs further apart
+    // than that do not belong to the same row of cards.
+    let min_piece = (pix_w as usize / 1000).max(2);
+    let max_break = pix_w as usize * 15 / 1000;
+    let mut groups: Vec<(usize, usize, usize)> = Vec::new(); // start, end, lit
+    for (s, e) in lit_runs(&mask).into_iter().filter(|(s, e)| e - s >= min_piece) {
+        match groups.last_mut() {
+            Some(g) if s - g.1 <= max_break => { g.1 = e; g.2 += e - s; }
+            _ => groups.push((s, e, e - s)),
         }
-        if cnt > best_row_cnt { best_row_cnt = cnt; best_row_y = y; }
     }
+    let Some(&(x0, x1, _)) = groups.iter().max_by_key(|g| g.2) else {
+        return (None, format!("no bars — bar row y={:.3} has no runs", y as f32 / pix_h as f32));
+    };
 
-    // ── Step 4: Card X center — peak column within each band ─────────────────
-    //
-    // The diamond/arrow icon sits at the exact centre of each card.
-    // The column with the highest accumulated score within each band is the
-    // most reliably lit X → use it as the card center.
-    let centers: Vec<f32> = bands.iter().map(|(s, e)| {
-        let best_xi = (*s..*e)
-            .max_by_key(|&xi| col_score[xi])
-            .unwrap_or((s + e) / 2);
-        (x_lo as f32 + best_xi as f32) / pix_w as f32
-    }).collect();
+    // Cards are equal-width and abut, and each bar is broken by its diamond at
+    // the card centre. The count is the largest N whose N equal slices of the
+    // span all have a break at their centre, because the gap between two bars
+    // is about as narrow as a diamond and splitting on gaps cannot tell them
+    // apart. A wrong N puts some slice centre on solid bar. Cutting a 2-card
+    // row in four, for example, puts its quarter centres there.
+    let tol = ((pix_w as f32 * 0.004).round() as usize).max(2);
+    let unlit_near = |c: usize| {
+        let lo = c.saturating_sub(tol).max(x0);
+        let hi = (c + tol + 1).min(x1);
+        mask[lo..hi].iter().any(|&lit| !lit)
+    };
+    let span = (x1 - x0) as f32;
+    let Some(centers) = (1..=4usize).rev().find_map(|n| {
+        let centers: Vec<f32> = (0..n).map(|k| x0 as f32 + (k as f32 + 0.5) * span / n as f32).collect();
+        centers.iter().all(|&c| unlit_near(c as usize)).then_some(centers)
+    }) else {
+        return (None, format!(
+            "no bars — bar row y={:.3}, span x={:.3}–{:.3} has no diamond at any slice centre",
+            y as f32 / pix_h as f32, x0 as f32 / pix_w as f32, x1 as f32 / pix_w as f32,
+        ));
+    };
+    let centers: Vec<f32> = centers.iter().map(|c| c / pix_w as f32).collect();
 
-    let bar_y = best_row_y as f32 / pix_h as f32;
+    let bar_y = y as f32 / pix_h as f32;
     let diag = format!(
-        "{} bars — centers x=[{}], bar_y={:.2} ({:.0}%), max_col={}px, threshold={}px, lit={}px",
-        bands.len(),
+        "{} bars — centers x=[{}], bar_y={:.3} ({:.0}%), span x={:.3}–{:.3}",
+        centers.len(),
         centers.iter().map(|x| format!("{:.3}", x)).collect::<Vec<_>>().join(", "),
-        bar_y, bar_y * 100.0, max_col, col_threshold, lit_count,
+        bar_y, bar_y * 100.0, x0 as f32 / pix_w as f32, x1 as f32 / pix_w as f32,
     );
     (Some((centers, bar_y)), diag)
 }
@@ -782,6 +686,56 @@ fn merge_clusters_to_cap(mut clusters: Vec<(Vec<String>, f32)>, cap: usize) -> V
 
 // ─── Matching helpers (standalone fns — no closure capture issues) ────────────
 
+/// Builds the OCR vocabulary with one (unique name, card text) entry per text a
+/// reward card can print. Entries are keyed by text because Forma prints two
+/// texts for one unique name, "Forma Blueprint" and "2 X Forma Blueprint".
+pub fn reward_cards(rewards: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
+    let mut cards: Vec<(String, String)> = rewards.into_iter()
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(unique, name)| (unique, card_text(&name)))
+        .collect();
+    // Some relic tables leave the unique name empty, so an entry for the same text that has one is kept.
+    cards.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.is_empty().cmp(&b.0.is_empty())));
+    cards.dedup_by(|a, b| a.1 == b.1);
+    cards
+}
+
+/// The catalogue spells a count as "2X Forma Blueprint", and the card prints it as "2 X Forma Blueprint".
+fn card_text(name: &str) -> String {
+    match name.split_once("X ") {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => format!("{n} X {rest}"),
+        _ => name.to_string(),
+    }
+}
+
+pub fn split_count(text: &str) -> (u32, &str) {
+    text.split_once(" X ")
+        .and_then(|(n, name)| Some((n.parse().ok()?, name)))
+        .unwrap_or((1, text))
+}
+
+/// OCR often joins the owned/crafted ribbon to the title, as in
+/// "17 Crafted 2 X Forma Blueprint", where the count is 2.
+fn read_count(texts: &[String]) -> Option<u32> {
+    let joined = texts.join(" ");
+    let tokens: Vec<&str> = joined.split_whitespace().collect();
+    tokens.iter().enumerate().find_map(|(i, token)| {
+        let digits = token.strip_suffix(['x', 'X']).filter(|d| !d.is_empty())
+            .or_else(|| tokens.get(i + 1).filter(|t| t.eq_ignore_ascii_case("x")).map(|_| *token))?;
+        digits.parse().ok()
+    })
+}
+
+/// The penalty is small enough that it only decides between cards whose names
+/// score the same, which are the two Forma cards.
+fn count_penalty(card: &str, read: Option<u32>) -> f32 {
+    if split_count(card).0 == read.unwrap_or(1) { 0.0 } else { 0.01 }
+}
+
+fn score_card(card: &str, words: &std::collections::HashSet<String>, read: Option<u32>) -> f32 {
+    score_item(split_count(card).1, words) - count_penalty(card, read)
+}
+
 fn build_word_set(texts: &[String]) -> std::collections::HashSet<String> {
     let corrected = texts.join(" ")
         .replace('@', "bl").replace(')', "d").replace('&', " p");
@@ -855,9 +809,11 @@ pub struct MatchParams<'a> {
     pub pix_h: u32,
     pub raw_full: &'a str,
     pub ocr_lines: &'a [(String, f32, f32)],
+    /// (unique name, card text) pairs from `reward_cards`. A matched card is
+    /// reported by its text, which also tells the two Forma cards apart.
     pub catalog: &'a [(String, String)],
     pub capture_info: &'a str,
-    pub hint_squad_size: Option<usize>,
+    pub hint_squad_size: Option<crate::log_watcher::SquadHint>,
     pub player_names: &'a [String],
     /// EE.log's "gets reward /Lotus/..." path for the local player, when the
     /// VoidProjections handshake has resolved it for this session. A certain,
@@ -867,67 +823,29 @@ pub struct MatchParams<'a> {
     pub own_item: Option<&'a str>,
 }
 
-/// Relic reward detection — the main entry point for OCR-based reward extraction.
-#[cfg(target_os = "windows")]
-pub fn extract_reward_items_twophase(
-    params: super::OcrParams<'_>,
-) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
-
-    let (raw_full, ocr_lines) =
-        match windows::run_windows_ocr(to_bmp(pixels, pix_w, pix_h), pix_w, pix_h) {
-            Ok(r) => r,
-            Err(e) => return (false, false, vec![], vec![],
-                format!("├─ Capture  : {}\n└─ OCR error: {}", capture_info, e)),
-        };
-    if raw_full.len() < 4 {
-        let _ = std::fs::write(
-            std::env::temp_dir().join("frameforge_capture_debug.bmp"),
-            to_bmp(pixels, pix_w, pix_h),
-        );
-        let avg = windows::avg_brightness(pixels);
-        let kind = if avg < 30 { "dark-frame" } else { "ocr-empty" };
-        return (false, false, vec![], vec![], format!(
-            "├─ Capture  : {}\n└─ OCR      : returned no text ({}, avg={})\n   Saved: %TEMP%\\frameforge_capture_debug.bmp",
-            capture_info, kind, avg
-        ));
-    }
-
-    {
-        let lower = raw_full.to_lowercase();
-        const QUALITY: &[&str] = &["intact", "exceptional", "flawless", "radiant"];
-        let quality_hits: usize = QUALITY.iter()
-            .map(|q| lower.matches(q).count())
-            .sum();
-        if lower.contains(" relic") && quality_hits >= 2 {
-            return (false, true, vec![], vec![], format!(
-                "├─ Capture  : {}\n└─ OCR      : relic selection screen detected (skipped)",
-                capture_info
-            ));
-        }
-    }
-
-    match_reward_items(MatchParams {
-        pixels, pix_w, pix_h, raw_full: &raw_full, ocr_lines: &ocr_lines,
-        catalog, capture_info, hint_squad_size, player_names, own_item,
-    })
-}
-
 /// Relic reward detection.
 ///
 /// 1. Full-frame raw OCR → text with line X/Y positions.
 /// 2. Cluster title lines by X/Y proximity → one column per card.
 /// 3. Per-card word set → prefix + fuzzy match against relic catalog.
 /// 4. Full-frame fill for cards no column matched.
-#[cfg(target_os = "linux")]
 #[tracing::instrument(level = "info", skip_all)]
 pub fn extract_reward_items_twophase(
     params: super::OcrParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
+    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item, debug_dir } = params;
 
     // ── 1. Raw OCR ────────────────────────────────────────────────────────────
-    let engine_output = run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered);
+    // Reward screens average 30–40 even on their dark backgrounds, so a frame
+    // below 10 is an unmapped or obscured window. Reading one costs a 4K frame
+    // two empty Tesseract passes.
+    const NEAR_BLACK: u32 = 10;
+    let avg = avg_brightness(pixels);
+    let engine_output = if avg < NEAR_BLACK {
+        Ok(Default::default())
+    } else {
+        run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered)
+    };
 
     let (raw_full, ocr_lines) =
         match engine_output {
@@ -939,9 +857,8 @@ pub fn extract_reward_items_twophase(
         // Save the captured BMP — open in photo viewer to diagnose:
         //   Black image  → capture grabbed an unmapped or obscured window
         //   Game content → OCR engine issue (tessdata missing/language)
-        let debug_bmp = std::env::temp_dir().join("frameforge_capture_debug.bmp");
+        let debug_bmp = debug_dir.join("frameforge_capture_debug.bmp");
         let _ = std::fs::write(&debug_bmp, to_bmp(pixels, pix_w, pix_h));
-        let avg = avg_brightness(pixels);
         let kind = if avg < 30 { "dark-frame" } else { "ocr-empty" };
         return (false, false, vec![], vec![], format!(
             "├─ Capture  : {}\n└─ OCR      : returned no text ({}, avg={})\n   Saved: {}",
@@ -985,7 +902,8 @@ pub fn extract_reward_items_twophase(
 pub fn match_reward_items(
     params: MatchParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let MatchParams { pixels, pix_w, pix_h, raw_full, ocr_lines, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
+    let MatchParams { pixels, pix_w, pix_h, raw_full, ocr_lines, catalog, capture_info, hint_squad_size: hint, player_names, own_item } = params;
+    let hint_squad_size = hint.map(|hint| hint.size);
 
     // Rarity bars and the outer-slot probe are diagnostic-only — logged in the
     // debug output below, but never used to decide card count or column
@@ -1130,6 +1048,7 @@ pub fn match_reward_items(
     for (col_idx, (col_texts, cx)) in columns.iter().enumerate() {
         if items.len() >= squad_cap { break; }
         let words = build_word_set(col_texts);
+        let col_read = read_count(col_texts);
 
         // Log what OCR text this column contains
         let col_preview: Vec<&str> = col_texts.iter().take(4).map(|s| s.trim()).collect();
@@ -1150,11 +1069,14 @@ pub fn match_reward_items(
             .any(|(t, x, y)| is_ui_badge(t) && (*x - *cx).abs() < 0.15 && *y < ocr_y_max);
 
         if badge_nearby {
-            if let Some(own) = own_item.and_then(|p| catalog.iter().find(|(u, _)| u == p)) {
+            let own = own_item.and_then(|p| catalog.iter()
+                .filter(|(u, _)| u == p)
+                .min_by(|a, b| count_penalty(&a.1, col_read).total_cmp(&count_penalty(&b.1, col_read))));
+            if let Some((_, own)) = own {
                 col_match_log.push(format!(
                     "  Col[{}] x={:.2}: badge-flagged column — EE.log own-item override → \"{}\"\n    OCR: {:?}",
-                    col_idx, cx, own.1, col_preview));
-                items.push(own.0.clone());
+                    col_idx, cx, own, col_preview));
+                items.push(own.clone());
                 positions.push(*cx);
                 continue;
             }
@@ -1163,20 +1085,20 @@ pub fn match_reward_items(
         // ── Text-based scoring ───────────────────────────────────────────────
         let mut best_score = 0.0f32;
         let mut best_word_count = 0usize;
-        let mut best_unique: Option<String> = None;
+        let mut best_card: Option<String> = None;
         let mut top3: Vec<(f32, String)> = Vec::new(); // for logging
-        for (unique_name, display_name) in catalog {
-            if display_name.len() < 5 { continue; }
-            let s = score_item(display_name, &words);
-            let wc = normalise(display_name).split_whitespace().count();
+        for (_, card) in catalog {
+            if card.len() < 5 { continue; }
+            let s = score_card(card, &words, col_read);
+            let wc = normalise(split_count(card).1).split_whitespace().count();
             if s > best_score || (s >= best_score - 1e-6 && wc > best_word_count) {
                 best_score = s;
                 best_word_count = wc;
-                best_unique = Some(unique_name.clone());
+                best_card = Some(card.clone());
             }
             // Collect top-3 for logging (keep sorted, max 3)
             if s > 0.0 {
-                top3.push((s, display_name.clone()));
+                top3.push((s, card.clone()));
                 top3.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 top3.truncate(3);
             }
@@ -1231,23 +1153,24 @@ pub fn match_reward_items(
             if let Some(comp) = component_filter {
                 let comp_norm = normalise(comp);
                 let mut icon_best_score = 0.0f32;
-                let mut icon_best_unique: Option<String> = None;
+                let mut icon_best_card: Option<String> = None;
                 let mut icon_top3: Vec<(f32, String)> = Vec::new();
-                for (unique_name, display_name) in catalog {
-                    if display_name.len() < 5 { continue; }
-                    let dn = normalise(display_name);
+                for (_, card) in catalog {
+                    if card.len() < 5 { continue; }
+                    let dn = normalise(card);
                     if !dn.contains(comp_norm.as_str()) { continue; }
                     let name_matched = name_words.iter()
                         .filter(|nw| dn.contains(nw.as_str()))
                         .count();
-                    let s = if name_words.is_empty() { 0.5 }
-                            else { name_matched as f32 / name_words.len() as f32 };
+                    let s = (if name_words.is_empty() { 0.5 }
+                            else { name_matched as f32 / name_words.len() as f32 })
+                        - count_penalty(card, col_read);
                     if s > icon_best_score {
                         icon_best_score = s;
-                        icon_best_unique = Some(unique_name.clone());
+                        icon_best_card = Some(card.clone());
                     }
                     if s > 0.0 {
-                        icon_top3.push((s, display_name.clone()));
+                        icon_top3.push((s, card.clone()));
                         icon_top3.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                         icon_top3.truncate(3);
                     }
@@ -1259,9 +1182,9 @@ pub fn match_reward_items(
                 if icon_best_score >= 0.4 {
                     icon_log += &format!("\n    Icon accepted: {:.2} → \"{}\"",
                         icon_best_score,
-                        icon_best_unique.as_ref().and_then(|u| catalog.iter().find(|(k,_)| k==u)).map(|(_,n)| n.as_str()).unwrap_or("?"));
+                        icon_best_card.as_deref().unwrap_or("?"));
                     best_score = icon_best_score;
-                    best_unique = icon_best_unique;
+                    best_card = icon_best_card;
                     icon_accepted = true;
                 } else {
                     icon_log += "\n    Icon rejected (score < 0.40)";
@@ -1270,10 +1193,7 @@ pub fn match_reward_items(
         }
 
         // ── Log this column ──────────────────────────────────────────────────
-        let best_display = best_unique.as_ref()
-            .and_then(|u| catalog.iter().find(|(k, _)| k == u))
-            .map(|(_, n)| n.as_str())
-            .unwrap_or("—");
+        let best_display = best_card.as_deref().unwrap_or("—");
         let col_preview: Vec<&str> = col_texts.iter().map(|s| s.trim()).collect();
         let words_str: String = {
             let mut ws: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
@@ -1288,9 +1208,8 @@ pub fn match_reward_items(
         // A passing score can come from a read of only one or two words, which
         // cannot tell "Wisp Prime Neuroptics" from "Wisp Prime Chassis". Unless
         // the icon confirmed the card, trust it only when every word was read.
-        let full_word_match = best_unique.as_ref()
-            .and_then(|u| catalog.iter().find(|(k, _)| k == u))
-            .is_some_and(|(_, dn)| every_word_seen(dn, &words));
+        let full_word_match = best_card.as_ref()
+            .is_some_and(|card| every_word_seen(split_count(card).1, &words));
 
         // A near-tie in the raw text score is only a red flag when the winner
         // itself isn't a full word match — two genuinely different candidates
@@ -1301,10 +1220,13 @@ pub fn match_reward_items(
         // Blueprint") is already resolved correctly by the word-count
         // tiebreak above and must not be re-flagged here.
         //
-        // Require 0.67 for per-column. Items where only "prime"+"blueprint" match
-        // score exactly 0.667 (still rejected). A specific word matched via suffix
-        // or Levenshtein + one generic word scores ≥0.69 and is now accepted,
-        // preventing the fallback which can cross-contaminate words from other columns.
+        // Require 0.67 per column. Two OCR words that are both generic ("prime",
+        // "blueprint") already score about 0.93 against every "X Prime
+        // Blueprint", so the threshold does not reject them; the tie rule
+        // below does, because all those names score the same. One extra
+        // garbled word drops the score to about 0.63, which the threshold
+        // rejects. A rejected column falls back to raw text instead of
+        // borrowing words from other columns.
         if best_score < 0.67 || (!icon_accepted && text_tied && !full_word_match) {
             // Unknown item (WFCD not yet updated or OCR garbled).
             // Emit raw OCR text with a "?:" prefix so the overlay can still show something.
@@ -1325,7 +1247,7 @@ pub fn match_reward_items(
             }
             continue;
         }
-        let unique = match best_unique { Some(u) => u, None => continue };
+        let card = match best_card { Some(c) => c, None => continue };
 
         if !icon_accepted && !full_word_match {
             any_low_confidence = true;
@@ -1362,10 +1284,8 @@ pub fn match_reward_items(
         // silently discarding it. This is exactly how "Atlas Prime Chassis
         // Blueprint" got lost merging into a forced "Braton Prime Blueprint"
         // bucket before this redesign (real debug log, Voltar test 3).
-        let chosen_words: std::collections::HashSet<String> = catalog.iter()
-            .find(|(k, _)| k == &unique)
-            .map(|(_, dn)| normalise(dn).split_whitespace().map(|s| s.to_string()).collect())
-            .unwrap_or_default();
+        let chosen_words: std::collections::HashSet<String> =
+            normalise(split_count(&card).1).split_whitespace().map(|s| s.to_string()).collect();
         let leftover_words: std::collections::HashSet<String> = words.iter()
             .filter(|w| !chosen_words.contains(w.as_str()))
             .cloned()
@@ -1373,26 +1293,24 @@ pub fn match_reward_items(
         let mut split_item: Option<String> = None;
         if !badge_nearby && leftover_words.len() >= 2 && items.len() + 1 < squad_cap {
             let mut split_best_score = 0.0f32;
-            let mut split_best_unique: Option<String> = None;
-            for (u2, dn2) in catalog {
-                if dn2.len() < 5 || *u2 == unique { continue; }
-                let s2 = score_item(dn2, &leftover_words);
+            let mut split_best_card: Option<String> = None;
+            for (_, card2) in catalog {
+                if card2.len() < 5 || *card2 == card { continue; }
+                let s2 = score_card(card2, &leftover_words, None);
                 if s2 > split_best_score {
                     split_best_score = s2;
-                    split_best_unique = Some(u2.clone());
+                    split_best_card = Some(card2.clone());
                 }
             }
             if split_best_score >= 0.55 {
-                if let Some(u2) = split_best_unique {
-                    let split_name = catalog.iter().find(|(k, _)| k == &u2)
-                        .map(|(_, n)| n.as_str()).unwrap_or("?");
+                if let Some(card2) = split_best_card {
                     col_match_log.push(format!(
                         "  Col[{}] split: leftover {{{}}} → \"{}\" ({:.2}) — recovered as separate card",
                         col_idx,
                         { let mut lw: Vec<&str> = leftover_words.iter().map(|s| s.as_str()).collect(); lw.sort(); lw.join(", ") },
-                        split_name, split_best_score
+                        card2, split_best_score
                     ));
-                    split_item = Some(u2);
+                    split_item = Some(card2);
                 }
             }
         }
@@ -1401,10 +1319,10 @@ pub fn match_reward_items(
         // Two players cracking the same relic legitimately show the same reward twice.
         // The `seen` set is only used in section 3b (full-frame fallback) where we
         // don't have column separation.
-        items.push(unique);
+        items.push(card);
         positions.push(*cx);
-        if let Some(u2) = split_item {
-            items.push(u2);
+        if let Some(card2) = split_item {
+            items.push(card2);
             positions.push(*cx);
         }
         let _ = col_idx;
@@ -1439,12 +1357,12 @@ pub fn match_reward_items(
         // lines (y < 0.10) AND lines below the rarity bars (y >= ocr_y_max).
         // Without the bar cutoff, player names just below the bars (e.g. "HAR180::")
         // leak into the word set and produce false item matches like "Harrow Prime Blueprint".
-        let all_words = build_word_set(
-            &ocr_lines.iter()
-                .filter(|(_, _, y)| *y >= 0.10 && *y < ocr_y_max)
-                .map(|(t, _, _)| t.clone())
-                .collect::<Vec<_>>()
-        );
+        let fill_lines: Vec<String> = ocr_lines.iter()
+            .filter(|(_, _, y)| *y >= 0.10 && *y < ocr_y_max)
+            .map(|(t, _, _)| t.clone())
+            .collect();
+        let all_words = build_word_set(&fill_lines);
+        let fill_read = read_count(&fill_lines);
 
         // Words that appear in almost every reward and carry no item-specific
         // information. Excluded when finding which OCR line "anchors" each item
@@ -1458,13 +1376,13 @@ pub fn match_reward_items(
         //          "Venato Prime Handle"         → key word "venato" → OCR line 6
         // Sorting by these indices gives the correct left→right overlay order
         // without requiring accurate X positions from OCR bounding rects.
-        let mut candidates: Vec<(usize, f32, usize, String)> = Vec::new(); // (line_idx, score, name_len, unique)
-        for (unique_name, display_name) in catalog {
-            if display_name.len() < 5 { continue; }
-            let s = score_item(display_name, &all_words);
+        let mut candidates: Vec<(usize, f32, usize, String)> = Vec::new(); // (line_idx, score, name_len, card)
+        for (_, card) in catalog {
+            if card.len() < 5 { continue; }
+            let s = score_card(card, &all_words, fill_read);
             if s < 0.80 { continue; }
 
-            let norm_dn = normalise(display_name);
+            let norm_dn = normalise(split_count(card).1);
             let key_words: Vec<&str> = norm_dn.split_whitespace()
                 .filter(|w| w.len() >= 4 && !GENERIC.contains(w))
                 .collect();
@@ -1482,7 +1400,7 @@ pub fn match_reward_items(
                     .unwrap_or(999) // not found in OCR → last priority
             };
 
-            candidates.push((first_line, s, display_name.len(), unique_name.clone()));
+            candidates.push((first_line, s, card.len(), card.clone()));
         }
         // Primary: OCR line order (left → right). Secondary: score. Tertiary: name length.
         candidates.sort_by(|a, b|
@@ -1497,24 +1415,20 @@ pub fn match_reward_items(
         // We only re-allow it in the fill if it genuinely appeared multiple times.
         let mut seen_bases: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut per_col_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for un in &items {
-            *per_col_counts.entry(un.clone()).or_insert(0) += 1;
-            if let Some((_, dn)) = catalog.iter().find(|(u, _)| u == un) {
-                let norm = normalise(dn);
+        for card in &items {
+            *per_col_counts.entry(card.clone()).or_insert(0) += 1;
+            if !card.starts_with("?:") {
+                let norm = normalise(split_count(card).1);
                 let ws: Vec<&str> = norm.split_whitespace().collect();
                 if ws.len() >= 2 { seen_bases.insert(ws[..ws.len()-1].join(" ")); }
             }
         }
 
-        for (_, _, _, unique) in candidates {
+        for (_, _, _, card) in candidates {
             if items.len() >= fill_limit { break; }
-            let dn = match catalog.iter().find(|(u, _)| *u == unique) {
-                Some((_, n)) => n.clone(),
-                None => continue,
-            };
-            let dk = normalise(&dn);
-            let current_count = items.iter().filter(|u| *u == &unique).count();
-            let col_count = per_col_counts.get(&unique).copied().unwrap_or(0);
+            let dk = normalise(split_count(&card).1);
+            let current_count = items.iter().filter(|c| *c == &card).count();
+            let col_count = per_col_counts.get(&card).copied().unwrap_or(0);
             let is_exact_duplicate = current_count > 0;
             let ws: Vec<&str> = dk.split_whitespace().collect();
 
@@ -1532,7 +1446,7 @@ pub fn match_reward_items(
                     seen_bases.insert(base);
                 }
             }
-            items.push(unique);
+            items.push(card);
         }
 
         // Assign positions using the estimated card count for even spacing.
@@ -1548,9 +1462,6 @@ pub fn match_reward_items(
 
     // ── Diagnostic string ─────────────────────────────────────────────────────
     let col_mode = "clustered (x/y proximity)";
-    let ff_items: Vec<&str> = items.iter().map(|s| {
-        catalog.iter().find(|(u,_)| u == s).map(|(_,n)| n.as_str()).unwrap_or(s.as_str())
-    }).collect();
     // is_complete = true means "found all cards expected for this squad size".
     // lib.rs uses this to decide when to stop retrying OCR.
     // Only confirmed catalog matches count toward completion — "?:" unknowns are
@@ -1571,8 +1482,8 @@ pub fn match_reward_items(
         Some(n) => format!("{} cards (outer-slot bar present, diagnostic only)", n),
         None    => "no confident slot (diagnostic only)".into(),
     };
-    let ee_hint_str = match hint_squad_size {
-        Some(n) => format!("{} players (from EE.log)", n),
+    let ee_hint_str = match hint {
+        Some(hint) => hint.describe(),
         None    => "(not available — VoidProjections sequence not seen yet)".into(),
     };
     let debug = format!(
@@ -1599,7 +1510,7 @@ pub fn match_reward_items(
         raw_ocr_log,
         col_mode, columns.len(),
         col_match_log.join("\n"),
-        ff_items,
+        items,
     );
 
     (is_complete, any_low_confidence, items, positions, debug)
@@ -1623,75 +1534,89 @@ mod corpus_tests {
     /// entry, and fixing a bug without deleting its entry is also a failure.
     const KNOWN_MISSES: &[(&str, &str)] = &[];
 
+    /// Loads a full-window screenshot as the live capture hands it to the
+    /// pipeline: BGRA for the top 80% of the game window. Bar detection reads
+    /// absolute proportions, so a full-height frame would not exercise the real
+    /// geometry. Returns the pixels, width, capture height and window height.
+    fn reward_capture(path: &std::path::Path) -> (Vec<u8>, u32, u32, u32) {
+        let image = match tauri::image::Image::from_path(path) {
+            Ok(i) => i,
+            Err(e) => panic!("corpus image {} does not decode: {e}", path.display()),
+        };
+        let (width, full_h) = (image.width(), image.height());
+        let mut bgra = image.rgba().to_vec();
+        for px in bgra.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
+        bgra.truncate((width * cap_h * 4) as usize);
+        (bgra, width, cap_h, full_h)
+    }
+
     /// End-to-end reward extraction against the labelled corpus.
     ///
     /// The corpus is not vendored: it is megabytes of real reward screens that
     /// already live in the sibling `wfinfo-ng` checkout, so the test skips when
-    /// it is missing rather than failing. `WFINFO_TEST_IMAGES` overrides the
-    /// location. Expect roughly one OCR pass per image — this is the slow test.
+    /// it is missing unless `FRAMEFORGE_REQUIRE_CORPUS=1`. `WFINFO_TEST_IMAGES`
+    /// overrides the location. Expect roughly one OCR pass per image — this is
+    /// the slow test.
     #[test]
     fn reward_extraction_matches_the_labelled_corpus() {
-        let dir = std::path::PathBuf::from(
-            std::env::var("WFINFO_TEST_IMAGES").unwrap_or_else(|_| {
-                format!("{}/../../wfinfo-ng/test-images", env!("CARGO_MANIFEST_DIR"))
-            }),
-        );
-        let manifest = match std::fs::read_to_string(dir.join("manifest.json")) {
-            Ok(m) => m,
-            Err(_) => {
-                eprintln!(
-                    "skipping: no reward corpus at {} (set WFINFO_TEST_IMAGES)",
-                    dir.display()
-                );
-                return;
-            }
+        let Some(dir) = crate::test_corpus::find(
+            "WFINFO_TEST_IMAGES",
+            "wfinfo-ng/test-images",
+            "manifest.json",
+        ) else {
+            return;
         };
+        let manifest = std::fs::read_to_string(dir.join("manifest.json"))
+            .expect("corpus manifest is readable");
         let manifest: serde_json::Value =
             serde_json::from_str(&manifest).expect("corpus manifest is JSON we generated");
         let images = manifest["images"]
             .as_object()
             .expect("corpus manifest always has an images object");
 
-        // Nothing in the pipeline reads a unique name — it is only the key it
-        // looks the display name back up by — so each name doubles as its key.
-        let catalog: Vec<(String, String)> =
+        // The pipeline names a card by its text, so each name doubles as its
+        // key, except the two Forma cards, which share one unique name.
+        let catalog = reward_cards(
             include_str!("../../tests/fixtures/relic_rewards.txt")
                 .lines()
                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .map(|n| (n.to_string(), n.to_string()))
-                .collect();
+                .map(|n| {
+                    let unique = if n.ends_with("Forma Blueprint") { "/Lotus/Types/Recipes/Components/FormaBlueprint" } else { n };
+                    (unique.to_string(), n.to_string())
+                }),
+        );
 
-        // The corpus labels a 2× Forma card "Forma Blueprint" while the catalog
-        // carries a distinct "2X Forma Blueprint" entry that the pipeline
-        // correctly prefers. Fold the two together instead of recording a miss
-        // for an answer that is more precise than the label.
-        let fold = |n: &str| n.trim_start_matches("2X ").to_string();
+        // The corpus labels a 2× Forma card "Forma Blueprint" while the pipeline
+        // reads its "2 X " prefix. Fold the two together instead of recording a
+        // miss for an answer that is more precise than the label.
+        let fold = |n: &str| n.trim_start_matches("2 X ").to_string();
 
+        let scratch = tempfile::tempdir().expect("system temp dir is writable");
         let mut misses: Vec<(String, String)> = Vec::new();
+        let mut bar_misses: Vec<String> = Vec::new();
         for (file, spec) in images {
-            let image = match tauri::image::Image::from_path(dir.join(file)) {
-                Ok(i) => i,
-                Err(e) => panic!("corpus image {file} does not decode: {e}"),
-            };
-            let (width, full_h) = (image.width(), image.height());
-
-            // Match what the live capture hands the pipeline: BGRA for the top
-            // 80% of the game window. Bar detection reads absolute proportions,
-            // so a full-height frame would not exercise the real geometry.
-            let mut bgra = image.rgba().to_vec();
-            for px in bgra.as_chunks_mut::<4>().0 {
-                px.swap(0, 2);
-            }
-            let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
-            bgra.truncate((width * cap_h * 4) as usize);
+            let (bgra, width, cap_h, full_h) = reward_capture(&dir.join(file));
 
             // The squad size is what the live path gets from EE.log; the corpus
             // has no player names to filter out.
             let hint_squad = spec["reward_count"].as_u64().map(|n| n as usize);
+
+            // Every corpus screen shows one card per reward.
+            let (bars, bar_diag) = find_rarity_bars(&bgra, width, cap_h);
+            let bar_count = bars.map(|(centers, _)| centers.len());
+            let probed = probe_card_count(&bgra, width, cap_h);
+            if bar_count != hint_squad || probed != hint_squad {
+                bar_misses.push(format!(
+                    "{file}: {hint_squad:?} cards, probe says {probed:?}, bars: {bar_diag}"
+                ));
+            }
             let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &bgra, pix_w: width, pix_h: cap_h, game_h: full_h,
-                catalog: &catalog, capture_info: file, hint_squad_size: hint_squad, player_names: &[],
-                own_item: None,
+                catalog: &catalog, capture_info: file, hint_squad_size: hint_squad.map(crate::log_watcher::SquadHint::handshake), player_names: &[],
+                own_item: None, debug_dir: scratch.path(),
             });
 
             let mut got: Vec<String> = items.iter().map(|n| fold(n)).collect();
@@ -1725,6 +1650,34 @@ mod corpus_tests {
             "corpus results moved; see the per-image detail above. \
              Known misses and their causes: {KNOWN_MISSES:?}"
         );
+        assert!(bar_misses.is_empty(), "rarity bars miscount cards:\n{}", bar_misses.join("\n"));
+    }
+
+    /// A two-card 4K reward screen at UI scale 100. Text below the cards and
+    /// scenery either side share the bar rows, and the gap between the two
+    /// bars is about as narrow as a diamond.
+    #[test]
+    fn rarity_bars_are_found_at_4k_ui_scale_100() {
+        let frame = "20261004T213801Z/frames/585000057.png";
+        let Some(dir) =
+            crate::test_corpus::find("FRAMEFORGE_CORPUS", "FrameForge-workspace/corpus", frame)
+        else {
+            return;
+        };
+        let (bgra, width, cap_h, _) = reward_capture(&dir.join(frame));
+
+        let (bars, diag) = find_rarity_bars(&bgra, width, cap_h);
+        let (centers, bar_y) = bars.unwrap_or_else(|| panic!("no bars: {diag}"));
+        // Card centres measured on the frame.
+        assert_eq!(centers.len(), 2, "{diag}");
+        assert_eq!(probe_card_count(&bgra, width, cap_h), Some(2));
+        for (got, want) in centers.iter().zip([0.435, 0.56]) {
+            assert!((got - want).abs() < 0.02, "{diag}");
+        }
+        // The bar's coloured band is rows 951 to 960 of the 1728-row capture. The
+        // card frame's bottom edge at 0.533 is a bright line of its own and
+        // must not be taken for the bar.
+        assert!((bar_y - 0.553).abs() < 0.005, "{diag}");
     }
 }
 
@@ -1734,6 +1687,91 @@ mod tests {
 
     fn ocr_words(words: &[&str]) -> std::collections::HashSet<String> {
         words.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn generic_words_alone_pass_the_threshold_but_tie_across_names() {
+        let words = ocr_words(&["prime", "blueprint"]);
+        let saryn = score_item("Saryn Prime Blueprint", &words);
+        let rhino = score_item("Rhino Prime Blueprint", &words);
+        assert!((saryn - 0.927).abs() < 0.001, "{saryn}");
+        assert_eq!(saryn, rhino);
+    }
+
+    #[test]
+    fn a_garbled_third_word_drops_generic_words_below_the_threshold() {
+        let words = ocr_words(&["prime", "blueprint", "xqzvk"]);
+        let s = score_item("Saryn Prime Blueprint", &words);
+        assert!((s - 0.627).abs() < 0.001, "{s}");
+    }
+
+    #[test]
+    fn one_specific_word_and_one_generic_word_score_like_two_generic_words() {
+        let words = ocr_words(&["saryn", "blueprint"]);
+        let s = score_item("Saryn Prime Blueprint", &words);
+        assert!((s - 0.927).abs() < 0.001, "{s}");
+    }
+
+    #[test]
+    fn an_empty_read_saves_the_frame_to_the_debug_dir() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let (w, h) = (64, 32);
+        let black = vec![0u8; (w * h * 4) as usize];
+        let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
+            pixels: &black, pix_w: w, pix_h: h, game_h: h,
+            catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
+            own_item: None, debug_dir: dir.path(),
+        });
+        let bmp = dir.path().join("frameforge_capture_debug.bmp");
+        assert!(items.is_empty());
+        assert!(bmp.is_file(), "no bitmap in {}", dir.path().display());
+        assert!(diag.contains(&format!("Saved: {}", bmp.display())), "{diag}");
+    }
+
+    #[test]
+    fn each_forma_card_resolves_to_its_own_entry() {
+        let forma = "/Lotus/Types/Recipes/Components/FormaBlueprint";
+        let catalog = reward_cards([
+            (forma, "Forma Blueprint"), (forma, "2X Forma Blueprint"),
+            ("/Lotus/LexBarrel", "Lex Prime Barrel"), ("/Lotus/LavosBp", "Lavos Prime Blueprint"),
+        ].map(|(u, n)| (u.to_string(), n.to_string())));
+        for (read, want) in [
+            ("Forma Blueprint", "Forma Blueprint"),
+            ("2 X Forma Blueprint", "2 X Forma Blueprint"),
+            ("17 Crafted 2 X Forma Blueprint", "2 X Forma Blueprint"),
+        ] {
+            let ocr_lines = vec![(read.to_string(), 0.50, 0.52)];
+            let (_, _, items, _, diag) = match_reward_items(MatchParams {
+                pixels: &[], pix_w: 0, pix_h: 0, raw_full: read, ocr_lines: &ocr_lines,
+                catalog: &catalog, capture_info: "replay", hint_squad_size: Some(crate::log_watcher::SquadHint::handshake(1)), player_names: &[],
+                own_item: None,
+            });
+            assert_eq!(items, vec![want.to_string()], "read {read:?}\n{diag}");
+        }
+    }
+
+    #[test]
+    fn a_black_frame_is_reported_dark_without_being_read() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let (w, h) = (64, 32);
+        let read = |grey: u8| {
+            let frame = vec![grey; (w * h * 4) as usize];
+            let before = TESSERACT_RUNS.with(|n| n.get());
+            let (_, _, _, _, diag) = extract_reward_items_twophase(crate::OcrParams {
+                pixels: &frame, pix_w: w, pix_h: h, game_h: h,
+                catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
+                own_item: None, debug_dir: dir.path(),
+            });
+            (TESSERACT_RUNS.with(|n| n.get()) - before, diag)
+        };
+
+        let (runs, diag) = read(0);
+        assert_eq!(runs, 0, "{diag}");
+        assert!(diag.contains("dark-frame"), "{diag}");
+
+        // Reward screens average 30–40, so a frame this dim may still hold text.
+        let (runs, diag) = read(20);
+        assert!(runs > 0, "{diag}");
     }
 
     #[test]
@@ -1823,9 +1861,8 @@ mod tests {
 
         // The three real rewards, plus the sibling and look-alike families that
         // share their component words — enough for the full-frame fill to prefer a
-        // fabricated fourth (as the live catalog did). Each name doubles as its own
-        // key, matching the live catalog shape.
-        let catalog: Vec<(String, String)> = [
+        // fabricated fourth (as the live catalog did).
+        let catalog = reward_cards([
             "Lex Prime Barrel", "Lex Prime Blueprint", "Lex Prime Receiver",
             "Lavos Prime Blueprint", "Lavos Prime Chassis Blueprint",
             "Lavos Prime Neuroptics Blueprint", "Lavos Prime Systems Blueprint",
@@ -1835,9 +1872,7 @@ mod tests {
             "Atlas Prime Chassis Blueprint", "Acceltra Prime Barrel",
             "Afuris Prime Barrel", "Boltor Prime Barrel",
         ]
-        .iter()
-        .map(|n| (n.to_string(), n.to_string()))
-        .collect();
+        .map(|n| (n.to_string(), n.to_string())));
 
         let player_names: Vec<String> = [
             "Vireo_", "q-lox", "grimlo1994", "Duo-vertex",
@@ -1858,15 +1893,12 @@ mod tests {
             own_item: None,
         });
 
-        // The catalog carries a distinct "2X Forma Blueprint"; either spelling is
-        // the same real card.
-        let fold = |n: &str| n.trim_start_matches("2X ").to_string();
-        let mut got: Vec<String> = items.iter().map(|n| fold(n)).collect();
+        let mut got = items.clone();
         got.sort();
         assert_eq!(
             got,
             vec![
-                "Forma Blueprint".to_string(),
+                "2 X Forma Blueprint".to_string(),
                 "Lavos Prime Chassis Blueprint".to_string(),
                 "Lex Prime Barrel".to_string(),
             ],
@@ -1928,7 +1960,7 @@ mod tests {
 
         let (_complete, _skip, items, _positions, diag) = match_reward_items(MatchParams {
             pixels: &pixels, pix_w: 8, pix_h: 8, raw_full: &raw_full, ocr_lines: &ocr_lines,
-            catalog: &catalog, capture_info: "replay", hint_squad_size: Some(4), player_names: &player_names,
+            catalog: &catalog, capture_info: "replay", hint_squad_size: Some(crate::log_watcher::SquadHint::handshake(4)), player_names: &player_names,
             own_item: None,
         });
 

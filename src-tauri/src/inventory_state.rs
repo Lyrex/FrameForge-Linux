@@ -73,8 +73,8 @@ pub(crate) struct CachedItem {
     /// Present only for mods and arcanes. Sum of values equals `amount`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mod_ranks: Option<HashMap<String, i64>>,
-    /// Forma on the last copy the scan listed. The Foundry reads this one.
-    // TODO: derive from `owned_forma` so several copies never disagree.
+    /// Holds the Forma on the last copy listed. Only a cache written before
+    /// `owned_forma` existed carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) forma_count: Option<u32>,
     /// True when this warframe has been fed to the Helminth (subsumed).
@@ -139,6 +139,10 @@ pub(crate) struct InventoryStateCache {
     /// Owned Kubrows/Kavats, resolved for the Companions tab.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "skip_unreadable_companions")]
     pub(crate) companions: Vec<crate::companions::ResolvedCompanion>,
+    /// Unix seconds of the last accepted live blob. Absent in caches written
+    /// before it was recorded; only `persist_complete_inventory` sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_scanned_at: Option<i64>,
 }
 
 /// A companion written in an older shape (v4.8.1 stored traits as plain
@@ -165,6 +169,16 @@ impl InventoryStateCache {
     pub(crate) fn owned_forma(&self) -> HashMap<String, Vec<u32>> {
         self.items.iter().filter(|(_, item)| !item.owned_forma.is_empty())
             .map(|(path, item)| (path.clone(), item.owned_forma.clone())).collect()
+    }
+
+    /// The Foundry shows the most Forma on any owned copy.
+    pub(crate) fn forma_counts(&self) -> HashMap<String, u32> {
+        self.items.iter()
+            .filter_map(|(path, item)| {
+                let forma = if item.owned_forma.is_empty() { item.forma_count } else { item.owned_forma.iter().copied().max() };
+                forma.filter(|&n| n > 0).map(|n| (path.clone(), n))
+            })
+            .collect()
     }
 
     pub(crate) fn unique_quantities(&self) -> HashMap<String, i64> {
@@ -299,7 +313,6 @@ pub(crate) fn build_inventory_from_blob(
         item.owned_levels.push(level);
         item.owned_forma.push(entry.polarized);
         item.archon_shards = entry.archon_shards.clone();
-        if entry.polarized > 0 { item.forma_count = Some(entry.polarized); }
         if !entry.modular_parts.is_empty() {
             item.modular_parts = entry.modular_parts.iter()
                 .map(|p| ModularPart {
@@ -396,9 +409,10 @@ pub(crate) fn build_inventory_from_blob(
 
     InventoryStateCache {
         items,
-        mastery_rank: if blob.mastery_level > 0 { Some(blob.mastery_level) } else { None },
+        mastery_rank: Some(blob.mastery_level),
         rivens: blob.rivens.clone(),
         companions,
+        last_scanned_at: None,
     }
 }
 
@@ -442,7 +456,8 @@ pub(crate) fn persist_complete_inventory(
         warn!("blob rejected at commit: 0 unique items vs {} previously — incomplete blob", previous_unique.len());
         return false;
     }
-    if let Ok(json) = serde_json::to_string(cache) {
+    let stamped = InventoryStateCache { last_scanned_at: Some(chrono::Utc::now().timestamp()), ..cache.clone() };
+    if let Ok(json) = serde_json::to_string(&stamped) {
         let _ = atomic_write(path, json.as_bytes());
     }
     true
@@ -506,6 +521,12 @@ mod inventory_quantity_tests {
     const COSMETIC: &str = "/Lotus/Powersuits/Operator/VahdCuirass";
 
     const KUVA: &str = "/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Karak/KuvaKarak";
+
+    #[test]
+    fn a_blob_at_mastery_rank_zero_stores_zero_and_only_the_default_cache_is_unknown() {
+        assert_eq!(cache(&memory_scanner::BlobInventory::default()).mastery_rank, Some(0));
+        assert_eq!(InventoryStateCache::default().mastery_rank, None);
+    }
 
     /// v4.8.1 wrote companion traits as plain strings and color swatches
     /// without a `path`.
@@ -628,6 +649,20 @@ mod inventory_quantity_tests {
         assert_eq!(owned.items[KUVA].owned_levels, [0, 30]);
         assert_eq!(owned.items[KUVA].owned_forma, [5, 2]);
         assert_eq!(owned.owned_forma(), [(KUVA.to_string(), vec![5, 2])].into());
+    }
+
+    #[test]
+    fn foundry_forma_is_the_most_forma_on_any_copy() {
+        let copy = |polarized| memory_scanner::BlobUniqueEntry { polarized, ..unique(KUVA, "LongGuns", &[]) };
+        for order in [[5, 2], [2, 5]] {
+            let mut blob = memory_scanner::BlobInventory::default();
+            blob.unique_items.extend(order.map(copy));
+            assert_eq!(cache(&blob).forma_counts(), [(KUVA.to_string(), 5)].into(), "{order:?}");
+        }
+        let legacy: InventoryStateCache = serde_json::from_str(&format!(
+            r#"{{"items":{{"{KUVA}":{{"unique_name":"{KUVA}","amount":1,"forma_count":3}}}}}}"#
+        )).expect("legacy cache loads");
+        assert_eq!(legacy.forma_counts(), [(KUVA.to_string(), 3)].into());
     }
 
     #[test]
@@ -830,6 +865,26 @@ mod inventory_quantity_tests {
         let previous = [("credits".into(), 1), (AMP.into(), 1)].into();
         let current = [("credits".into(), 1), (ZAW.into(), 1)].into();
         assert!(changes(&previous, &current).is_empty());
+    }
+
+    #[test]
+    fn scan_time_is_set_by_accepted_blob_and_kept_by_later_edits() {
+        let (_dir, path) = crate::cache::test_scratch("inventory-scan-time");
+        let blob = modular_blob();
+        assert_eq!(cache(&blob).last_scanned_at, None);
+        assert!(persist_complete_inventory(&blob, &HashMap::new(), &cache(&blob), &path));
+        let scanned = load_inventory_state_cache(&path).last_scanned_at.expect("stamped by the blob apply");
+
+        persist_inventory_state_cache(&path, |c| c.mastery_rank = Some(7)).expect("persisted");
+        let after = load_inventory_state_cache(&path);
+        assert_eq!(after.mastery_rank, Some(7));
+        assert_eq!(after.last_scanned_at, Some(scanned));
+    }
+
+    #[test]
+    fn cache_written_before_scan_time_loads_without_one() {
+        let cache: InventoryStateCache = serde_json::from_str(r#"{"items":{},"mastery_rank":3}"#).expect("loads");
+        assert_eq!(cache.last_scanned_at, None);
     }
 
     #[test]

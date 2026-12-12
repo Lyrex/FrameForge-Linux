@@ -122,6 +122,7 @@ const BLOCKER_BUCKET: Partial<Record<Blocker["kind"], { label: string; tone: str
   mastery_rank_below: { label: "Blocked by MR", tone: "danger" },
   mastery_rank_unknown: { label: "Blocked by MR", tone: "danger" },
   credits_short: { label: "Blocked by Credits", tone: "danger" },
+  forma_short: { label: "Blocked by Forma", tone: "danger" },
   credit_cost_unknown: { label: "Blocked by Credits", tone: "danger" },
   credits_unknown: { label: "Blocked by Credits", tone: "danger" },
   standing_unknown: { label: "Blocked by Standing", tone: "danger" },
@@ -130,9 +131,12 @@ const BLOCKER_BUCKET: Partial<Record<Blocker["kind"], { label: string; tone: str
   missing_gate: { label: "Blocked by StarChart", tone: "danger" },
   junction_tasks_unknown: { label: "Blocked by StarChart", tone: "danger" },
   node_unlock_unknown: { label: "Blocked by StarChart", tone: "danger" },
+  steel_path_locked: { label: "Blocked by StarChart", tone: "danger" },
   baro_away: { label: "Blocked by Baro", tone: "danger" },
   baro_not_stocking: { label: "Blocked by Baro", tone: "danger" },
   baro_visit_unknown: { label: "Blocked by Baro", tone: "danger" },
+  no_invasion_offering: { label: "Blocked by Invasions", tone: "danger" },
+  invasion_unknown: { label: "Blocked by Invasions", tone: "danger" },
 };
 
 /** A single status pill replacing the old access pill + mastery-state pill: one bucket per opportunity. */
@@ -251,7 +255,7 @@ export function actionText(o: Opportunity, until: (ms: number) => string = ms =>
       return first ? `Buy ${first.blueprint ? "blueprint " : ""}from ${first.syndicate}` : "Buy";
     }
     case "trade": return "Buy from players";
-    case "acquire": return o.route?.kind === "baro" ? baroText(o.baro, until) : o.route ? routeText(o.route) : SOURCE_UNKNOWN;
+    case "acquire": return o.route?.kind === "baro" ? baroText(o.baro, until) : o.route?.kind === "invasion" ? (o.invasion ? `Invasion reward: ${o.invasion}` : "Invasion reward") : o.route ? routeText(o.route) : SOURCE_UNKNOWN;
     case "complete": return "Complete node";
     case "unlock": return "Unlock junction";
   }
@@ -399,6 +403,6 @@ export function acquisitionLines(o: Opportunity, uniqueName: string, now: number
 /** A category the overview no longer lists counts as none, so a stale saved control does not filter everything out. */
 export function activeFilters(overview: MasteryOverview, controls: MasteryControls, search: string): { category: string | null; isFiltered: boolean } {
   const category = overview.categories.some(c => c.category === controls.category) ? controls.category : null;
-  const isFiltered = search !== "" || (!controls.easy && (category != null || controls.progress !== "all" || controls.availability !== "all"));
+  const isFiltered = search !== "" || (!controls.easy && (category != null || controls.progress !== "all" || controls.availability !== "all" || controls.sort !== DEFAULT_CONTROLS.sort || controls.hideRelics !== DEFAULT_CONTROLS.hideRelics));
   return { category, isFiltered };
 }
