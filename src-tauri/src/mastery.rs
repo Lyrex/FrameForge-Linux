@@ -498,7 +498,7 @@ fn with_observed<R>(state: &AppState, f: impl FnOnce(MasteryOverview, Option<&Ob
             .filter(|i| i.category == "Relics")
             .map(|i| (i.unique_name.clone(), i.name.clone()))
             .collect();
-        (build_mastery_overview(&items, &state.corrections, record, &excluded), skills, affiliations, relic_names, market_items(&items), catalogue_index(&items))
+        (build_mastery_overview(&items, &state.corrections, record, &excluded), skills, affiliations, relic_names, market_items(&items, &state.corrections), catalogue_index(&items))
     };
     let Some(inventory) = planning_inventory(load_inventory_state_cache(&state.inventory_state_cache_path)) else {
         return f(overview, None);
@@ -549,24 +549,12 @@ fn planning_inventory(inventory: InventoryStateCache) -> Option<InventoryStateCa
 }
 
 /// Prime parts carry a ducat value; the catalogue's `tradable` flag covers
-/// whole items players sell, such as Baro and syndicate weapons.
-///
-/// WFCD marks some genuinely non-tradeable items `tradable: true`. Without
-/// this exclusion they pass the filter below and show up as a spurious
-/// "not listed" purchase/component — e.g. "Orokin Ducats x1000" on the
-/// Paracesis recipe (Ducats are a currency, never a listable item), or
-/// "Ignis Wraith: not listed" in the With Platinum tab (bound reward
-/// weapon — untradeable even as a blueprint, confirmed on the wiki; the
-/// other Wraith/Vandal clantech weapons are genuinely tradeable, so this
-/// is a per-item fix, not a category exclusion).
-const NON_TRADEABLE_OVERRIDE: &[&str] = &[
-    "/Lotus/Types/Items/MiscItems/PrimeBucks",            // Orokin Ducats
-    "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith", // Ignis Wraith
-];
-
-fn market_items(items: &[WfcdItem]) -> HashSet<String> {
+/// whole items players sell, such as Baro and syndicate weapons. WFCD marks
+/// some untradeable items `tradable: true`, and the corrections table holds
+/// those back.
+fn market_items(items: &[WfcdItem], corrections: &HashMap<String, CorrectionEntry>) -> HashSet<String> {
     items.iter()
-        .filter(|i| !NON_TRADEABLE_OVERRIDE.contains(&i.unique_name.as_str()))
+        .filter(|i| corrections.get(&i.unique_name).and_then(|c| c.tradeable_wfm) != Some(false))
         .filter(|i| i.ducats.is_some() || i.tradable == Some(true))
         .map(|i| i.unique_name.clone())
         .collect()
@@ -1569,6 +1557,16 @@ mod tests {
         (path.into(), CorrectionEntry {
             path: path.into(), name: name.map(Into::into), category: Some(category.into()), ..Default::default()
         })
+    }
+
+    #[test]
+    fn bundled_corrections_keep_ducats_and_ignis_wraith_off_the_market() {
+        const DUCATS: &str = "/Lotus/Types/Items/MiscItems/PrimeBucks";
+        const IGNIS_WRAITH: &str = "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith";
+        let tradable = |name, path| WfcdItem { tradable: Some(true), ..item(name, path, "Rifle", "LongGuns", "Primary", Some(true)) };
+        let items = [tradable("Orokin Ducats", DUCATS), tradable("Ignis Wraith", IGNIS_WRAITH), tradable("Braton", BRATON)];
+        let corrections = crate::app_state::load_corrections(std::path::Path::new(""));
+        assert_eq!(market_items(&items, &corrections), HashSet::from([BRATON.to_string()]));
     }
 
     fn catalog() -> Vec<WfcdItem> {

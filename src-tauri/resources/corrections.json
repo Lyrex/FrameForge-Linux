@@ -1,5 +1,13 @@
 [
     {
+        "path": "/Lotus/Types/Items/MiscItems/PrimeBucks",
+        "tradeable_wfm": false
+    },
+    {
+        "path": "/Lotus/Weapons/ClanTech/Chemical/FlameThrowerWraith",
+        "tradeable_wfm": false
+    },
+    {
         "path": "/Lotus/Types/Recipes/Components/VorBoltRemoverFakeItem",
         "name": "Ascaris Negator",
         "category": "Blueprints",
