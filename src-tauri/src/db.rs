@@ -656,6 +656,12 @@ impl ArbitrationRecorder {
         ended
     }
 
+    /// Lets the caller skip the shared database lock on the many reads that
+    /// end no run.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Writes what `parse` found, and returns how many rows that added. A run
     /// stays queued until its insert succeeds, so a database that is busy or
     /// full delays runs rather than dropping them.
@@ -1208,6 +1214,16 @@ mod arbitration_storage_tests {
             watch(&conn, DEFENSE, chunk_len);
             assert_eq!(stored(&conn), whole, "chunk length {chunk_len}");
         }
+    }
+
+    #[test]
+    fn only_an_ended_unstored_run_is_pending() {
+        let mut recorder = ArbitrationRecorder::default();
+        assert!(!recorder.has_pending());
+        recorder.parse(DEFENSE.to_string());
+        assert!(recorder.has_pending());
+        recorder.store(&db("has-pending")).expect("runs store");
+        assert!(!recorder.has_pending());
     }
 
     #[test]

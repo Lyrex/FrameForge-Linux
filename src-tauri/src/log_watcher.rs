@@ -216,6 +216,9 @@ pub(crate) fn record_arbitration_runs(
         }
     }
 
+    if !recorder.has_pending() {
+        return;
+    }
     let stored = {
         let conn = match state.conn.lock() {
             Ok(conn) => conn,
