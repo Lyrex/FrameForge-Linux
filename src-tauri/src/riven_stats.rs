@@ -125,9 +125,9 @@ pub static RIVEN_STATS: &[(&str, StatDef)] = &[
     // Every weapon.
     ("WeaponCritChanceMod",          def("Critical Chance",     Percent, [c(0.0111),  c(0.02),    c(0.016666), c(0.016666), c(0.01)],     Fixed("Critical Chance"))),
     ("WeaponCritDamageMod",          def("Critical Damage",     Percent, [c(0.0089),  c(0.01),    c(0.01),     c(0.013333), c(0.01)],     Fixed("Critical Damage"))),
-    ("WeaponArmorPiercingDamageMod", def("Puncture",            Percent, [c(0.01),    c(0.0133),  c(0.01333),  c(0.01333),  c(0.01333)],  Fixed("Puncture"))),
-    ("WeaponImpactDamageMod",        def("Impact",              Percent, [c(0.01),    c(0.0133),  c(0.013333), c(0.013333), c(0.013333)], Fixed("Impact"))),
-    ("WeaponSlashDamageMod",         def("Slash",               Percent, [c(0.01),    c(0.0133),  c(0.013333), c(0.013333), c(0.013333)], Fixed("Slash"))),
+    ("WeaponArmorPiercingDamageMod", def("Puncture",            Percent, [c(0.02),    c(0.02),    c(0.02),     c(0.02),     c(0.02)],     Fixed("Puncture"))),
+    ("WeaponImpactDamageMod",        def("Impact",              Percent, [c(0.02),    c(0.02),    c(0.02),     c(0.02),     c(0.02)],     Fixed("Impact"))),
+    ("WeaponSlashDamageMod",         def("Slash",               Percent, [c(0.02),    c(0.02),    c(0.02),     c(0.02),     c(0.02)],     Fixed("Slash"))),
     ("WeaponElectricityDamageMod",   def("Electricity",         Percent, [c(0.0133),  c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Fixed("Electricity"))),
     ("WeaponFireDamageMod",          def("Heat",                Percent, [c(0.0133),  c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Fixed("Heat"))),
     ("WeaponFreezeDamageMod",        def("Cold",                Percent, [c(0.0133),  c(0.01),    c(0.01),     c(0.01),     c(0.01)],     Fixed("Cold"))),
