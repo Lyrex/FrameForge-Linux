@@ -400,7 +400,7 @@ pub(crate) fn build_inventory_from_blob(
 
     InventoryStateCache {
         items,
-        mastery_rank: if blob.mastery_level > 0 { Some(blob.mastery_level) } else { None },
+        mastery_rank: Some(blob.mastery_level),
         rivens: blob.rivens.clone(),
         companions,
         last_scanned_at: None,
@@ -515,6 +515,12 @@ mod inventory_quantity_tests {
 
     /// v4.8.1 wrote companion traits as plain strings and color swatches
     /// without a `path`.
+    #[test]
+    fn a_blob_at_mastery_rank_zero_stores_zero_and_only_the_default_cache_is_unknown() {
+        assert_eq!(cache(&memory_scanner::BlobInventory::default()).mastery_rank, Some(0));
+        assert_eq!(InventoryStateCache::default().mastery_rank, None);
+    }
+
     #[test]
     fn cache_with_old_companion_shape_keeps_its_items() {
         let cache: InventoryStateCache = serde_json::from_str(

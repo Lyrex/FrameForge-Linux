@@ -556,6 +556,13 @@ pub fn use_bundled_tessdata(resource_dir: &std::path::Path) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Counts Tesseract runs per thread, so a test running in parallel with others can
+    /// tell whether its own frame was read.
+    pub static TESSERACT_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Run Tesseract over one 8-bit sample per pixel.
 #[tracing::instrument(level = "debug", skip_all)]
 fn recognize_samples(
@@ -565,6 +572,9 @@ fn recognize_samples(
     layout: OcrLayout,
 ) -> Result<OcrResult, String> {
     use tesseract::{PageSegMode, Tesseract};
+
+    #[cfg(test)]
+    TESSERACT_RUNS.with(|n| n.set(n.get() + 1));
 
     let mut engine = Tesseract::new(BUNDLED_TESSDATA.get().map(String::as_str), Some("eng"))
         .map_err(|e| format!("Cannot initialise Tesseract (is eng.traineddata installed?): {e}"))?;
@@ -577,6 +587,9 @@ fn recognize_samples(
     let mut engine = engine
         .set_frame(samples, img_w as i32, img_h as i32, 1, img_w as i32)
         .map_err(|e| format!("Tesseract rejected the captured frame: {e}"))?
+        // Without a source resolution Tesseract estimates one on every call and
+        // prints the estimate to stderr.
+        .set_source_resolution(300)
         .recognize()
         .map_err(|e| format!("Tesseract recognition failed: {e}"))?;
     let tsv = engine
