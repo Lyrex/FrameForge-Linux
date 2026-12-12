@@ -29,6 +29,7 @@ pub(crate) async fn factory_reset(app: tauri::AppHandle, state: State<'_, AppSta
     }
     // Delete user state that isn't the DB.
     let _ = std::fs::remove_file(data_dir.join("auction_ids.json"));
+    let _ = std::fs::remove_file(data_dir.join(crate::mastery_progress::PLAN_FILE));
     // Wipe the entire cache tree — everything in it refetches on next launch.
     let _ = std::fs::remove_dir_all(cache_dir);
 
