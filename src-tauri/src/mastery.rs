@@ -2201,6 +2201,9 @@ mod tests {
         assert_eq!(summary(sourced(&locked.opportunities)), [("Kuva Karak", Action::Acquire, Some(4_000), Access::Blocked), ("Sweeper", Action::Buy, Some(3_000), Access::Blocked)]);
         assert_eq!(locked.opportunities[1].blockers, [Blocker::MasteryRankBelow { required: 2 }, Blocker::StandingUnknown]);
         assert!(locked.opportunities.iter().all(|o| o.blockers.contains(&Blocker::MasteryRankBelow { required: 2 })), "the lock holds whatever the route");
+        let at_zero = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(),
+            &observed_gear(&owned, &levels, &[], &recipes, &offers, Some(0)));
+        assert_eq!(at_zero.opportunities[1].blockers, [Blocker::MasteryRankBelow { required: 2 }, Blocker::StandingUnknown]);
         let unranked = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(),
             &observed_gear(&owned, &levels, &[], &recipes, &offers, None));
         assert_eq!(summary(sourced(&unranked.opportunities)), [("Kuva Karak", Action::Acquire, Some(4_000), Access::Unknown), ("Sweeper", Action::Buy, Some(3_000), Access::Unknown)]);
