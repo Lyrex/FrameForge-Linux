@@ -901,7 +901,7 @@ pub struct MatchParams<'a> {
     /// reported by its text, which also tells the two Forma cards apart.
     pub catalog: &'a [(String, String)],
     pub capture_info: &'a str,
-    pub hint_squad_size: Option<usize>,
+    pub hint_squad_size: Option<crate::log_watcher::SquadHint>,
     pub player_names: &'a [String],
     /// EE.log's "gets reward /Lotus/..." path for the local player, when the
     /// VoidProjections handshake has resolved it for this session. A certain,
@@ -990,7 +990,8 @@ pub fn extract_reward_items_twophase(
 pub fn match_reward_items(
     params: MatchParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let MatchParams { pixels, pix_w, pix_h, raw_full, ocr_lines, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
+    let MatchParams { pixels, pix_w, pix_h, raw_full, ocr_lines, catalog, capture_info, hint_squad_size: hint, player_names, own_item } = params;
+    let hint_squad_size = hint.map(|hint| hint.size);
 
     // Rarity bars and the outer-slot probe are diagnostic-only — logged in the
     // debug output below, but never used to decide card count or column
@@ -1566,8 +1567,8 @@ pub fn match_reward_items(
         Some(n) => format!("{} cards (outer-slot bar present, diagnostic only)", n),
         None    => "no confident slot (diagnostic only)".into(),
     };
-    let ee_hint_str = match hint_squad_size {
-        Some(n) => format!("{} players (from EE.log)", n),
+    let ee_hint_str = match hint {
+        Some(hint) => hint.describe(),
         None    => "(not available — VoidProjections sequence not seen yet)".into(),
     };
     let debug = format!(
@@ -1683,7 +1684,7 @@ mod corpus_tests {
             let hint_squad = spec["reward_count"].as_u64().map(|n| n as usize);
             let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &bgra, pix_w: width, pix_h: cap_h, game_h: full_h,
-                catalog: &catalog, capture_info: file, hint_squad_size: hint_squad, player_names: &[],
+                catalog: &catalog, capture_info: file, hint_squad_size: hint_squad.map(crate::log_watcher::SquadHint::handshake), player_names: &[],
                 own_item: None, debug_dir: scratch.path(),
             });
 
@@ -1760,7 +1761,7 @@ mod tests {
             let ocr_lines = vec![(read.to_string(), 0.50, 0.52)];
             let (_, _, items, _, diag) = match_reward_items(MatchParams {
                 pixels: &[], pix_w: 0, pix_h: 0, raw_full: read, ocr_lines: &ocr_lines,
-                catalog: &catalog, capture_info: "replay", hint_squad_size: Some(1), player_names: &[],
+                catalog: &catalog, capture_info: "replay", hint_squad_size: Some(crate::log_watcher::SquadHint::handshake(1)), player_names: &[],
                 own_item: None,
             });
             assert_eq!(items, vec![want.to_string()], "read {read:?}\n{diag}");
@@ -1977,7 +1978,7 @@ mod tests {
 
         let (_complete, _skip, items, _positions, diag) = match_reward_items(MatchParams {
             pixels: &pixels, pix_w: 8, pix_h: 8, raw_full: &raw_full, ocr_lines: &ocr_lines,
-            catalog: &catalog, capture_info: "replay", hint_squad_size: Some(4), player_names: &player_names,
+            catalog: &catalog, capture_info: "replay", hint_squad_size: Some(crate::log_watcher::SquadHint::handshake(4)), player_names: &player_names,
             own_item: None,
         });
 

@@ -18,11 +18,6 @@ export interface OverlayWindowBounds extends Record<string, unknown> {
   h: number;
 }
 
-export interface InventoryRewardPayload extends Record<string, unknown> {
-  path: string;
-  qty: number;
-}
-
 export interface OcrRivenScreenResult {
   weapon: string;
   positives: string[];
