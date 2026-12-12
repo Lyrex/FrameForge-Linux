@@ -285,8 +285,9 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     .any(|path| path.contains("T5VoidProjection"));
 
                 // active_since.is_none() guards against duplicate triggers: multiple
-                // matching lines (e.g. "Client has reward info" + "relic rewards
-                // initialized" 250 ms later) can arrive in consecutive reads while the
+                // matching lines (e.g. "OpenVoidProjectionRewardScreenRMI", then
+                // "GetVoidProjectionReward" a few seconds later, then the completed
+                // sequence) can arrive in consecutive reads while the
                 // same reward screen is still open. A second OCR task would emit
                 // different card positions and make the overlay stutter.
                 let trigger_allowed = !has_dismiss

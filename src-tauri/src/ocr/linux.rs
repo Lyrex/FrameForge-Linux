@@ -44,12 +44,11 @@ fn crop_bgra(
 
 /// Which page-segmentation mode a rectangle wants from Tesseract.
 ///
-/// The hint is derived from the rectangle rather than passed in, because passing
-/// it in means adding an argument to a signature upstream owns, at every call
-/// site in `lib.rs`. Full width means the caller handed us a whole game frame —
+/// The hint is derived from the rectangle rather than passed in, so the shared
+/// OCR entry signature stays as upstream defines it. Full width means the caller handed us a whole game frame —
 /// the only case that wants sparse mode. Every cropped region is a panel.
 ///
-/// ponytail: heuristic stands in for an explicit parameter. It holds while
+/// shortcut: heuristic stands in for an explicit parameter. It holds while
 /// "full width" and "whole frame" mean the same thing. A future caller that
 /// crops vertically but keeps the full width would read as `Scattered` and get
 /// nothing back; if that case appears, thread the layout through a Linux-only

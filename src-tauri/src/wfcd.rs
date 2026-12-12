@@ -1953,9 +1953,8 @@ fn fetch_from_wfcd(
     // Build blueprint_names: blueprint_path → (display_name, ducats)
     // Lets the frontend create virtual catalog entries for component blueprints that
     // are tracked by the API but may be absent from the WFCD catalog.
-    // IMPORTANT: use the post-Pass3 items list — display_names was built before Pass 3
-    // renamed warframe components, so deriving names from it would produce
-    // "Xaku Prime Chassis Blueprint Blueprint" style duplicates.
+    // Names come from the post-Pass3 items, which already carry the renamed
+    // warframe components; the "Blueprint" guards below avoid doubled suffixes.
     let items_by_unique: HashMap<&str, &WfcdItem> = items.iter()
         .map(|i| (i.unique_name.as_str(), i))
         .collect();
@@ -1976,14 +1975,7 @@ fn fetch_from_wfcd(
                 };
                 return Some((bp_unique.clone(), (name, result_item.ducats)));
             }
-            // Last resort: display_names (older content not in items), guard "Blueprint Blueprint"
-            let display = display_names.get(result_type)?;
-            let name = if display.ends_with(" Blueprint") {
-                display.clone()
-            } else {
-                format!("{} Blueprint", display)
-            };
-            Some((bp_unique.clone(), (name, None)))
+            None
         })
         .collect();
 
