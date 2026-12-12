@@ -15,6 +15,7 @@ import { acquisitionLines, actionText, alsoNeedsText, chanceText, sourceLines, s
 import type { Opportunity, Requirement } from "../types/mastery";
 import type { RecipeComponent } from "../types/items";
 import { MST_MR, pillClass, MST_PILL_KIND, MST_OPP_BLOCKERS, MST_OPP_ACTION, OPP_SOURCE, OPP_ACQUISITION, OPP_STATE, OPP_MODAL_OVERLAY, OPP_MODAL, OPP_MODAL_HEADER, OPP_MODAL_TITLE, OPP_MODAL_BODY, recipeRowClass, RECIPE_CHEVRON, RECIPE_CHEVRON_LEAF, RECIPE_NAME, RECIPE_COUNTS } from "./masteryStyles";
+import { pressable } from "../shared/pressable";
 
 type RecipeNode = Pick<RecipeComponent, "unique_name" | "name" | "components">;
 
@@ -40,7 +41,7 @@ function Line({ node, rows, opportunity, now, depth, blueprint = false }: LinePr
   const counts = row && availableText(row);
   return (
     <div style={{ marginLeft: depth * 16 }}>
-      <div className={recipeRowClass(expandable)} onClick={() => expandable && setOpen(o => !o)}>
+      <div className={recipeRowClass(expandable)} {...(expandable && { ...pressable, "aria-expanded": open })} onClick={() => expandable && setOpen(o => !o)}>
         {expandable
           ? <span className={RECIPE_CHEVRON}>{open ? "▾" : "▸"}</span>
           : <span className={RECIPE_CHEVRON_LEAF}>·</span>}
@@ -90,7 +91,7 @@ export function OpportunityModal({ opportunity: o, notes = [], now, clockFormat,
   const lineProps = { rows, opportunity: o, now, depth: 0 };
   const status = statusPill(o);
   return (
-    <dialog className={OPP_MODAL_OVERLAY} {...modal}>
+    <dialog className={OPP_MODAL_OVERLAY} aria-label={o.name} {...modal}>
       <div className={OPP_MODAL} onClick={e => e.stopPropagation()}>
         <div className={OPP_MODAL_HEADER}>
           <ItemImg imageName={o.image_name ?? undefined} category={o.category} size={36} />

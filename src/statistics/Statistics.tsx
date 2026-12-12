@@ -19,10 +19,10 @@ export default function Statistics({ clockFormat }: Props) {
   return (
     <div className={STATISTICS_CLASS}>
       <div className={SUB_TABS_CLASS}>
-        <button className={`${SUB_TAB_CLASS} ${tab === "trade" ? SUB_TAB_ACTIVE_CLASS : SUB_TAB_IDLE_CLASS}`} onClick={() => setTab("trade")}>
+        <button aria-pressed={tab === "trade"} className={`${SUB_TAB_CLASS} ${tab === "trade" ? SUB_TAB_ACTIVE_CLASS : SUB_TAB_IDLE_CLASS}`} onClick={() => setTab("trade")}>
           Trade Report
         </button>
-        <button className={`${SUB_TAB_CLASS} ${tab === "item" ? SUB_TAB_ACTIVE_CLASS : SUB_TAB_IDLE_CLASS}`} onClick={() => setTab("item")}>
+        <button aria-pressed={tab === "item"} className={`${SUB_TAB_CLASS} ${tab === "item" ? SUB_TAB_ACTIVE_CLASS : SUB_TAB_IDLE_CLASS}`} onClick={() => setTab("item")}>
           Item Report
         </button>
       </div>

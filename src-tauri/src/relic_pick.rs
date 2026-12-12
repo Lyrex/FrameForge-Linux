@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tracing::{debug, info, warn};
 use tauri::{Emitter, Manager, State};
 use crate::app_state::AppState;
 use std::sync::atomic::Ordering;
 use crate::{db, events, log_parser, overlay_linux};
+use crate::wfcd::{RecipeComponent, RelicReward, WfcdItem};
 
 
 // ── Overlay windows ───────────────────────────────────────────────────────────
@@ -183,25 +184,31 @@ fn relic_drop_rate(rarity: &str, refinement: &str) -> f64 {
 
 pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> serde_json::Value {
     let state = app.state::<AppState>();
-    // era_prefix matches wfcd_items display names (e.g. "Lith A1 Intact" starts with "Lith ")
-    let era_prefix = match era {
-        "LITH" => "Lith ",
-        "MESO" => "Meso ",
-        "NEO"  => "Neo ",
-        "AXI"  => "Axi ",
-        "ALL"  => "",
-        _      => return serde_json::json!({ "era": era, "relics": [] }),
-    };
+    if !matches!(era, "LITH" | "MESO" | "NEO" | "AXI" | "ALL") {
+        return serde_json::json!({ "era": era, "relics": [] });
+    }
 
     let quantities    = state.current_quantities.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // relic_rewards is now keyed by display name ("Lith A1 Intact") after the wfcd.rs fix.
     let relic_rewards = state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let wfcd_items    = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let plat_prices   = state.relics_run_prices.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let recipes       = std::sync::Arc::clone(&state.recipes.lock().unwrap_or_else(|e| e.into_inner()));
 
     info!("relic-pick payload: quantities={} relic_rewards={} wfcd_items={} plat_prices={}",
           quantities.len(), relic_rewards.len(), wfcd_items.len(), plat_prices.len());
+    relic_pick_payload(era, &quantities, &relic_rewards, &wfcd_items, &plat_prices, &recipes)
+}
 
+/// Lists the owned relics of every era. The overlay opens on the `era` tab
+/// and filters this list on the client.
+fn relic_pick_payload(
+    era: &str,
+    quantities: &HashMap<String, i64>,
+    relic_rewards: &HashMap<String, Vec<RelicReward>>,
+    wfcd_items: &[WfcdItem],
+    plat_prices: &HashMap<String, u32>,
+    recipes: &HashMap<String, Vec<RecipeComponent>>,
+) -> serde_json::Value {
     let ducat_map: HashMap<String, u32> = wfcd_items.iter()
         .filter_map(|item| item.ducats.map(|d| (item.name.to_lowercase(), d)))
         .collect();
@@ -218,9 +225,8 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
 
     // Build reverse of recipes: component display name (lower) → parent display names.
     // Used to detect "owned" when the part was consumed crafting the parent (e.g. built Daikyu Prime).
-    let recipes_lock = state.recipes.lock().unwrap_or_else(|e| e.into_inner());
     let mut comp_to_parents: HashMap<String, Vec<String>> = HashMap::new();
-    for (parent_name, components) in recipes_lock.iter() {
+    for (parent_name, components) in recipes {
         for comp in components {
             comp_to_parents
                 .entry(comp.name.to_lowercase())
@@ -228,7 +234,6 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
                 .push(parent_name.clone());
         }
     }
-    drop(recipes_lock);
 
     // Returns true if the item itself OR any parent item (built result) is in inventory.
     let is_owned = |item_name: &str| -> bool {
@@ -255,23 +260,33 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
     ];
 
     // Iterate wfcd_items for the relic catalog.
-    // unique_name ("/Lotus/Upgrades/Relics/...") matches current_quantities keys from the blob.
-    let mut relics: Vec<RelicPickRelic> = wfcd_items.iter()
+    // unique_name ("/Lotus/Types/Game/Projections/...") matches current_quantities keys from the blob.
+    // Relics that share a name ("Lith G12" is both SevagothPrimeD and SevagothPrimeE)
+    // make one entry, with their stock summed and their drops pooled.
+    let mut owned: Vec<(&str, i64, Vec<&str>)> = Vec::new();
+    for item in wfcd_items.iter()
         .filter(|item| item.category == "Relics")
-        .filter(|item| era_prefix.is_empty() || item.name.starts_with(era_prefix))
-        .filter_map(|item| {
-            let count = *quantities.get(&item.unique_name).unwrap_or(&0);
-            if count <= 0 { return None; }
-
+    {
+        let count = *quantities.get(&item.unique_name).unwrap_or(&0);
+        if count <= 0 { continue; }
+        match owned.iter_mut().find(|(name, ..)| *name == item.name) {
+            Some((_, total, paths)) => { *total += count; paths.push(&item.unique_name); }
+            None => owned.push((&item.name, count, vec![&item.unique_name])),
+        }
+    }
+    let mut relics: Vec<RelicPickRelic> = owned.into_iter()
+        .filter_map(|(name, count, paths)| {
             let (suffix_cap, refinement) = REFINEMENTS.iter()
-                .find(|(cap, _)| item.name.ends_with(cap))?;
+                .find(|(cap, _)| name.ends_with(cap))?;
             let refinement = refinement.to_string();
-            let base_name  = item.name[..item.name.len() - suffix_cap.len() - 1].to_string();
+            let base_name  = name[..name.len() - suffix_cap.len() - 1].to_string();
 
-            // Rewards keyed by display name in relic_rewards (after wfcd.rs fix).
-            let reward_list: Vec<RelicPickReward> = relic_rewards
-                .get(&item.name)
-                .map(|rewards| rewards.iter().map(|r| {
+            let mut seen: HashSet<String> = HashSet::new();
+            let reward_list: Vec<RelicPickReward> = paths.iter()
+                .filter_map(|path| relic_rewards.get(*path))
+                .flatten()
+                .filter(|r| seen.insert(r.name.to_lowercase()))
+                .map(|r| {
                     let key       = r.name.to_lowercase();
                     let drop_rate = relic_drop_rate(&r.rarity, &refinement);
                     let ducats    = ducat_map.get(&key).copied().unwrap_or(0);
@@ -279,8 +294,8 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
                     let vaulted   = vaulted_map.get(&key).copied().unwrap_or(false);
                     let owned     = is_owned(&r.name);
                     RelicPickReward { name: r.name.clone(), rarity: r.rarity.clone(), drop_rate, ducats, plat, vaulted, owned }
-                }).collect())
-                .unwrap_or_default();
+                })
+                .collect();
 
             let unowned_score: f64 = reward_list.iter()
                 .filter(|r| !r.owned)
@@ -294,7 +309,7 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
                 .sum();
 
             Some(RelicPickRelic {
-                name: item.name.clone(), base_name, refinement, count,
+                name: name.to_string(), base_name, refinement, count,
                 unowned_score, ducat_score, plat_score, rewards: reward_list,
             })
         })
@@ -380,4 +395,46 @@ pub(crate) fn move_overlay_offscreen(app: tauri::AppHandle) -> Result<(), String
 #[tauri::command]
 pub(crate) fn get_pending_relic_rewards(state: State<'_, AppState>) -> Option<serde_json::Value> {
     state.pending_relic_rewards.lock().ok()?.take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relics_sharing_a_name_pool_their_drops() {
+        const D: &str = "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothPrimeDBronze";
+        const E: &str = "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothPrimeEBronze";
+        let relic = |path: &str| WfcdItem { name: "Lith G12 Intact".into(), unique_name: path.into(), category: "Relics".into(), ..Default::default() };
+        let reward = |name: &str, rarity: &str| RelicReward { unique_name: String::new(), name: name.into(), rarity: rarity.into(), image_name: None, chance: None };
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            (D.to_string(), vec![reward("Gauss Prime Systems Blueprint", "Gold"), reward("Forma Blueprint", "Bronze")]),
+            (E.to_string(), vec![reward("Zylok Prime Barrel", "Silver"), reward("Forma Blueprint", "Bronze")]),
+        ].into();
+        let stock: HashMap<String, i64> = [(D.to_string(), 1), (E.to_string(), 2)].into();
+
+        let payload = relic_pick_payload("LITH", &stock, &tables, &[relic(D), relic(E)], &HashMap::new(), &HashMap::new());
+
+        let relics = payload["relics"].as_array().expect("relic list");
+        assert_eq!(relics.len(), 1);
+        assert_eq!((relics[0]["name"].as_str(), relics[0]["count"].as_i64()), (Some("Lith G12 Intact"), Some(3)));
+        let rewards: Vec<(&str, f64)> = relics[0]["rewards"].as_array().expect("rewards").iter()
+            .map(|r| (r["name"].as_str().expect("name"), r["drop_rate"].as_f64().expect("rate"))).collect();
+        assert_eq!(rewards, [("Gauss Prime Systems Blueprint", 0.02), ("Forma Blueprint", 0.2533), ("Zylok Prime Barrel", 0.11)]);
+    }
+
+    #[test]
+    fn a_detected_era_still_lists_every_era() {
+        let relic = |name: &str, path: &str| WfcdItem { name: name.into(), unique_name: path.into(), category: "Relics".into(), ..Default::default() };
+        let items = [relic("Lith A1 Intact", "/lith"), relic("Meso B2 Intact", "/meso")];
+        let stock: HashMap<String, i64> = [("/lith".to_string(), 1), ("/meso".to_string(), 1)].into();
+
+        let payload = relic_pick_payload("LITH", &stock, &HashMap::new(), &items, &HashMap::new(), &HashMap::new());
+
+        assert_eq!(payload["era"], "LITH");
+        let mut names: Vec<&str> = payload["relics"].as_array().expect("relic list").iter()
+            .map(|r| r["name"].as_str().expect("name")).collect();
+        names.sort();
+        assert_eq!(names, ["Lith A1 Intact", "Meso B2 Intact"]);
+    }
 }

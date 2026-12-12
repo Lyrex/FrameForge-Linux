@@ -60,9 +60,6 @@ pub trait RegionSource {
     fn next_region(&mut self) -> Option<(usize, &[u8])>;
 
     /// The region containing `addr`, or `None` when nothing is mapped there.
-    /// On Windows, free address space is reported as a region with
-    /// `is_committed: false`; callers must check `is_committed` rather than
-    /// reading `Some` as "readable".
     fn region_at(&self, _addr: usize) -> Option<MemoryRegionInfo> {
         // Default: query one region from the handle.
         // Overridden by ProcessRegions which owns the handle.
@@ -164,10 +161,6 @@ impl ProcessRegions {
             if self.expired() { return None; }
             let region = self.regions.as_mut()?.next()?;
 
-            if !region.is_committed || !region.is_readable {
-                self.stats.regions_skipped.set(self.stats.regions_skipped.get() + 1);
-                continue;
-            }
             if let Some(ref f) = self.filter {
                 if !f(&region) {
                     self.stats.regions_skipped.set(self.stats.regions_skipped.get() + 1);
@@ -320,9 +313,6 @@ mod tests {
             Box::new(std::iter::once(MemoryRegionInfo {
                 base_address: 0x1000,
                 region_size: 3,
-                is_committed: true,
-                is_readable: true,
-                is_writable: true,
                 is_executable: false,
                 backing: RegionBacking::Anonymous,
             }))

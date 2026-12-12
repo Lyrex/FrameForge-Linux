@@ -4,6 +4,14 @@ FrameForge is licensed under the GPLv3 (see `LICENSE`). The components
 below were reimplemented from or derived from other projects and carry their
 original notices.
 
+Every Linux package also ships a generated `THIRD_PARTY_NOTICES.txt` in
+`/usr/lib/FrameForge/` (inside the AppImage, `usr/lib/FrameForge/`). It
+repeats this file and adds the licences of the Rust crates the binary is
+built from and of the bundled Tesseract English model. In the AppImage it also
+lists every bundled shared library with the copyright file and source package
+of the distribution package it came from. The release workflow generates it
+with `scripts/make-notices.sh` and `scripts/fix-appimage.sh --notices`.
+
 ## WFHelper: arbitration run parser and vitus model
 
 `src-tauri/src/arbitration.rs` reimplements the EE.log marker set, run

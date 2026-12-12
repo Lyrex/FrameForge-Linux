@@ -2,26 +2,6 @@ import type { MasteryCategory, MasterySource } from "../types/mastery";
 
 const GROUP_ORDER = ["Railjack", "Drifter", "Standard", "Zaw", "Kitgun", "Amp", "Prime", "Kuva", "Tenet", "Coda", "Wraith", "Vandal", "Prisma", "MK1"];
 
-export function masteryGroup(source: MasterySource): string {
-  // The game's own field naming is the only system marker a track row carries.
-  if (source.category === "Intrinsics") return source.unique_name.startsWith("LPS_DRIFT_") ? "Drifter" : "Railjack";
-  if (source.node) return source.node.planet;
-  const path = source.unique_name;
-  if (path.includes("/Ostron/Melee/")) return "Zaw";
-  if (path.includes("/SolarisUnited/") || path.includes("/InfKitGun/")) return "Kitgun";
-  if (path.includes("/OperatorAmplifiers/")) return "Amp";
-  const name = source.name;
-  if (/^mk1-/i.test(name)) return "MK1";
-  if (name.startsWith("Kuva ")) return "Kuva";
-  if (name.startsWith("Tenet ")) return "Tenet";
-  if (name.startsWith("Coda ")) return "Coda";
-  if (name.includes("Prime")) return "Prime";
-  if (name.includes("Wraith")) return "Wraith";
-  if (name.includes("Vandal")) return "Vandal";
-  if (name.includes("Prisma")) return "Prisma";
-  return "Standard";
-}
-
 export interface SourceGroup {
   group: string;
   sources: MasterySource[];
@@ -30,7 +10,7 @@ export interface SourceGroup {
 export function groupSources(sources: MasterySource[]): SourceGroup[] {
   const byGroup = new Map<string, MasterySource[]>();
   for (const source of sources) {
-    const group = masteryGroup(source);
+    const { group } = source;
     const list = byGroup.get(group) ?? [];
     list.push(source);
     byGroup.set(group, list);
@@ -56,7 +36,7 @@ export function matchesSearch(source: MasterySource, query: string): boolean {
   const q = query.toLowerCase();
   // A group matches by prefix, since a substring match for "an" would list
   // every Standard weapon while someone types "Ankyros".
-  return source.name.toLowerCase().includes(q) || masteryGroup(source).toLowerCase().startsWith(q);
+  return source.name.toLowerCase().includes(q) || source.group.toLowerCase().startsWith(q);
 }
 
 export interface Section {
@@ -80,4 +60,22 @@ export function sectionCategories(categories: MasteryCategory[], keep: (source: 
       return { key: `${category.category}/${group}`, header, sources };
     });
   });
+}
+
+/** Star Chart and Intrinsics come from built-in tables, so only equipment shows the catalogue has loaded. */
+export function catalogueLoading(categories: MasteryCategory[]): boolean {
+  return categories.every(c => c.category === "Star Chart" || c.category === "Intrinsics");
+}
+
+export const EXCLUDED_NOTE = "Not counted toward progress; see Settings › Mastery";
+export const REMAINING_UNKNOWN = "Remaining mastery unknown: no scan yet";
+export const mrRequired = (req: number | null) => req != null && req > 0 ? `Mastery Rank ${req} required` : null;
+
+/** What a row's badges say on hover, which keyboard and screen reader users get as its description. */
+export function rowNotes(source: MasterySource): string[] {
+  return [
+    source.excluded ? EXCLUDED_NOTE : null,
+    mrRequired(source.mastery_req),
+    source.remaining_mastery == null ? REMAINING_UNKNOWN : null,
+  ].filter(note => note != null);
 }

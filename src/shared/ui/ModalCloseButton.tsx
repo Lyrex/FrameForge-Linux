@@ -5,7 +5,7 @@ const CLOSE_BASE =
 
 export function ModalCloseButton({ className = "", children, ...rest }: ComponentPropsWithRef<"button"> & { children?: ReactNode }) {
   return (
-    <button className={`${CLOSE_BASE}${className ? ` ${className}` : ""}`} {...rest}>
+    <button aria-label="Close" className={`${CLOSE_BASE}${className ? ` ${className}` : ""}`} {...rest}>
       {children}
     </button>
   );

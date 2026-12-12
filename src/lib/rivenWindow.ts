@@ -48,9 +48,9 @@ export async function resizeRivenForScale() {
 export function rivenWinHide(reason = "rivenWinHide", log = true) {
   const win = _rivenWin;
   if (!win) { return; }
-  if (log) invoke("ocr_riven_log_error", { error: `[HIDE] ${reason}` }).catch(() => {});
+  if (log) invoke("ocr_riven_log_error", { error: `[HIDE] ${reason}` }).catch(() => {}); // A lost diagnostics line changes nothing for the user.
   _rivenWin = null;
-  win.close().catch(() => {});
+  win.close().catch(() => {}); // The window may already be closed, and the reference is dropped either way.
 }
 
 /** Position offsets from Settings → Overlays; the main window mirrors them to localStorage. */

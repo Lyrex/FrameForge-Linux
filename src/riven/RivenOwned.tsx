@@ -140,7 +140,7 @@ export default function RivenOwned({ onOpenInAnalyzer, onSell, canSell }: {
   return (
     <div className={RIV_TAB}>
       <FilterBar className="border-b-0! p-0!">
-        <FoundrySearch className="w-45!" placeholder="Search weapon…"
+        <FoundrySearch aria-label="Search weapon" className="w-45!" placeholder="Search weapon…"
           value={search} onChange={e => setSearch(e.target.value)} />
         {categories.map(c => (
           <FilterChip key={c} active={cats.includes(c)}

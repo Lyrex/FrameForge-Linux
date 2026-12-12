@@ -97,6 +97,29 @@ pub(crate) fn intrinsic_system(unique_name: &str) -> Option<&'static IntrinsicSy
     INTRINSIC_SYSTEMS.iter().find(|s| s.points == unique_name)
 }
 
+/// The Collection's variant group within a category. A star chart row's
+/// group is its planet, which the caller takes from the node.
+pub(crate) fn collection_group(unique_name: &str, name: &str) -> &'static str {
+    if let Some(system) = INTRINSIC_SYSTEMS.iter().find(|s| s.points == unique_name || s.tracks.iter().any(|(_, field)| *field == unique_name)) {
+        return system.name;
+    }
+    let path = unique_name;
+    if path.contains("/Ostron/Melee/") {
+        return "Zaw";
+    }
+    if path.contains("/SolarisUnited/") || path.contains("/InfKitGun/") {
+        return "Kitgun";
+    }
+    if path.contains("/OperatorAmplifiers/") {
+        return "Amp";
+    }
+    if name.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("mk1-")) {
+        return "MK1";
+    }
+    let prefixed = ["Kuva", "Tenet", "Coda"].into_iter().find(|prefix| name.strip_prefix(prefix).is_some_and(|rest| rest.starts_with(' ')));
+    prefixed.or_else(|| ["Prime", "Wraith", "Vandal", "Prisma"].into_iter().find(|marker| name.contains(marker))).unwrap_or("Standard")
+}
+
 /// Why no account can earn a mastery source any more. Settings exclude each
 /// class from the progress denominator independently.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -306,6 +329,25 @@ mod tests {
             assert_eq!(rank_cap(None, path, None), 30, "{path}");
             assert_eq!(earned_rank(899_999, path, None), 29, "{path}");
             assert_eq!(earned_rank(900_000, path, None), 30, "{path}");
+        }
+    }
+
+    #[test]
+    fn intrinsic_systems_modular_paths_and_variant_names_decide_the_group() {
+        let weapon = |name: &str| collection_group(&format!("/Lotus/Weapons/Tenno/{name}"), name);
+        for (name, group) in [
+            ("Braton", "Standard"), ("Braton Prime", "Prime"), ("Kuva Karak", "Kuva"), ("Tenet Envoy", "Tenet"),
+            ("Coda Motovore", "Coda"), ("Prisma Skana", "Prisma"), ("Latron Wraith", "Wraith"), ("Prova Vandal", "Vandal"),
+            ("Mk1-Bo", "MK1"), ("MK1-Braton", "MK1"), ("Kuva Bramma Prime", "Kuva"), ("Ōkina", "Standard"),
+        ] {
+            assert_eq!(weapon(name), group, "{name}");
+        }
+        assert_eq!(collection_group("/Lotus/Weapons/Ostron/Melee/ModularMelee01/Tip/TipOne", "Balla"), "Zaw");
+        assert_eq!(collection_group("/Lotus/Weapons/SolarisUnited/Secondary/SUModularSecondarySet1/Barrel/A", "Catchmoon"), "Kitgun");
+        assert_eq!(collection_group("/Lotus/Weapons/Infested/Pistols/InfKitGun/Barrels/InfBarrelEgg/InfModularBarrelEggPart", "Sporelacer"), "Kitgun");
+        assert_eq!(collection_group("/Lotus/Weapons/Sentients/OperatorAmplifiers/Set1/Barrel/A", "Raplak Prism"), "Amp");
+        for (field, group) in [("LPS_PILOTING", "Railjack"), ("LPP_SPACE", "Railjack"), ("LPS_DRIFT_COMBAT", "Drifter"), ("LPP_DRIFTER", "Drifter")] {
+            assert_eq!(collection_group(field, "Piloting"), group, "{field}");
         }
     }
 }

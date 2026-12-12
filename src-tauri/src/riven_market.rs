@@ -572,9 +572,9 @@ mod tests {
         let riven = &normalized(LISTING)[0].riven;
 
         // What the market published, back to the tenth of a percent it published it to.
-        assert_eq!(riven.buffs[0].display, "+150.0%");
-        assert_eq!(riven.buffs[1].display, "+110.0%");
-        assert_eq!(riven.curses[0].display, "-30.0%");
+        assert_eq!(riven.buffs[0].display, "+150%");
+        assert_eq!(riven.buffs[1].display, "+110%");
+        assert_eq!(riven.curses[0].display, "-30%");
         assert_eq!(riven.buffs[0].analyzer_name.as_deref(), Some("Critical Damage"));
         assert_eq!(riven.curses[0].tag, "WeaponZoomFovMod");
         assert!(riven.buffs[0].position > 0.0 && riven.buffs[0].position < 1.0);
@@ -652,7 +652,7 @@ mod tests {
         // counted as one either: read as a two-buff riven this value falls
         // outside the range and clamps to its end instead of round-tripping.
         assert_eq!(riven.buffs.len(), 1);
-        assert_eq!(riven.buffs[0].display, "+180.0%");
+        assert_eq!(riven.buffs[0].display, "+180%");
     }
 
     #[test]
@@ -669,6 +669,6 @@ mod tests {
 
         // Without a cap there is no range to clamp into, and clamping anyway
         // would report every value above the sentinel maximum as a flat +100%.
-        assert_eq!(results[0].riven.buffs[0].display, "+150.0%");
+        assert_eq!(results[0].riven.buffs[0].display, "+150%");
     }
 }

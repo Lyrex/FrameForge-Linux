@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { Fragment, useState, useEffect, useCallback } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { InventoryItem } from "./types/items";
 import type { WorldState, WsFissure, WsStorm, WsBounty } from "./types/worldstate";
@@ -6,6 +6,7 @@ import { useWorldState } from "./worldstate";
 import { ensurePermission } from "./lib/notify";
 import { matchesWatch, planetOf } from "./fissureAlerts";
 import type { FissureWatch } from "./types/settings";
+import { pressable } from "./shared/pressable";
 
 export { matchesWatch };
 
@@ -357,7 +358,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
 
   function StarBtn({ id }: { id: string }) {
     return (
-      <button
+      <button aria-label="Pin to Modular Window" aria-pressed={isFav(id)}
         className={isFav(id) ? TH_STAR_FAV : TH_STAR}
         onClick={e => { e.stopPropagation(); onFavoriteToggle(id); }}
         title={isFav(id) ? "Unpin" : "Pin to Modular Window"}
@@ -378,12 +379,12 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
   }) {
     return (
       <div className={TH_EXP_HEADER}>
-        <div className={TH_EXP_NAME_ROW}>
+        <div className={TH_EXP_NAME_ROW} {...(showChevron && { ...pressable, "aria-expanded": open })}>
           <span className={TH_EXP_NAME}>{name}</span>
           {showChevron && <Chevron open={open} />}
         </div>
         <div className={TH_EXP_META_ROW}>
-          {id && <StarBtn id={id} />}
+          {id && StarBtn({ id })}
           <span className={TH_STATE + " " + (STATE_COLORS[sc ?? "st-neutral"] ?? "")}>{state}</span>
           <span className={TH_EXP_CD}>{countdown}</span>
         </div>
@@ -401,7 +402,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
   }) {
     return (
       <div className={TH_TILE}>
-        {id && <StarBtn id={id} />}
+        {id && StarBtn({ id })}
         <div className={TH_TILE_INNER}>
           <div className={TH_TILE_TOP}>
             <span className={TH_TILE_NAME}>{label}</span>
@@ -423,19 +424,19 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
       {error && <div className={TH_ERROR}>{error} <button className={TH_ERROR_BTN} onClick={fetchWS}>Retry</button></div>}
 
       {/* ── World Cycles ──────────────────────────────────────────────────── */}
-      <SectionHeader label="World Cycles" />
+      {SectionHeader({ label: "World Cycles" })}
       <div className={TH_SECTION}>
-        {ws?.cetus    && <TimerTile id="cetus-cycle"   label="Cetus"         state={ws.cetus.isDay ? "Day" : "Night"}     stateClass={ws.cetus.isDay ? "st-day" : "st-night"}  expiry={ws.cetus.expiry}   until={`until ${ws.cetus.isDay ? "Night" : "Day"}`} />}
-        {ws?.vallis   && <TimerTile id="vallis-cycle"  label="Orb Vallis"    state={ws.vallis.isWarm ? "Warm" : "Cold"}   stateClass={ws.vallis.isWarm ? "st-warm" : "st-cold"} expiry={ws.vallis.expiry}  until={`until ${ws.vallis.isWarm ? "Cold" : "Warm"}`} />}
-        {ws?.cambion  && <TimerTile id="cambion-cycle" label="Cambion Drift" state="Active"                               stateClass="st-fass"                                 expiry={ws.cambion.expiry} until="next cycle" />}
-        {ws?.zariman  && <TimerTile id="zariman-cycle" label="Zariman"       state="Active"                               stateClass="st-neutral"                              expiry={ws.zariman.expiry} until="reset" />}
-        {(() => { const dv = duviriNow(now); const next = DUVIRI_MOODS[(dv.index + 1) % DUVIRI_MOODS.length]; return <TimerTile id="duviri-cycle" label="Duviri Spiral" state={dv.mood} stateClass={DUVIRI_MOOD_CLASS[dv.mood]} expiry={dv.expiry} until={`until ${next}`} />; })()}
+        {ws?.cetus    && TimerTile({ id: "cetus-cycle", label: "Cetus", state: ws.cetus.isDay ? "Day" : "Night", stateClass: ws.cetus.isDay ? "st-day" : "st-night", expiry: ws.cetus.expiry, until: `until ${ws.cetus.isDay ? "Night" : "Day"}` })}
+        {ws?.vallis   && TimerTile({ id: "vallis-cycle", label: "Orb Vallis", state: ws.vallis.isWarm ? "Warm" : "Cold", stateClass: ws.vallis.isWarm ? "st-warm" : "st-cold", expiry: ws.vallis.expiry, until: `until ${ws.vallis.isWarm ? "Cold" : "Warm"}` })}
+        {ws?.cambion  && TimerTile({ id: "cambion-cycle", label: "Cambion Drift", state: "Active", stateClass: "st-fass", expiry: ws.cambion.expiry, until: "next cycle" })}
+        {ws?.zariman  && TimerTile({ id: "zariman-cycle", label: "Zariman", state: "Active", stateClass: "st-neutral", expiry: ws.zariman.expiry, until: "reset" })}
+        {(() => { const dv = duviriNow(now); const next = DUVIRI_MOODS[(dv.index + 1) % DUVIRI_MOODS.length]; return TimerTile({ id: "duviri-cycle", label: "Duviri Spiral", state: dv.mood, stateClass: DUVIRI_MOOD_CLASS[dv.mood], expiry: dv.expiry, until: `until ${next}` }); })()}
       </div>
 
       {/* ── Bounties ──────────────────────────────────────────────────────── */}
       {ws?.bounties && Object.keys(ws.bounties).length > 0 && (
         <>
-          <SectionHeader label="Bounties" />
+          {SectionHeader({ label: "Bounties" })}
           <div className={TH_SECTION}>
             {([
               ["cetus",   "Cetus",          "bounty-cetus"],
@@ -446,19 +447,19 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
             ] as [string, string, string][]).map(([key, label, favId]) => {
               const b = ws.bounties![key];
               if (!b) return null;
-              return <TimerTile key={key} id={favId} label={label} state={bountyState(b)} stateClass="st-neutral" expiry={b.expiry} until="reset" />;
+              return <Fragment key={key}>{TimerTile({ id: favId, label, state: bountyState(b), stateClass: "st-neutral", expiry: b.expiry, until: "reset" })}</Fragment>;
             })}
           </div>
         </>
       )}
 
       {/* ── Daily & Weekly ────────────────────────────────────────────────── */}
-      <SectionHeader label="Daily &amp; Weekly" />
+      {SectionHeader({ label: "Daily & Weekly" })}
       <div className={TH_SECTION}>
-        <TimerTile id="daily-reset"  label="Daily Reset"  state="UTC 00:00" stateClass="st-neutral" expiry={nextUtcMidnight()} />
-        <TimerTile id="weekly-reset" label="Weekly Reset" state="Monday"    stateClass="st-neutral" expiry={nextWeeklyReset()} />
-        {ws?.kahl           && <TimerTile id="kahl"            label="Kahl / Break Narmer" state="Weekly" stateClass="st-neutral" expiry={ws.kahl.expiry} />}
-        {ws?.deepArchimedea && <TimerTile id="deep-archimedea" label="Deep Archimedea"      state="Weekly" stateClass="st-neutral" expiry={ws.deepArchimedea.expiry} />}
+        {TimerTile({ id: "daily-reset", label: "Daily Reset", state: "UTC 00:00", stateClass: "st-neutral", expiry: nextUtcMidnight() })}
+        {TimerTile({ id: "weekly-reset", label: "Weekly Reset", state: "Monday", stateClass: "st-neutral", expiry: nextWeeklyReset() })}
+        {ws?.kahl           && TimerTile({ id: "kahl", label: "Kahl / Break Narmer", state: "Weekly", stateClass: "st-neutral", expiry: ws.kahl.expiry })}
+        {ws?.deepArchimedea && TimerTile({ id: "deep-archimedea", label: "Deep Archimedea", state: "Weekly", stateClass: "st-neutral", expiry: ws.deepArchimedea.expiry })}
       </div>
 
       {/* ── Daily & Weekly — expandable tiles ─────────────────────────────── */}
@@ -467,7 +468,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
           const open = openInventory.has("sortie");
           return (
             <div className={open ? TH_EXP_OPEN : TH_EXP} onClick={() => toggleInventory("sortie")}>
-              <ExpHeader id="sortie" name="Sortie" state={ws.sortie.faction} countdown={cd(ws.sortie.expiry)} open={open} />
+              {ExpHeader({ id: "sortie", name: "Sortie", state: ws.sortie.faction, countdown: cd(ws.sortie.expiry), open })}
               {open && <div className={TH_EXP_BODY}>
                 {ws.sortie.variants?.map((v, i) => (
                   <div key={i} className={TH_EXP_ROW}>
@@ -485,7 +486,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
           const open = openInventory.has("archon");
           return (
             <div className={open ? TH_EXP_OPEN : TH_EXP} onClick={() => toggleInventory("archon")}>
-              <ExpHeader id="archon-hunt" name="Archon Hunt" state={ws.archonHunt.boss} countdown={cd(ws.archonHunt.expiry)} open={open} />
+              {ExpHeader({ id: "archon-hunt", name: "Archon Hunt", state: ws.archonHunt.boss, countdown: cd(ws.archonHunt.expiry), open })}
               {open && <div className={TH_EXP_BODY}>
                 {ws.archonHunt.missions?.map((m, i) => (
                   <div key={i} className={TH_EXP_ROW}>
@@ -502,7 +503,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
           const open = openInventory.has("circuit");
           return (
             <div className={open ? TH_EXP_OPEN : TH_EXP} onClick={() => toggleInventory("circuit")}>
-              <ExpHeader id="circuit" name="The Circuit" state="Duviri" sc="st-duviri" countdown={cd(ws.circuit.expiry)} open={open} />
+              {ExpHeader({ id: "circuit", name: "The Circuit", state: "Duviri", sc: "st-duviri", countdown: cd(ws.circuit.expiry), open })}
               {open && <div className={TH_EXP_BODY}>
                 {ws.circuit.normalFrames?.length > 0 && <div className={TH_EXP_ROW}><span className={TH_EXP_ROW_MOD}>Normal</span><span className={TH_EXP_ROW_NODE}>{ws.circuit.normalFrames.join(" · ")}</span></div>}
                 {ws.circuit.hardWeapons?.length > 0  && <div className={TH_EXP_ROW}><span className={TH_EXP_ROW_MOD}>Hard</span><span className={TH_EXP_ROW_NODE}>{ws.circuit.hardWeapons.join(" · ")}</span></div>}
@@ -513,14 +514,14 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
       </div>
 
       {/* ── Events ────────────────────────────────────────────────────────── */}
-      <SectionHeader label="Events" />
+      {SectionHeader({ label: "Events" })}
       <div className={TH_SECTION}>
         {ws?.voidTrader && (() => {
           const open = openInventory.has("baro");
           const active = ws.voidTrader.active;
           return (
             <div className={open ? (active ? TH_EXP_OPEN : TH_EXP_AWAY_OPEN) : (active ? TH_EXP : TH_EXP_AWAY)} onClick={() => active && toggleInventory("baro")}>
-              <ExpHeader id="void-trader" name={ws.voidTrader.character} state={active ? "Here" : "Away"} sc={active ? "st-active" : "st-away"} countdown={active ? cd(ws.voidTrader.expiry) : fmtMs(new Date(ws.voidTrader.activation).getTime() - now)} open={open} showChevron={active} />
+              {ExpHeader({ id: "void-trader", name: ws.voidTrader.character, state: active ? "Here" : "Away", sc: active ? "st-active" : "st-away", countdown: active ? cd(ws.voidTrader.expiry) : fmtMs(new Date(ws.voidTrader.activation).getTime() - now), open, showChevron: active })}
               {active && !open && <div className={TH_EXP_LOCATION}>{ws.voidTrader.location}</div>}
               {active && open && <div className={TH_EXP_BODY_INV} onClick={e => e.stopPropagation()}>
                 {ws.voidTrader.manifest.map((item, i) => {
@@ -543,7 +544,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
           const open = openInventory.has("prime-resurgence");
           return (
             <div className={open ? TH_EXP_OPEN : TH_EXP} onClick={() => toggleInventory("prime-resurgence")}>
-              <ExpHeader id="prime-resurgence" name="Prime Resurgence" state="Active" sc="st-active" countdown={cd(ws.primeResurgence!.expiry)} open={open} />
+              {ExpHeader({ id: "prime-resurgence", name: "Prime Resurgence", state: "Active", sc: "st-active", countdown: cd(ws.primeResurgence!.expiry), open })}
               {open && <div className={TH_EXP_BODY_INV} onClick={e => e.stopPropagation()}>
                 {ws.primeResurgence!.manifest.map((item, i) => {
                   const owned = item.uniqueName ? (inventory[item.uniqueName]?.quantity ?? 0) > 0 : false;
@@ -561,17 +562,17 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
           );
         })()}
 
-        {ws?.nightwave?.active && <TimerTile id="nightwave" label="Nightwave" state={`Season ${ws.nightwave.season}`} stateClass="st-neutral" expiry={ws.nightwave.expiry} />}
+        {ws?.nightwave?.active && TimerTile({ id: "nightwave", label: "Nightwave", state: `Season ${ws.nightwave.season}`, stateClass: "st-neutral", expiry: ws.nightwave.expiry })}
         {ws?.events?.map(ev => (
-          <TimerTile key={ev.label} label={ev.label} state="Event" stateClass="st-active" expiry={ev.expiry} />
+          <Fragment key={ev.label}>{TimerTile({ label: ev.label, state: "Event", stateClass: "st-active", expiry: ev.expiry })}</Fragment>
         ))}
-        {ws?.darvo && <TimerTile label={`Darvo: ${ws.darvo.item}`} state={`-${ws.darvo.discount}%`} stateClass="st-neutral" expiry={ws.darvo.expiry} until={`${ws.darvo.salePrice}p`} />}
+        {ws?.darvo && TimerTile({ label: `Darvo: ${ws.darvo.item}`, state: `-${ws.darvo.discount}%`, stateClass: "st-neutral", expiry: ws.darvo.expiry, until: `${ws.darvo.salePrice}p` })}
       </div>
 
       {/* ── News & Promotions ─────────────────────────────────────────────── */}
       {ws?.news && ws.news.length > 0 && (
         <>
-          <SectionHeader label="News &amp; Promotions" />
+          {SectionHeader({ label: "News & Promotions" })}
           <div className={TH_SECTION}>
             {ws.news.map((item, i) => (
               <div key={i} className={TH_NEWS_TILE}>
@@ -596,7 +597,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
       {/* ── Alerts ────────────────────────────────────────────────────────── */}
       {ws?.alerts && ws.alerts.length > 0 && (
         <>
-          <SectionHeader label={`Alerts (${ws.alerts.length})`} />
+          {SectionHeader({ label: `Alerts (${ws.alerts.length})` })}
           <div className={TH_SECTION}>
             {ws.alerts.map((a, i) => (
               <div key={i} className={TH_ALERT_TILE}>
@@ -617,7 +618,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
       {/* ── Invasions ─────────────────────────────────────────────────────── */}
       {ws?.invasions && ws.invasions.length > 0 && (
         <>
-          <SectionHeader label={`Invasions (${ws.invasions.length})`} />
+          {SectionHeader({ label: `Invasions (${ws.invasions.length})` })}
           <div className={TH_SECTION}>
             {ws.invasions.map((inv, i) => (
               <div key={i} className={TH_INV_TILE}>
@@ -671,11 +672,11 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
             <div className={TH_GROUP_FISSURES}>
               <span>Void Fissures</span>
               <div className={TH_FISSURE_TABS}>
-                <button className={fissureTab === "normal" ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("normal")}>Normal</button>
-                <button className={fissureTab === "hard"   ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("hard")}>Steel Path</button>
-                <button className={fissureTab === "storm"  ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("storm")}>Storms</button>
+                <button aria-pressed={fissureTab === "normal"} className={fissureTab === "normal" ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("normal")}>Normal</button>
+                <button aria-pressed={fissureTab === "hard"} className={fissureTab === "hard"   ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("hard")}>Steel Path</button>
+                <button aria-pressed={fissureTab === "storm"} className={fissureTab === "storm"  ? TH_TAB_ACTIVE : TH_TAB_BASE} onClick={() => setFissureTab("storm")}>Storms</button>
               </div>
-              <button className={showWatchForm ? TH_WATCH_BTN_ACTIVE : TH_WATCH_BTN} onClick={() => setShowWatchForm(v => !v)} title="Manage fissure watches">
+              <button aria-label="Manage fissure watches" aria-expanded={showWatchForm} className={showWatchForm ? TH_WATCH_BTN_ACTIVE : TH_WATCH_BTN} onClick={() => setShowWatchForm(v => !v)} title="Manage fissure watches">
                 <svg className={TH_WATCH_SVG} viewBox="0 0 16 16" fill="none"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
               </button>
             </div>
@@ -690,7 +691,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                         {w.missionType !== "Any" && <span className={TH_CHIP_MT}>{w.missionType}</span>}
                         {w.planet && w.planet !== "Any" && <span className={TH_CHIP_MT}>{w.planet}</span>}
                         {w.variant !== "any" && <span className={TH_CHIP_VAR}>{VARIANTS.find(v => v.key === w.variant)?.label}</span>}
-                        <button className={TH_CHIP_DEL} onClick={() => onRemoveWatch(w.id)}>×</button>
+                        <button aria-label="Remove watch" className={TH_CHIP_DEL} onClick={() => onRemoveWatch(w.id)}>×</button>
                       </div>
                     ))}
                   </div>
@@ -700,7 +701,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <span className={TH_FORM_LABEL}>Mode</span>
                     <div className={TH_PILL_GROUP}>
                       {VARIANTS.map(v => (
-                        <button key={v.key} className={wVariant === v.key ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setVariant(v.key)}>{v.label}</button>
+                        <button aria-pressed={wVariant === v.key} key={v.key} className={wVariant === v.key ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setVariant(v.key)}>{v.label}</button>
                       ))}
                     </div>
                   </div>
@@ -708,7 +709,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <span className={TH_FORM_LABEL}>Tier</span>
                     <div className={TH_PILL_GROUP_WRAP}>
                       {TIERS.map(t => (
-                        <button key={t} className={wTier === t ? TH_PILL_ACTIVE : TH_PILL}
+                        <button aria-pressed={wTier === t} key={t} className={wTier === t ? TH_PILL_ACTIVE : TH_PILL}
                           style={wTier === t && TIER_COLOR[t] ? { borderColor: TIER_COLOR[t], color: TIER_COLOR[t] } : undefined}
                           onClick={() => setWTier(t)}>{t}</button>
                       ))}
@@ -718,7 +719,7 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <span className={TH_FORM_LABEL}>Type</span>
                     <div className={TH_PILL_GROUP_WRAP}>
                       {MISSION_TYPES_BY_VARIANT[wVariant].map(m => (
-                        <button key={m} className={wMission === m ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWMission(m)}>{m}</button>
+                        <button aria-pressed={wMission === m} key={m} className={wMission === m ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWMission(m)}>{m}</button>
                       ))}
                     </div>
                   </div>
@@ -726,9 +727,9 @@ export default function TimerHelper({ active, favorites, onFavoriteToggle, fissu
                     <div className={TH_FORM_ROW}>
                       <span className={TH_FORM_LABEL}>Planet</span>
                       <div className={TH_PILL_GROUP_WRAP}>
-                        <button className={wPlanet === "Any" ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet("Any")}>Any</button>
+                        <button aria-pressed={wPlanet === "Any"} className={wPlanet === "Any" ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet("Any")}>Any</button>
                         {planets.map(p => (
-                          <button key={p} className={wPlanet === p ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet(p)}>{p}</button>
+                          <button aria-pressed={wPlanet === p} key={p} className={wPlanet === p ? TH_PILL_ACTIVE : TH_PILL} onClick={() => setWPlanet(p)}>{p}</button>
                         ))}
                       </div>
                     </div>

@@ -60,7 +60,10 @@ export interface InventoryUpdate {
   owned_levels?: Record<string, number[]>;
   changes: ChangeLogEntry[];
   warframe_running: boolean;
-  scanned_at: number;
+  /** Null only on the startup replay of a cache that never recorded a scan time. */
+  scanned_at: number | null;
+  /** Replayed from the persisted cache at startup rather than read from a live blob. */
+  from_cache?: boolean;
   consumed_suits?: string[];
   mods?: Record<string, { total: number; by_rank: Record<string, number> }>;
   socketed_shards?: Record<string, RawArchonShard[]>;

@@ -12,6 +12,7 @@ export function routeText(route: RouteKind): string {
     case "conservation": return "Revived by Son on Deimos";
     case "market_credits": return `Market, ${formatCount(route.credits)} credits${route.blueprint ? " blueprint" : ""}`;
     case "baro": return "Baro Ki'Teer";
+    case "invasion": return "Invasion reward";
     case "nightwave": return "Nightwave";
     case "quest": return route.quest ? `Quest: ${route.quest}` : "Quest";
     case "research": return `Research at ${route.lab}`;
@@ -19,7 +20,7 @@ export function routeText(route: RouteKind): string {
 }
 
 /** The kinds the row does not already tell through its action, relic pill or drop list. */
-const ORIGIN_KINDS: ReadonlySet<RouteKind["kind"]> = new Set(["adversary", "conservation", "market_credits", "baro", "nightwave", "quest", "research"]);
+const ORIGIN_KINDS: ReadonlySet<RouteKind["kind"]> = new Set(["adversary", "conservation", "market_credits", "baro", "invasion", "nightwave", "quest", "research"]);
 
 export function isOrigin(route: RouteKind): boolean {
   return ORIGIN_KINDS.has(route.kind);

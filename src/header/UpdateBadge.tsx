@@ -8,6 +8,6 @@ interface UpdateBadgeProps {
 
 export default function UpdateBadge({ version, onOpen }: UpdateBadgeProps) {
   return (
-    <a className={UPDATE_BADGE} title={`v${version} available — click to install`} onClick={onOpen}>⬆ v{version}</a>
+    <button type="button" className={UPDATE_BADGE} title={`v${version} available — click to install`} onClick={onOpen}>⬆ v{version}</button>
   );
 }

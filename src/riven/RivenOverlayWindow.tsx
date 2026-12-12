@@ -246,7 +246,7 @@ export default function RivenOverlayWindow() {
             {isComparison ? "🔄 Refresh" : "⚡ New Roll"}
           </button>
           {rolledStats.length > 0 && (
-            <button className={ROV_SAVE} title="Save this roll"
+            <button aria-label="Save this roll" className={ROV_SAVE} title="Save this roll"
               onClick={async () => {
                 await saveOverlayRoll(weaponName, rolledStats, analysis?.verdict ?? "", analysis?.score ?? 0, rollCount);
                 setSaved(true); setTimeout(() => setSaved(false), 2000);
@@ -254,7 +254,7 @@ export default function RivenOverlayWindow() {
               {saved ? "✓" : "💾"}
             </button>
           )}
-          <button className={ROV_CLOSE} onClick={() => requestHide("x-button")} title="Dismiss">✕</button>
+          <button aria-label="Dismiss" className={ROV_CLOSE} onClick={() => requestHide("x-button")} title="Dismiss">✕</button>
         </div>
 
         {/* Warframe holds an X11 pointer grab for as long as it is the active

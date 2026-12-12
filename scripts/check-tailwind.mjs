@@ -7,7 +7,7 @@ const ROOT = process.cwd();
 const ROOT_URI = pathToFileURL(`${ROOT}${path.sep}`).href;
 const SERVER_DIRECTORY = path.join(ROOT, "node_modules", "@tailwindcss", "language-server", "bin");
 const SOURCE_EXTENSION = /\.(?:css|html|js|jsx|ts|tsx)$/;
-const EXCLUDED_DIRECTORIES = new Set([".git", "dist", "node_modules", "target"]);
+const EXCLUDED_DIRECTORIES = new Set([".claude", ".git", "dist", "node_modules", "target"]);
 const DIAGNOSTIC_WAIT_MS = 12_000;
 const jsonOutput = process.argv.includes("--json");
 

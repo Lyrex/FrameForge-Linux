@@ -11,8 +11,8 @@ type FilterChipProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   children?: ReactNode;
 };
 
-export const FilterChip = forwardRef<HTMLButtonElement, FilterChipProps>(function FilterChip({ active = false, reset = false, className = "", children, ...rest }, ref) {
-  return <button ref={ref} className={`${CHIP_BASE} ${reset ? CHIP_RESET : CHIP_HOVER}${active ? ` ${CHIP_ACTIVE}` : ""}${className ? ` ${className}` : ""}`} {...rest}>{children}</button>;
+export const FilterChip = forwardRef<HTMLButtonElement, FilterChipProps>(function FilterChip({ active, reset = false, className = "", children, ...rest }, ref) {
+  return <button ref={ref} className={`${CHIP_BASE} ${reset ? CHIP_RESET : CHIP_HOVER}${active ? ` ${CHIP_ACTIVE}` : ""}${className ? ` ${className}` : ""}`} aria-pressed={active} {...rest}>{children}</button>;
 });
 
 export function FilterBar({ className = "", ...rest }: HTMLAttributes<HTMLDivElement>) {

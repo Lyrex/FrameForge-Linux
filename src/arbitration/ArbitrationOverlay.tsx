@@ -43,14 +43,14 @@ export default function ArbitrationOverlay() {
   const hide = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setRun(null);
-    getCurrentWindow().hide().catch(() => {});
+    getCurrentWindow().hide().catch(() => {}); // The effect below hides it again once the run clears.
   }, []);
 
   // The backend shows the window before it emits. An event that lands before
   // this listener exists, or one that fails validation, would otherwise leave
   // an empty window over the game with nothing to ever hide it.
   useEffect(() => {
-    if (!run) getCurrentWindow().hide().catch(() => {});
+    if (!run) getCurrentWindow().hide().catch(() => {}); // Retried whenever the run changes.
   }, [run]);
 
   useEffect(() => {
@@ -79,7 +79,7 @@ export default function ArbitrationOverlay() {
       <div className="flex items-baseline gap-2">
         <span className="whitespace-nowrap text-11 font-bold uppercase tracking-0.04 text-warning">Arbitration Complete</span>
         <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-12 text-foreground/75">{run.node}</span>
-        <button className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-13 leading-none text-foreground/35 hover:text-foreground/85" onClick={hide} title="Close">✕</button>
+        <button aria-label="Close" className="cursor-pointer border-0 bg-transparent px-0.5 py-0 text-13 leading-none text-foreground/35 hover:text-foreground/85" onClick={hide} title="Close">✕</button>
       </div>
       <div className="grid grid-cols-4 gap-x-2 gap-y-1">
         <div className="flex flex-col items-center rounded-5 bg-white/4 px-0.5 py-1">

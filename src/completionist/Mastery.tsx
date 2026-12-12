@@ -78,7 +78,7 @@ export default function Mastery({ inventory, refreshKey, clockFormat, tracked, o
     if (slugs.length === 0) return;
     invoke(TAURI_COMMANDS.START_WFM_QUEUE)
       .then(() => invoke(TAURI_COMMANDS.WFM_QUEUE_PRICES, { urlNames: slugs }))
-      .catch(() => {});
+      .catch(() => {}); // Rows render without prices until the queue fills them in.
   }, [platinum, overview]);
   const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {

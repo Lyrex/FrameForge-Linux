@@ -20,6 +20,7 @@ const run = (over: Partial<RunRecord> = {}): RunRecord => ({
   waves: 0,
   kills: 300,
   drone_kills: 10,
+  host_telemetry: true,
   vitus_mean: 20,
   vitus_per_minute: 2,
   ...over,
@@ -51,6 +52,16 @@ test("empty history has no rate, not a division by zero", () => {
   assert.deepEqual(s.rate, []);
   assert.deepEqual(s.byNode, []);
   assert.equal(summarize([run({ end_reason: "aborted" })]).perMinute, null);
+});
+
+test("drone kills count only runs whose host reported them", () => {
+  assert.equal(summarize([
+    run({ drone_kills: 4 }),
+    run({ drone_kills: 6, end_reason: "aborted" }),
+    run({ drone_kills: 99, host_telemetry: false }),
+  ]).droneKills, 10);
+  assert.equal(summarize([run({ host_telemetry: false })]).droneKills, null);
+  assert.equal(summarize([]).droneKills, null);
 });
 
 test("rate series is chronological even when runs arrive newest first", () => {

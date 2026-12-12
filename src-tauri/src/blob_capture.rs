@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
@@ -23,6 +23,8 @@ use crate::{memory_scanner, memory_scanner_linux};
 pub(crate) struct BlobCaptureDeps {
     pub app: tauri::AppHandle,
     pub flag: Arc<AtomicBool>,
+    pub generation: Arc<AtomicU64>,
+    pub run: u64,
     pub db_path: std::path::PathBuf,
     pub inventory_state_cache_path: std::path::PathBuf,
     pub mastery_progress: Arc<Mutex<MasteryProgress>>,
@@ -58,6 +60,33 @@ const WALK_MAX_INTERVAL: std::time::Duration = std::time::Duration::from_secs(90
 /// schedule.
 const BLOB_PROBE_FALLBACK: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The inventory-update replayed at startup from the persisted cache. It carries
+/// the cache's own scan time (none for a cache that never recorded one), not the
+/// current time.
+fn startup_replay(inv: &MonitorStartupState, game_running: bool, player_name: Option<String>) -> InventoryUpdate {
+    let mut quantities = inv.known.clone();
+    for (k, &amount) in &inv.unique_quantities { quantities.entry(k.clone()).or_insert(amount); }
+    for (path, mc) in &inv.known_mods { quantities.entry(path.clone()).or_insert(mc.total); }
+    InventoryUpdate {
+        quantities,
+        crafting: vec![],
+        mastery_rank: inv.current_mastery_rank,
+        mastery_data: inv.current_mastery_data.clone(),
+        owned_levels: inv.current_owned_levels.clone(),
+        changes: vec![],
+        consumed_suits: inv.current_consumed_suits.clone(),
+        mods: inv.known_mods.clone(),
+        socketed_shards: inv.current_socketed_shards.clone(),
+        forma_counts: inv.current_forma_counts.clone(),
+        warframe_running: game_running,
+        scanned_at: inv.cached_scanned_at,
+        from_cache: true,
+        is_full_pass: true,
+        player_name,
+        companions: inv.current_companions.clone(),
+    }
+}
+
 /// Whether a full region walk is worth its cost this tick.
 ///
 /// A walk reads gigabytes and drops the player's framerate, so most of these
@@ -71,18 +100,17 @@ const BLOB_PROBE_FALLBACK: std::time::Duration = std::time::Duration::from_secs(
 fn walk_is_due(
     outcome: &memory_scanner::ScanOutcome,
     sync_seen: bool,
-    has_cached_blob: bool,
     since_walk: std::time::Duration,
 ) -> bool {
     use memory_scanner::ScanOutcome;
     match outcome {
         ScanOutcome::Updated => false,
-        ScanOutcome::CacheMiss if sync_seen => true,
-        ScanOutcome::CacheMiss if has_cached_blob => since_walk >= WALK_MIN_INTERVAL,
+        ScanOutcome::CacheMiss { .. } if sync_seen => true,
+        ScanOutcome::CacheMiss { blob_known: true } => since_walk >= WALK_MIN_INTERVAL,
         // A sync that moved nothing looks identical to a stale address still
         // holding the old bytes, and the probe cannot tell them apart.
         ScanOutcome::Unchanged if sync_seen => since_walk >= WALK_MIN_INTERVAL,
-        ScanOutcome::CacheMiss => since_walk >= WALK_COLD_INTERVAL,
+        ScanOutcome::CacheMiss { blob_known: false } => since_walk >= WALK_COLD_INTERVAL,
         ScanOutcome::Unchanged => since_walk >= WALK_MAX_INTERVAL,
     }
 }
@@ -101,7 +129,7 @@ pub(crate) fn spawn_blob_capture_thread(
 ) {
     std::thread::spawn(move || {
         let BlobCaptureDeps {
-            app, flag, db_path, inventory_state_cache_path, mastery_progress,
+            app, flag, generation, run, db_path, inventory_state_cache_path, mastery_progress,
             shared_quantities, blob_log_enabled, blob_log_dir, blob_sync_pending,
             force_pid_check, blob_rx, blob_tx, ..
         } = &deps;
@@ -132,28 +160,9 @@ pub(crate) fn spawn_blob_capture_thread(
         // inventory data without waiting for the scan to finish.
         {
             let game_found = Platform::find_warframe_pid().is_some();
-            let now_pre = chrono::Utc::now().timestamp();
-            let mut initial_qty = inv.known.clone();
-            for (k, &amount) in &inv.unique_quantities { initial_qty.entry(k.clone()).or_insert(amount); }
-            for (path, mc) in &inv.known_mods { initial_qty.entry(path.clone()).or_insert(mc.total); }
-            let _ = app.emit(events::INVENTORY_UPDATE, InventoryUpdate {
-                quantities: initial_qty,
-                crafting: vec![],
-                mastery_rank: inv.current_mastery_rank,
-                mastery_data: inv.current_mastery_data.clone(),
-                owned_levels: inv.current_owned_levels.clone(),
-                changes: vec![],
-                consumed_suits: inv.current_consumed_suits.clone(),
-                mods: inv.known_mods.clone(),
-                socketed_shards: inv.current_socketed_shards.clone(),
-                forma_counts: inv.current_forma_counts.clone(),
-                warframe_running: game_found,
-                scanned_at: now_pre,
-                is_full_pass: true,
-                player_name: app.state::<AppState>().local_player_name
-                    .lock().ok().and_then(|g| g.clone()),
-                companions: inv.current_companions.clone(),
-            });
+            let player_name = app.state::<AppState>().local_player_name
+                .lock().ok().and_then(|g| g.clone());
+            let _ = app.emit(events::INVENTORY_UPDATE, startup_replay(&inv, game_found, player_name));
         }
 
         let mut last_walk_time: Option<std::time::Instant> = None;
@@ -172,7 +181,7 @@ pub(crate) fn spawn_blob_capture_thread(
         let mut prev_game_running = false;
         let mut last_not_running_emit: Option<std::time::Instant> = None;
 
-        while flag.load(Ordering::SeqCst) {
+        while monitor::monitor_run_is_current(flag, generation, *run) {
             {
                 let sq = shared_quantities.lock().unwrap_or_else(|e| e.into_inner());
                 let local_has_data = !inv.known.is_empty() || !inv.unique_quantities.is_empty() || !inv.known_mods.is_empty();
@@ -272,7 +281,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     &inv.current_recipes.iter()
                         .map(|r| (r.unique_name.clone(), r.completion_ms))
                         .collect::<Vec<_>>(),
-                    &catalog.display_names, &catalog.unique_names,
+                    &catalog,
                 );
                 // Skip mastery_data on heartbeats — it hasn't changed and spreading 17k
                 // entries into React state on every tick is expensive.
@@ -282,7 +291,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     mastery_rank: inv.current_mastery_rank,
                     mastery_data: if send_mastery { inv.current_mastery_data.clone() } else { HashMap::new() },
                     owned_levels: if send_mastery { inv.current_owned_levels.clone() } else { HashMap::new() },
-                    changes: vec![], warframe_running: game_running, scanned_at: now,
+                    changes: vec![], warframe_running: game_running, scanned_at: Some(now), from_cache: false,
                     consumed_suits: inv.current_consumed_suits.clone(),
                     mods: inv.known_mods.clone(),
                     socketed_shards: inv.current_socketed_shards.clone(),
@@ -311,8 +320,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     last_probe_time = Some(std::time::Instant::now());
                     let stitch_due = last_blob_probe
                         .is_none_or(|t: std::time::Instant| t.elapsed() >= BLOB_PROBE_FALLBACK)
-                        || blob_sync_pending.load(Ordering::SeqCst)
-                        || !memory_scanner::has_cached_blob();
+                        || blob_sync_pending.load(Ordering::SeqCst);
                     let (outcome, sync_marker) = match last_pid {
                         Some(pid) => memory_scanner_linux::probe_tick(pid, blob_tx.clone(), stitch_due),
                         None => (None, false),
@@ -335,12 +343,11 @@ pub(crate) fn spawn_blob_capture_thread(
                         blob_sync_pending.store(true, Ordering::SeqCst);
                     }
                     let sync_seen  = blob_sync_pending.load(Ordering::SeqCst);
-                    let blob_known = memory_scanner::has_cached_blob();
                     let since_walk = last_walk_time
                         .map_or(std::time::Duration::MAX, |t: std::time::Instant| t.elapsed());
                     should_capture = outcome
                         .as_ref()
-                        .is_some_and(|o| walk_is_due(o, sync_seen, blob_known, since_walk));
+                        .is_some_and(|o| walk_is_due(o, sync_seen, since_walk));
                     if should_capture || outcome == Some(memory_scanner::ScanOutcome::Updated) {
                         blob_sync_pending.store(false, Ordering::SeqCst);
                     }
@@ -349,7 +356,7 @@ pub(crate) fn spawn_blob_capture_thread(
                             Some(t) => format!("{:.1}s", t.elapsed().as_secs_f64()),
                             None => "never".into(),
                         };
-                        info!(outcome = ?outcome, sync_seen, blob_known, since_last_walk = %since, "escalating to full walk");
+                        info!(outcome = ?outcome, sync_seen, since_last_walk = %since, "escalating to full walk");
                     }
                 }
 
@@ -379,8 +386,6 @@ pub(crate) fn spawn_blob_capture_thread(
             }
 
             std::thread::sleep(std::time::Duration::from_secs(2));
-
-            std::thread::sleep(std::time::Duration::from_secs(2));
         }
     });
 }
@@ -404,8 +409,8 @@ fn process_blob(
         path_to_name, path_to_ducat, path_to_vaulted, path_to_tradable,
         path_to_masterable, path_to_max_level_cap, path_to_category,
         path_to_item_type, path_to_product_category, path_to_wfcd_cat,
-        alias_excluded, ignored_paths, unique_names, display_names,
-        relic_drops_snapshot,
+        alias_excluded, ignored_paths,
+        relic_drops_snapshot, ..
     } = catalog;
 
     let existing_wfm: HashMap<String, u32> =
@@ -463,9 +468,7 @@ fn process_blob(
         .filter(|(_, item)| !item.archon_shards.is_empty())
         .map(|(path, item)| (path.clone(), item.archon_shards.clone()))
         .collect());
-    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.items.iter()
-        .filter_map(|(path, item)| item.forma_count.map(|count| (path.clone(), count)))
-        .collect());
+    let previous_forma = std::mem::replace(&mut inv.current_forma_counts, sc.forma_counts());
     for path in carry_missed_uniques(&mut inv.unique_quantities, previous_unique, unique_misses) {
         if let Some(shards) = previous_shards.get(&path) { inv.current_socketed_shards.insert(path.clone(), shards.clone()); }
         if let Some(&forma) = previous_forma.get(&path) { inv.current_forma_counts.insert(path, forma); }
@@ -656,7 +659,7 @@ fn process_blob(
         &blob.pending_recipes.iter()
             .map(|r| (r.item_type.clone(), r.completion_ms))
             .collect::<Vec<_>>(),
-        display_names, unique_names,
+        catalog,
     );
     *shared_crafting.lock().unwrap_or_else(|e| e.into_inner()) = crafting.clone();
     let _ = app.emit(events::INVENTORY_UPDATE, InventoryUpdate {
@@ -667,7 +670,8 @@ fn process_blob(
         owned_levels: inv.current_owned_levels.clone(),
         changes,
         warframe_running: true,
-        scanned_at:   now,
+        scanned_at:   Some(now),
+        from_cache:       false,
         consumed_suits:   inv.current_consumed_suits.clone(),
         mods:             inv.known_mods.clone(),
         socketed_shards:  inv.current_socketed_shards.clone(),
@@ -731,6 +735,33 @@ fn carry_missed_uniques(
 }
 
 #[cfg(test)]
+mod startup_replay_tests {
+    use super::startup_replay;
+    use crate::inventory_state::persist_inventory_state_cache;
+    use crate::monitor::init_monitor_startup_state;
+    use std::sync::{Arc, Mutex};
+
+    fn replay(scanned_at: Option<i64>) -> crate::monitor::InventoryUpdate {
+        let (_dir, path) = crate::cache::test_scratch("startup-replay");
+        persist_inventory_state_cache(&path, |c| c.last_scanned_at = scanned_at).expect("cache written");
+        let inv = init_monitor_startup_state(&Arc::new(Mutex::new(Default::default())), &Arc::new(Mutex::new(Default::default())), &path);
+        startup_replay(&inv, false, None)
+    }
+
+    #[test]
+    fn replay_is_marked_from_cache_and_carries_the_cached_scan_time() {
+        let p = replay(Some(1_700_000_000));
+        assert!(p.from_cache && p.is_full_pass);
+        assert_eq!(p.scanned_at, Some(1_700_000_000));
+    }
+
+    #[test]
+    fn replay_of_a_cache_without_scan_time_sends_none() {
+        assert_eq!(replay(None).scanned_at, None);
+    }
+}
+
+#[cfg(test)]
 mod unique_miss_tests {
     use super::carry_missed_uniques;
     use std::collections::HashMap;
@@ -769,58 +800,50 @@ mod walk_policy_tests {
     use crate::memory_scanner::ScanOutcome;
     use std::time::Duration;
 
-    /// At the login screen no blob has ever been found, and re-checking that
-    /// every WALK_MIN_INTERVAL reads gigabytes and costs the player frames for
-    /// seconds at a time.
-    #[test]
-    fn a_client_with_no_blob_yet_waits_for_the_backstop() {
-        let just_walked = WALK_MIN_INTERVAL + Duration::from_secs(1);
-        assert!(!walk_is_due(&ScanOutcome::CacheMiss, false, false, just_walked));
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, false, false, WALK_COLD_INTERVAL));
-    }
+    const KNOWN: ScanOutcome = ScanOutcome::CacheMiss { blob_known: true };
+    const COLD: ScanOutcome = ScanOutcome::CacheMiss { blob_known: false };
 
-    /// A settled inventory answers "unchanged" every couple of seconds for as
-    /// long as the player stays docked.
+    /// Every outcome against the marker and elapsed times either side of each
+    /// interval.
     #[test]
-    fn a_settled_inventory_does_not_walk_on_the_minute() {
-        assert!(!walk_is_due(&ScanOutcome::Unchanged, false, true, Duration::from_secs(60)));
-        assert!(!walk_is_due(&ScanOutcome::Unchanged, false, true, Duration::from_secs(300)));
-        assert!(walk_is_due(&ScanOutcome::Unchanged, false, true, WALK_MAX_INTERVAL));
-    }
-
-    /// The client announced a fetch and our copy did not move. Usually a sync
-    /// with no delta, but it is also what a stale address holding the old bytes
-    /// looks like.
-    #[test]
-    fn an_unchanged_probe_with_a_marker_still_walks() {
-        assert!(walk_is_due(&ScanOutcome::Unchanged, true, true, WALK_MIN_INTERVAL));
-        assert!(!walk_is_due(&ScanOutcome::Unchanged, true, true, Duration::from_secs(3)));
-    }
-
-    /// The probe already delivered the new inventory.
-    #[test]
-    fn a_fresh_parse_never_escalates() {
-        assert!(!walk_is_due(&ScanOutcome::Updated, true, true, Duration::MAX));
-    }
-
-    /// Once a blob is known, a miss plausibly means the game reallocated it.
-    #[test]
-    fn a_miss_on_a_known_blob_keeps_the_old_cadence() {
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, false, true, WALK_MIN_INTERVAL));
-        assert!(!walk_is_due(&ScanOutcome::CacheMiss, false, true, Duration::from_secs(4)));
-    }
-
-    /// The marker resolves the ambiguity, including at the login screen.
-    #[test]
-    fn a_sync_marker_escalates_immediately() {
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, true, false, Duration::ZERO));
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, true, true, Duration::ZERO));
-    }
-
-    /// The first tick after the game appears has no previous walk to rate-limit
-    /// against, so the app still gets one immediately at startup.
-    #[test]
-    fn the_first_walk_is_never_delayed() {
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, false, false, Duration::MAX));
+    fn walk_decisions_by_outcome_marker_and_elapsed_time() {
+        let below = |i: Duration| i - Duration::from_secs(1);
+        let cases: [(&ScanOutcome, bool, Duration, bool); 24] = [
+            (&ScanOutcome::Updated, false, Duration::MAX, false),
+            (&ScanOutcome::Updated, true, Duration::MAX, false),
+            // Settled inventory: only the backstop walks, unless a sync was announced.
+            (&ScanOutcome::Unchanged, false, below(WALK_MAX_INTERVAL), false),
+            (&ScanOutcome::Unchanged, false, WALK_MAX_INTERVAL, true),
+            (&ScanOutcome::Unchanged, true, below(WALK_MIN_INTERVAL), false),
+            (&ScanOutcome::Unchanged, true, WALK_MIN_INTERVAL, true),
+            // A known blob that moved keeps the short cadence.
+            (&KNOWN, false, below(WALK_MIN_INTERVAL), false),
+            (&KNOWN, false, WALK_MIN_INTERVAL, true),
+            (&KNOWN, false, WALK_MAX_INTERVAL, true),
+            (&KNOWN, true, Duration::ZERO, true),
+            (&KNOWN, true, WALK_MIN_INTERVAL, true),
+            // No blob ever found (login screen): the long backstop, unless a sync was announced.
+            (&COLD, false, WALK_MIN_INTERVAL, false),
+            (&COLD, false, below(WALK_COLD_INTERVAL), false),
+            (&COLD, false, WALK_COLD_INTERVAL, true),
+            (&COLD, true, Duration::ZERO, true),
+            (&COLD, true, WALK_COLD_INTERVAL, true),
+            // The first tick has no previous walk to rate-limit against.
+            (&KNOWN, false, Duration::MAX, true),
+            (&COLD, false, Duration::MAX, true),
+            (&ScanOutcome::Unchanged, false, Duration::MAX, true),
+            (&ScanOutcome::Unchanged, true, Duration::MAX, true),
+            (&KNOWN, true, Duration::MAX, true),
+            (&COLD, true, Duration::MAX, true),
+            (&ScanOutcome::Unchanged, false, Duration::ZERO, false),
+            (&ScanOutcome::Unchanged, true, Duration::ZERO, false),
+        ];
+        for (outcome, sync_seen, since, due) in cases {
+            assert_eq!(
+                walk_is_due(outcome, sync_seen, since),
+                due,
+                "{outcome:?} sync_seen={sync_seen} since={since:?}"
+            );
+        }
     }
 }

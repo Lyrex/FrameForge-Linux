@@ -13,6 +13,20 @@ export function toggle<T>(arr: T[], val: T): T[] {
   return arr.includes(val) ? arr.filter(x => x !== val) : [...arr, val];
 }
 
+/** Swaps the item at `index` with its neighbour. Past either end it returns `arr` itself. */
+export function moved<T>(arr: T[], index: number, by: -1 | 1): T[] {
+  const to = index + by;
+  if (index < 0 || to < 0 || to >= arr.length) return arr;
+  const next = [...arr];
+  [next[index], next[to]] = [next[to], next[index]];
+  return next;
+}
+
+export function moveBy<T>(arr: T[], val: T, delta: -1 | 1): T[] | null {
+  const next = moved(arr, arr.indexOf(val), delta);
+  return next === arr ? null : next;
+}
+
 export function normalizeForWfm(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 }

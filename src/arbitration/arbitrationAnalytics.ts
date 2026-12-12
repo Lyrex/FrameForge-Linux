@@ -18,6 +18,8 @@ export interface RunRecord {
   waves: number;
   kills: number;
   drone_kills: number;
+  /// Only the host logs spawns, so a client's run has no kill or drone counts.
+  host_telemetry: boolean;
   vitus_mean: number;
   vitus_per_minute: number;
 }
@@ -62,6 +64,7 @@ export interface Summary {
   incomplete: number;
   playtimeSec: number;
   kills: number;
+  droneKills: number | null;
   vitus: number;
   perMinute: number | null;
   rate: number[];
@@ -103,11 +106,13 @@ const byStart = (a: RunRecord, b: RunRecord) => {
 
 export function summarize(runs: RunRecord[]): Summary {
   const all = breakdown("all", runs);
+  const hosted = runs.filter(r => r.host_telemetry);
   return {
     runs: runs.length,
     incomplete: runs.length - all.completed,
     playtimeSec: runs.reduce((s, r) => s + r.duration_sec, 0),
     kills: runs.reduce((s, r) => s + r.kills, 0),
+    droneKills: hosted.length > 0 ? hosted.reduce((s, r) => s + r.drone_kills, 0) : null,
     vitus: all.vitus,
     perMinute: all.perMinute,
     rate: runs

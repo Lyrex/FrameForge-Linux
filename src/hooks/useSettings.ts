@@ -1,8 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { DEFAULT_LEAD_MINS } from "../arbitration/arbitrationAlerts";
-import { DEFAULT_SCHEDULE_DAYS } from "../arbitration/arbitrationSchedule";
-import { TIER_KEYS } from "../arbitration/arbitrationTiers";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import { TAURI_COMMANDS } from "../constants/tauri";
 import {
@@ -20,12 +17,14 @@ import {
   RELIC_PICK_PRIORITY_OPTIONS,
   RELIC_PICK_REFINEMENT_OPTIONS,
 } from "../constants/settings";
-import type { FissureWatch, FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority, RelicRefinement, SettingsSnapshot } from "../types/settings";
+import type { FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority, RelicRefinement, SettingsSnapshot } from "../types/settings";
 import { DEFAULT_OVERLAY_OFFSETS, parseOverlayOffsets } from "../types/settings";
 import type { ClockFormat } from "../lib/clockFormat";
 import type { FilterPresetSettings } from "../types/filterPresets";
 import { parseFilterPresetSettings } from "../types/filterPresets";
 import type { SettingsFile, SettingsPatch } from "../types/tauri";
+import { createSettingsPersister } from "../lib/settingsPersister";
+import { notifyFailure } from "../lib/notices";
 
 interface UseSettingsReturn {
   // Settings state
@@ -91,7 +90,10 @@ interface UseSettingsReturn {
   wfmInvisibleOnCloseRef: React.MutableRefObject<boolean>;
 
   // Callbacks
-  saveAllSettings: () => Promise<void>;
+  saveSettings: (patch: SettingsPatch) => Promise<boolean>;
+  settingsLoaded: () => void;
+  settingsReloaded: (file: SettingsFile) => boolean;
+  settingsIdle: () => Promise<void>;
   loadSettings: () => Promise<SettingsFile | null>;
 }
 
@@ -140,62 +142,31 @@ export function useSettings(): UseSettingsReturn {
 
   // ── Refs ────────────────────────────────────────────────────────────────────
   const settingsLoadedRef = useRef(false);
-  const settingsRef = useRef<SettingsSnapshot>({
-    overlaysEnabled: true,
-    arbitrationFavorites: [],
-    arbitrationLeadMins: DEFAULT_LEAD_MINS,
-    arbitrationOverlayEnabled: false,
-    arbitrationTierFilter: [...TIER_KEYS],
-    arbitrationAlertTiers: [],
-    arbitrationScheduleDays: DEFAULT_SCHEDULE_DAYS,
-    overlayEnabled: true,
-    overlayPriority: DEFAULT_RELIC_OVERLAY_PRIORITY,
-    overlayOffsets: DEFAULT_OVERLAY_OFFSETS,
-    rivenEnabled: true,
-    textScale: 1,
-    colorblindMode: false,
-    clockFormat: DEFAULT_CLOCK_FORMAT,
-    memoryScannerEnabled: false,
-    blobLogEnabled: false,
-    warframeApiEnabled: false,
-    apiLogEnabled: false,
-    wfmWhisperLogEnabled: false,
-    autoDiagEnabled: false,
-    tracked: [] as string[],
-    favorites: [] as string[],
-    timerFavorites: [] as string[],
-    fissureWatches: [] as FissureWatch[],
-    fissureNotifications: true,
-    modularWidth: 240,
-    modularSectionOrder: ["tracking", "favorites", "timers"] as string[],
-    modularPopout: false,
-    wfmInvisibleOnStart: false,
-    wfmInvisibleOnClose: false,
-    wfmAutoInvisible: false,
-    wfmAutoInvisibleMins: 30,
-    wfmRecordSales: false,
-    relicPickEnabled: true,
-    relicPickPriority: DEFAULT_RELIC_PICK_PRIORITY,
-    relicPickRefinement: DEFAULT_RELIC_PICK_REFINEMENT,
-    relicPickLines: DEFAULT_RELIC_PICK_LINES,
-    foundryPageSize: DEFAULT_FOUNDRY_PAGE_SIZE,
-    masteryExclude: DEFAULT_MASTERY_EXCLUDE,
-    filterPresets: { presets: [], restorePreviousFiltersOnPresetClick: false },
-  });
+  // App assigns the snapshot during every render, before the commit effect reads it.
+  const settingsRef = useRef<SettingsSnapshot>(null!);
   const wfmInvisibleOnStartRef = useRef(false);
   const wfmInvisibleOnCloseRef = useRef(false);
 
   // ── Save settings ───────────────────────────────────────────────────────────
-  const saveAllSettings = useCallback(() => {
+  const [persister] = useState(() => createSettingsPersister(json => invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json })));
+  const saveSettings = useCallback((patch: SettingsPatch) => {
     if (!settingsLoadedRef.current) {
       console.error("save_settings skipped: settings not loaded yet, saving now would clobber the file");
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
-    const settings: SettingsPatch = { ...settingsRef.current };
-    return invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(settings) }).then(() => {}).catch((e) => {
-      console.error("save_settings failed:", e);
-    });
-  }, []);
+    return persister.save(patch);
+  }, [persister]);
+
+  // The first commit after load becomes the baseline, so loading must render
+  // even when it changed no state; otherwise the user's first change would be
+  // taken as the baseline and never saved.
+  const [, setLoadCount] = useState(0);
+  const settingsLoaded = useCallback(() => setLoadCount(n => n + 1), []);
+
+  // Runs after every render, when settingsRef holds the snapshot App assigned during it.
+  useEffect(() => {
+    if (settingsLoadedRef.current) void persister.commit({ ...settingsRef.current });
+  });
 
   // ── Load settings from file ─────────────────────────────────────────────────
   const loadSettings = useCallback(async (): Promise<SettingsFile | null> => {
@@ -298,24 +269,24 @@ export function useSettings(): UseSettingsReturn {
 
   // ── Blob log toggle ─────────────────────────────────────────────────────────
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_BLOB_LOG, { enabled: blobLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_BLOB_LOG, { enabled: blobLogEnabled }).catch(notifyFailure("Could not change the blob log setting"));
   }, [blobLogEnabled]); // eslint-disable-line
 
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_COMPANION_API_ENABLED, { enabled: warframeApiEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_COMPANION_API_ENABLED, { enabled: warframeApiEnabled }).catch(notifyFailure("Could not change the Warframe API setting"));
   }, [warframeApiEnabled]);
 
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_API_LOG, { enabled: apiLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_API_LOG, { enabled: apiLogEnabled }).catch(notifyFailure("Could not change the API log setting"));
   }, [apiLogEnabled]);
 
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_AUTO_CAPTURE_ENABLED, { enabled: autoDiagEnabled }).catch(notifyFailure("Could not change the auto-capture setting"));
   }, [autoDiagEnabled]);
 
   // ── WFM whisper log toggle ───────────────────────────────────────────────────
   useEffect(() => {
-    invoke(TAURI_COMMANDS.SET_WFM_WHISPER_LOG, { enabled: wfmWhisperLogEnabled }).catch(() => {});
+    invoke(TAURI_COMMANDS.SET_WFM_WHISPER_LOG, { enabled: wfmWhisperLogEnabled }).catch(notifyFailure("Could not change the whisper log setting"));
   }, [wfmWhisperLogEnabled]); // eslint-disable-line
 
   return {
@@ -382,7 +353,10 @@ export function useSettings(): UseSettingsReturn {
     wfmInvisibleOnCloseRef,
 
     // Callbacks
-    saveAllSettings,
+    saveSettings,
+    settingsLoaded,
+    settingsReloaded: persister.reloaded,
+    settingsIdle: persister.idle,
     loadSettings,
   };
 }

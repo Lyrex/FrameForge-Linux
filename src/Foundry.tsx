@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, memo, startTransition, useRef, type Dispatch, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import ItemImg from "./ItemImg";
-import { useModal } from "./shared/useModal";
+import { MODAL_OVERLAY, useModal } from "./shared/useModal";
 import { HelpTip } from "./shared/HelpTip";
 import { SecondaryButton } from "./shared/ui/ActionButton";
 import { CategoryButton, CAT_COUNT, CAT_TOTAL } from "./shared/ui/CategoryButton";
@@ -15,6 +15,7 @@ import { TAURI_COMMANDS } from "./constants/tauri";
 import { useCatalog } from "./hooks/useCatalog";
 import type { ArchonShard, CatalogItem, CraftingJob, InventoryItem, RecipeComponent, RecipeComponentStatus, RecipeMap, RelicDropMap } from "./types/items";
 import type { CraftPlan } from "./types/mastery";
+import { recipeUnknown } from "./lib/unknownItem";
 import { componentStatus, craftableNow, craftRows, distinct, type CraftRow } from "./lib/craftPlan";
 import { usePlanCrafts } from "./shared/usePlanCrafts";
 import { CraftCounts } from "./shared/CraftCounts";
@@ -24,6 +25,7 @@ import type { ViewMode } from "./types/ui";
 import { ViewToggle } from "./shared/ViewToggle";
 import sentientIcon from "./assets/SentientFactionIcon.webp";
 import formaIcon from "./assets/forma-icon.png";
+import { pressable } from "./shared/pressable";
 
 interface Props {
   inventory: Record<string, InventoryItem>;
@@ -52,8 +54,8 @@ function isLichWeapon(item: CatalogItem): boolean {
 
 const LEVELABLE_CATS = new Set(["Warframes", "Primary", "Secondary", "Melee", "Companions", "Archwing", "Operator Weapons"]);
 
-/** Effective max rank for an item. WFCD only sets maxLevelCap for items above 30;
- *  levelable-category items without it default to 30. Non-levelable items return null. */
+/** Effective max rank for an item. Masterable items carry their cap. Levelable-category
+ *  items without one default to 30. Non-levelable items return null. */
 function effectiveMaxCap(item: CatalogItem): number | null {
   if (item.max_level_cap != null && item.max_level_cap > 0) return item.max_level_cap;
   return LEVELABLE_CATS.has(item.category) ? 30 : null;
@@ -170,8 +172,7 @@ const FY_CB_BADGE = "shrink-0 rounded-3 px-1 py-px text-9 font-black leading-1.4
 const FY_CB_OWNED = `${FY_CB_BADGE} border border-ducat/40 bg-ducat/20 text-ducat`;
 const FY_CB_READY = `${FY_CB_BADGE} border border-accent/40 bg-accent/20 text-wiki-link`;
 
-// The extra resets undo the browser's default <dialog> box, so the overlay fills the top layer.
-const FY_MODAL_OVERLAY = "fixed inset-0 z-200 flex size-auto max-h-none max-w-none items-center justify-center bg-black/72 p-5 text-inherit backdrop:bg-transparent";
+const FY_MODAL_OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/72 p-5`;
 const FY_MODAL = "flex max-h-[calc(82vh_/_var(--ff-scale,1))] w-[min(680px,95vw)] flex-col overflow-hidden rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,.6)]";
 const FY_MODAL_HEADER = "flex shrink-0 items-center gap-2.5 border-b border-border px-4.5 py-3.5";
 const FY_MODAL_TITLE = "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-15 font-semibold";
@@ -333,6 +334,7 @@ function TreeNode({ node, rows, depth }: {
     <div style={{ marginLeft: depth * 16 }}>
       <div
         className={`${FY_REC_ROW}${row && row.short === 0 ? " opacity-70" : ""} ${hasChildren ? "cursor-pointer" : "cursor-default"}`}
+        {...(hasChildren && { ...pressable, "aria-expanded": open })}
         onClick={() => hasChildren && setOpen(o => !o)}
       >
         {hasChildren
@@ -367,7 +369,7 @@ function RecipeModal({ item, recipe, inventory, isTracked, onTrack, onClose, bui
 
   const modal = useModal(onClose);
   return (
-    <dialog className={FY_MODAL_OVERLAY} {...modal}>
+    <dialog className={FY_MODAL_OVERLAY} aria-label={item.name} {...modal}>
       <div className={FY_MODAL} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
@@ -375,7 +377,7 @@ function RecipeModal({ item, recipe, inventory, isTracked, onTrack, onClose, bui
           <ItemImg imageName={item.image_name} category={item.category} size={36} />
           <span className={FY_MODAL_TITLE}>{item.name}</span>
           {isCrafting && <span className={FY_MODAL_BADGE} title={`Building — ${item.name}`}>⚒ Building</span>}
-          <button className={isTracked ? FY_TRACK_BTN_ON : FY_TRACK_BTN} onClick={onTrack}>
+          <button aria-pressed={isTracked} className={isTracked ? FY_TRACK_BTN_ON : FY_TRACK_BTN} onClick={onTrack}>
             {isTracked ? "★ Tracked" : "☆ Track"}
           </button>
           <ModalCloseButton onClick={onClose}>✕</ModalCloseButton>
@@ -404,8 +406,8 @@ function RecipeModal({ item, recipe, inventory, isTracked, onTrack, onClose, bui
         ) : (
           <>
             <div className={FY_MODAL_TABS}>
-              <button className={`${FY_MODE_TOGGLE} ${mode === "tree" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("tree")}>Full tree</button>
-              <button className={`${FY_MODE_TOGGLE} ${mode === "needs" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("needs")}>What I need</button>
+              <button aria-pressed={mode === "tree"} className={`${FY_MODE_TOGGLE} ${mode === "tree" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("tree")}>Full tree</button>
+              <button aria-pressed={mode === "needs"} className={`${FY_MODE_TOGGLE} ${mode === "needs" ? FY_MODE_TOGGLE_ON : FY_MODE_TOGGLE_OFF}`} onClick={() => setMode("needs")}>What I need</button>
             </div>
             <div className={FY_MODAL_BODY}>
               {!recipe || !plan ? (
@@ -460,9 +462,10 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
   const ready = isReady(plan);
 
   if (view === "icons") {
+    const label = `${item.name}${isOwned ? " (owned)" : ready ? " (ready)" : ""}`;
     return (
       <div className={isOwned ? FY_ICON_CARD_OWNED : ready ? FY_ICON_CARD_READY : FY_ICON_CARD}
-        title={`${item.name}${isOwned ? " (owned)" : ready ? " (ready)" : ""}`}
+        title={label} {...pressable} aria-label={label}
         onClick={() => onOpen(item)}>
         <ItemImg imageName={item.image_name} category={item.category} size={72} />
         {isOwned && <span className={FY_ICON_BADGE_OWNED}>✓✓</span>}
@@ -475,6 +478,7 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
     return (
       <div
         className={isOwned ? FY_ROW_OWNED : ready ? FY_ROW_READY : FY_ROW_SHELL}
+        {...pressable}
         onClick={() => onOpen(item)}>
         {view === "list" && (
           <div className={FY_ROW_ICON}>
@@ -504,6 +508,7 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
     return (
       <div
         className={isOwned ? FY_TEXT_CARD_OWNED : ready ? FY_TEXT_CARD_READY : FY_TEXT_CARD}
+        {...pressable}
         onClick={() => onOpen(item)}>
         <div className={FY_CTC_NAME}>{item.name}</div>
         <div className={FY_CTC_META}>
@@ -531,11 +536,11 @@ const CraftCard = memo(function CraftCard({ item, recipe, plan, inventory, relic
       {/* Col 1, rows 1-4: image block with star/wiki/name overlaid */}
       <div className={FY_CC_IMAGE}>
         <ItemImg imageName={item.image_name} category={item.category} size={78} />
-        <button className={isTracked ? FY_CC_STAR_TRACKED : FY_CC_STAR}
+        <button aria-label="Track" aria-pressed={isTracked} className={isTracked ? FY_CC_STAR_TRACKED : FY_CC_STAR}
           onClick={e => { e.stopPropagation(); onTrack(item); }}>{isTracked ? "★" : "☆"}</button>
         <button className={FY_CC_WIKI}
           onClick={e => { e.stopPropagation(); invoke(TAURI_COMMANDS.OPEN_URL, { url:`${WARFRAME_WIKI_BASE}/${item.name.replace(" Blueprint","").replace(/\s+/g,"_")}` }).catch(()=>{}); }}>wiki</button>
-        <span className={FY_CC_NAME}>{item.name}</span>
+        <span className={FY_CC_NAME} {...pressable}>{item.name}</span>
       </div>
 
       {/* Col 1, row 5: MR requirement + subsumed indicator */}
@@ -615,7 +620,6 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
   const { catalog, relicDropMap } = useCatalog();
   const [craftable, setCraftable] = useState<CatalogItem[]>([]);
   const [recipes, setRecipes]     = useState<Map<string, RecipeComponent[]>>(new Map());
-  const [blueprintResults, setBlueprintResults] = useState<Record<string, string>>({});
   const [modalItem, setModalItem] = useState<CatalogItem | null>(null);
   const [inputSearch, setInputSearch] = useState(filters.search);
   const [page, setPage] = useState(0);
@@ -661,9 +665,6 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
     invoke<CatalogItem[]>(TAURI_COMMANDS.GET_CRAFTABLE_ITEMS)
       .then(items => { if (!cancelled) setCraftable(items); })
       .catch(() => { if (!cancelled) setCraftable([]); });
-    invoke<Record<string, string>>(TAURI_COMMANDS.GET_BLUEPRINT_RESULTS)
-      .then(results => { if (!cancelled) setBlueprintResults(results); })
-      .catch(() => {});
     return () => { cancelled = true; };
   }, [refreshKey]);
 
@@ -674,10 +675,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
     return map;
   }, [catalog]);
 
-  // A Foundry job carries the blueprint path, so it is resolved to the item it builds before matching catalog items.
-  const building = useMemo(() =>
-    new Set(crafting.map(c => blueprintResults[c.unique_name] ?? c.unique_name)),
-    [crafting, blueprintResults]);
+  const building = useMemo(() => new Set(crafting.map(c => c.result)), [crafting]);
 
   const candidates = useMemo(() => {
     const searchTerms = splitSearchTerms(search);
@@ -709,6 +707,14 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       // Without this guard, every 10-second scanner update re-renders all 100+ cards.
       (filterMastered || filterUnmastered || filterOwned || filterUnowned || filterReady) ? inventory : null,
   ]);
+
+  // Tracked ids with no recipe stay visible so tracking never looks like data loss.
+  // They are rendered apart from `visible`, so they never count toward craftable totals.
+  const unknownTracked = useMemo(() => {
+    if (activeCat !== "All") return [];
+    const terms = splitSearchTerms(search);
+    return recipeUnknown(tracked, craftable, catalog).filter(u => matchesSearchTerms(terms, u.name));
+  }, [tracked, craftable, catalog, activeCat, search]);
 
   const PAGE_SIZE = pageSize;
   const pageOf = useCallback((items: CatalogItem[]) => items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [page, PAGE_SIZE]);
@@ -797,7 +803,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       {/* ── Col 1: Category sidebar ── */}
       <div className={FY_SIDEBAR}>
         <div className={FY_SEARCH_WRAP}>
-          <FoundrySearch placeholder="Search (comma-separated)…" value={inputSearch}
+          <FoundrySearch aria-label="Search foundry" placeholder="Search (comma-separated)…" value={inputSearch}
             onChange={e => setInputSearch(e.target.value)} />
         </div>
         {CRAFT_CATEGORIES.map(cat => (
@@ -849,6 +855,13 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
               {craftable.length === 0 ? "No recipes loaded — refresh item list first." : "No items match."}
             </EmptyMessage>
           )}
+          {page === 0 && unknownTracked.map(u => (
+            <div key={u.id} className={FY_TEXT_CARD} title={u.id}>
+              <div className={FY_CTC_NAME}>{u.name}</div>
+              <div className={FY_CTC_META}><span className="italic text-muted">Recipe unknown</span></div>
+              <button aria-label="Untrack" className="ml-auto text-muted hover:text-foreground cursor-pointer" title="Untrack" onClick={() => onTrackToggle(u.id)}>★</button>
+            </div>
+          ))}
           {pagedItems.map(item => (
             <CraftCard
               key={item.unique_name}

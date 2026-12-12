@@ -14,6 +14,7 @@ pub const SETTINGS_UPDATED: &str = "settings-updated";
 
 pub const RELIC_TRIGGER: &str = "relic-trigger";
 pub const RELIC_REWARDS: &str = "relic-rewards";
+pub const RELIC_REWARD_READ_FAILED: &str = "relic-reward-read-failed";
 pub const RELIC_SCREEN: &str = "relic-screen";
 pub const RELIC_PICK_OPEN: &str = "relic-pick-open";
 pub const RELIC_PICK_CLOSE: &str = "relic-pick-close";
@@ -32,7 +33,6 @@ pub const MASTERY_UPDATE: &str = "mastery-update";
 pub const MASTERY_OBSERVED: &str = "mastery-observed";
 
 pub const INVENTORY_UPDATE: &str = "inventory-update";
-pub const INVENTORY_REWARD: &str = "inventory-reward";
 pub const CATALOGUE_UPDATED: &str = "catalogue-updated";
 pub const BULK_PRICES_UPDATED: &str = "bulk-prices-updated";
 pub const TRADE_COMPLETED: &str = "trade-completed";

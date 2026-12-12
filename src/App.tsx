@@ -49,6 +49,8 @@ import InventorySidebar from "./inventory/InventorySidebar";
 import Mastery from "./completionist/Mastery";
 import HeaderActions from "./header/HeaderActions";
 import ErrorBoundary from "./shared/ErrorBoundary";
+import { NoticeStack } from "./shared/ui/NoticeStack";
+import { notifyFailure } from "./lib/notices";
 import HeaderStatusBadges from "./header/HeaderStatusBadges";
 import ConnectionStatusChip from "./header/ConnectionStatusChip";
 import { CONN_CHIP, CONN_DOT, CONN_STATUS } from "./header/connStatus";
@@ -61,7 +63,7 @@ import { type FilterPresetModule } from "./types/filterPresets";
 import type { ViewMode } from "./types/ui";
 import type { CatalogItem, CraftingJob, InventoryItem } from "./types/items";
 import type { ChangeLogEntry, ModCopy } from "./types/inventory";
-import type { BlobStatusPayload, SettingsFile, SettingsPatch, WfmCredentials, WfmSession } from "./types/tauri";
+import type { BlobStatusPayload, SettingsFile, WfmCredentials, WfmSession } from "./types/tauri";
 
 const _winLabel = getCurrentWindow().label;
 // Support all URL formats: query string (?overlay), hash (#overlay), or window label.
@@ -148,7 +150,7 @@ export default function App() {
     filterPresets, setFilterPresets,
     settingsLoadedRef, settingsRef,
     wfmInvisibleOnStartRef, wfmInvisibleOnCloseRef,
-    saveAllSettings, loadSettings,
+    saveSettings, settingsLoaded, settingsReloaded, settingsIdle, loadSettings,
   } = settings;
 
   const { tracked, favorites, modularWidth, modularSectionOrder, modularPopout, toggleTracked, toggleFavorite, applySettings: applyModularSettings, setTracked, setFavorites, setModularWidth, setModularSectionOrder, setModularPopout } = modular;
@@ -163,7 +165,7 @@ export default function App() {
     arbOverlayEnabled, setArbOverlayEnabled,
     applySettings: applyArbitrationSettings,
   } = arbitrationPreferences;
-  const arbitrationAlerts = useArbitrationAlerts(arbFavorites, arbAlertTiers, arbLeadMins, settings.settingsLoadedRef);
+  const arbitrationAlerts = useArbitrationAlerts(arbFavorites, arbAlertTiers, arbLeadMins, settings.settingsLoadedRef, saveSettings);
 
   const {
     catalog, quantities, scannerMods,
@@ -180,15 +182,15 @@ export default function App() {
     setItemsRefreshKey, setMonitoring,
   } = inv;
 
-  const overlays = useOverlays(setQuantities);
+  const overlays = useOverlays();
   const { overlayStatus } = overlays;
 
   // ── Memory scanner toggle ───────────────────────────────────────────────────
   useEffect(() => {
     if (memoryScannerEnabled) {
-      invoke(TAURI_COMMANDS.START_MONITOR).then(() => setMonitoring(true)).catch(() => {});
+      invoke(TAURI_COMMANDS.START_MONITOR).then(() => setMonitoring(true)).catch(notifyFailure("Could not start the memory scanner"));
     } else {
-      invoke(TAURI_COMMANDS.STOP_MONITOR).then(() => setMonitoring(false)).catch(() => {});
+      invoke(TAURI_COMMANDS.STOP_MONITOR).then(() => setMonitoring(false)).catch(notifyFailure("Could not stop the memory scanner"));
     }
   }, [memoryScannerEnabled, setMonitoring]);
 
@@ -282,7 +284,7 @@ export default function App() {
           setWfmLoggedIn(true);
           wfmLoggedInRef.current = true;
           if (wfmInvisibleOnStartRef.current) {
-            invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {});
+            invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(notifyFailure("Could not set your warframe.market status to invisible"));
           }
         }
       }
@@ -300,11 +302,12 @@ export default function App() {
       event.preventDefault();
       if (wfmInvisibleOnCloseRef.current && wfmLoggedInRef.current) {
         await Promise.race([
+          // The app is closing; there is no window left to report a failure in.
           invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {}),
           new Promise<void>(resolve => setTimeout(resolve, 8000)),
         ]);
       }
-      invoke(TAURI_COMMANDS.FORCE_QUIT).catch(() => {});
+      invoke(TAURI_COMMANDS.FORCE_QUIT).catch(notifyFailure("Could not quit"));
     }).then(fn => { unlistenFn = fn; });
     return () => { unlistenFn?.(); };
   }, []); // eslint-disable-line
@@ -313,7 +316,7 @@ export default function App() {
   useEffect(() => {
     if (!wfmAutoInvisible || !wfmLoggedIn) return;
     const id = setTimeout(() => {
-      invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(() => {});
+      invoke(TAURI_COMMANDS.WFM_SET_STATUS, { status: "invisible" }).catch(notifyFailure("Could not set your warframe.market status to invisible"));
     }, wfmAutoInvisibleMins * 60 * 1000);
     return () => clearTimeout(id);
   }, [wfmAutoInvisible, wfmAutoInvisibleMins, wfmLoggedIn]);
@@ -329,24 +332,25 @@ export default function App() {
         arbitrationAlerts.restoreFired(settings);
         settingsLoadedRef.current = true;
       }
+      settingsLoaded();
     });
-    getVersion().then(setAppVersion).catch(() => {});
-  }, [loadSettings, applyModularSettings, applyTimerSettings, applyArbitrationSettings, arbitrationAlerts.restoreFired]);
+    getVersion().then(setAppVersion).catch(() => {}); // The version label is informational.
+  }, [loadSettings, settingsLoaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings, arbitrationAlerts.restoreFired]);
 
   useEffect(() => {
-    const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => {
-      invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS).then(json => {
-        if (!json) return;
-        try {
-          const updated = JSON.parse(json) as SettingsFile;
-          applyModularSettings(updated);
-          applyTimerSettings(updated);
-          applyArbitrationSettings(updated);
-        } catch {}
-      }).catch(() => {});
+    const reload = (): Promise<void> => settingsIdle().then(() => invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS)).then(json => {
+      if (!json) return;
+      let updated: SettingsFile;
+      try { updated = JSON.parse(json) as SettingsFile; } catch { return; }
+      if (!settingsReloaded(updated)) return reload();
+      applyModularSettings(updated);
+      applyTimerSettings(updated);
+      applyArbitrationSettings(updated);
     });
+    // A missed reload keeps this window's settings until the next change event.
+    const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => { reload().catch(() => {}); });
     return () => { unlisten.then(fn => fn()); };
-  }, [applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
+  }, [settingsIdle, settingsReloaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
 
   // ── Blob processing status ────────────────────────────────────────────────
   useEffect(() => {
@@ -363,31 +367,6 @@ export default function App() {
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
-  // ── Persist main window geometry on move/resize ───────────────────────────
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let t: ReturnType<typeof setTimeout> | null = null;
-    const save = () => {
-      if (t) clearTimeout(t);
-      t = setTimeout(() => {
-        Promise.all([win.outerPosition(), win.outerSize()]).then(([pos, size]) => {
-          const patch: SettingsPatch = {
-            windowX: pos.x, windowY: pos.y,
-            windowWidth: size.width, windowHeight: size.height,
-          };
-          invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) }).catch(() => {});
-        }).catch(() => {});
-      }, 400);
-    };
-    const unlistenMove = win.onMoved(save);
-    const unlistenResize = win.onResized(save);
-    return () => {
-      if (t) clearTimeout(t);
-      unlistenMove.then(fn => fn());
-      unlistenResize.then(fn => fn());
-    };
-  }, []); // eslint-disable-line
-
   // The launch check fires at most once, so opening the dialog here cannot nag:
   // dismissing it leaves only the header badge until the next launch or a
   // manual check.
@@ -397,18 +376,14 @@ export default function App() {
       setShowUpdateDialog(true);
     };
     const unlisten = onUpdateAvailable(show);
+    // A failed check shows no update; Settings offers a manual one.
     pendingUpdate().then(u => { if (u) show(u); }).catch(() => {});
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
-  useEffect(() => {
-    if (settingsLoadedRef.current) saveAllSettings();
-  }, [tracked, favorites, timerFavorites, fissureWatches, fissureNotifications, arbFavorites, arbLeadMins, arbTierFilter, arbAlertTiers, arbScheduleDays, memoryScannerEnabled, blobLogEnabled, warframeApiEnabled, apiLogEnabled, wfmWhisperLogEnabled, autoDiagEnabled, modularSectionOrder, modularPopout, filterPresets]); // eslint-disable-line
-
   const commitModularWidth = useCallback((width: number) => {
-    const patch: SettingsPatch = { modularWidth: width };
-    invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) }).catch(() => {});
-  }, []);
+    void saveSettings({ modularWidth: width });
+  }, [saveSettings]);
 
   // ── Derived data ───────────────────────────────────────────────────────────
 
@@ -709,16 +684,16 @@ export default function App() {
             );
           })()}
           <HeaderActions
-            onOpenExternalUrl={url => invoke(TAURI_COMMANDS.OPEN_URL, { url }).catch(() => {})}
+            onOpenExternalUrl={url => invoke(TAURI_COMMANDS.OPEN_URL, { url }).catch(notifyFailure("Could not open the link"))}
             onOpenSettings={() => {
               setShowSettings(true);
-              getVersion().then(version => setAppVersion(version)).catch(() => {});
+              getVersion().then(version => setAppVersion(version)).catch(() => {}); // The version label is informational.
             }}
           />
         </div>
       </header>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} {...{ settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, settingsRef, saveAllSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange: setFissureNotifications, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, clearApiInventory, blobLogEnabled, setBlobLogEnabled, warframeApiEnabled, setWarframeApiEnabled, apiLogEnabled, setApiLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled }} onUpdateFound={u => { setUpdateAvailable(u); setShowUpdateDialog(true); }} />}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} {...{ settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange: setFissureNotifications, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, clearApiInventory, blobLogEnabled, setBlobLogEnabled, warframeApiEnabled, setWarframeApiEnabled, apiLogEnabled, setApiLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled }} onUpdateFound={u => { setUpdateAvailable(u); setShowUpdateDialog(true); }} />}
       {showUpdateDialog && updateAvailable && (
         <UpdateDialog update={updateAvailable} onDismiss={() => setShowUpdateDialog(false)} />
       )}
@@ -811,7 +786,9 @@ export default function App() {
         {/* Keep mounted at all times so WfmTrading's trade-completed listener
             (auto listing update) fires regardless of which tab is active. */}
         <KeepMountedWhenHidden active={activeModule === "market"}>
-          <MarketHelper inventory={inventory} refreshKey={itemsRefreshKey} crafting={crafting} filters={marketFilters} onFiltersChange={setMarketFilters} filterPresets={filterPresets} onFilterPresetsChange={setFilterPresets} onOpenSettings={openFilterSettings} onWfmLoginChange={handleWfmLoginChange} modCopiesMap={modCopiesMap} wfmRecordSales={wfmRecordSales} />
+          <ErrorBoundary>
+            <MarketHelper inventory={inventory} refreshKey={itemsRefreshKey} crafting={crafting} filters={marketFilters} onFiltersChange={setMarketFilters} filterPresets={filterPresets} onFilterPresetsChange={setFilterPresets} onOpenSettings={openFilterSettings} onWfmLoginChange={handleWfmLoginChange} modCopiesMap={modCopiesMap} wfmRecordSales={wfmRecordSales} />
+          </ErrorBoundary>
         </KeepMountedWhenHidden>
 
         {/* ── Relics module ── */}
@@ -943,6 +920,7 @@ export default function App() {
         />}
 
       </div>
+      <NoticeStack />
     </div>
     </ImgCacheDirContext.Provider>
   );

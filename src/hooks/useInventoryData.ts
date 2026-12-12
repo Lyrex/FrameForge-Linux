@@ -3,10 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mark } from "../startupMark";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
+import { applyKeyed, nextLastScanAt } from "../inventoryScan";
 import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
 import type { ChangeLogEntry, InventoryUpdate, ModCopy, RawArchonShard, ResolvedCompanion } from "../types/inventory";
 import type { ApiInventory, ItemListStatus, WarframeCredentials } from "../types/tauri";
+import { notifyFailure } from "../lib/notices";
 import { parseCompanionInventory } from "../lib/companionInventory";
 
 type Shard = { type: string; tauforged: boolean; color: string; boost?: string };
@@ -146,7 +148,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     setItemCount(status.count);
     setRecipeCount(status.recipe_count);
     setItemsRefreshKey(k => k + 1);
-    invoke("prewarm_image_cache").catch(() => {});
+    invoke("prewarm_image_cache").catch(() => {}); // Images load from the CDN until the cache is warm.
     return status;
   };
 
@@ -179,13 +181,14 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   useEffect(() => {
     invoke<string[]>("get_saved_consumed_suits")
       .then(suits => { if (suits.length > 0) setSubsummedWarframes(new Set(suits)); })
-      .catch(() => {});
+      .catch(notifyFailure("Could not load subsumed warframes"));
 
+    // The header simply omits a name it could not read.
     invoke<string | null>("get_player_name").then(name => { if (name) setPlayerName(name); }).catch(() => {});
-    loadCatalog().then(items => { setCatalog(items); catalogRef.current = items; }).catch(() => {});
+    loadCatalog().then(items => { setCatalog(items); catalogRef.current = items; }).catch(notifyFailure("Could not load the item catalog"));
     invoke<QuantityMap>(TAURI_COMMANDS.GET_CURRENT_QUANTITIES)
       .then(setQuantities)
-      .catch(() => {})
+      .catch(notifyFailure("Could not load your inventory"))
       .finally(() => {
         if (!inventoryReadyRef.current) {
           inventoryReadyRef.current = true;
@@ -203,8 +206,8 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
       setRecipeCount(s.recipe_count);
     });
 
-    invoke<string>("get_img_cache_dir").then(setImgCacheDir).catch(() => {});
-    invoke("prewarm_image_cache").catch(() => {});
+    invoke<string>("get_img_cache_dir").then(setImgCacheDir).catch(() => {}); // Without the cache dir, images load from the CDN.
+    invoke("prewarm_image_cache").catch(() => {}); // Images load from the CDN until the cache is warm.
   }, []);
 
   // ── Background catalogue refresh ────────────────────────────────────────────
@@ -223,7 +226,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   useEffect(() => {
     const unlisten = listen<InventoryUpdate>(TAURI_EVENTS.INVENTORY_UPDATE, (e) => {
       const p = e.payload;
-      setLastInventoryScanAt(p.scanned_at);
+      setLastInventoryScanAt(prev => nextLastScanAt(prev, p));
       if (!inventoryReadyRef.current) {
         inventoryReadyRef.current = true;
         setInventoryReady(true);
@@ -256,19 +259,11 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
       }
       if (p.socketed_shards) {
         const parsed = toShards(p.socketed_shards);
-        if (p.is_full_pass) {
-          setArchonShards(parsed);
-        } else if (Object.keys(parsed).length > 0) {
-          setArchonShards(prev => ({ ...prev, ...parsed }));
-        }
+        setArchonShards(prev => applyKeyed(prev, parsed, p.is_full_pass));
       }
       if (p.companions) setCompanions(p.companions);
       if (p.forma_counts) {
-        if (p.is_full_pass) {
-          setFormaData(p.forma_counts);
-        } else if (Object.keys(p.forma_counts).length > 0) {
-          setFormaData(prev => ({ ...prev, ...p.forma_counts }));
-        }
+        setFormaData(prev => applyKeyed(prev, p.forma_counts!, p.is_full_pass));
       }
       if (p.changes.length > 0) {
         setChangeLog(prev => [...p.changes, ...prev].slice(0, 200));

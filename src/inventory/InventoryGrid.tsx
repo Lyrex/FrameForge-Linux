@@ -252,7 +252,7 @@ const InvModCard = memo(function InvModCard({ unique_name, name, category, image
       <div key={unique_name} className={`${baseClass} inv-card-row ${invCardRowClass(view)}`}>
         <button className={invRowFavClass(view, isFavorite)}
           title={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
-          aria-label={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
+          aria-label="Show in Modular Window" aria-pressed={isFavorite}
           onClick={e => { e.stopPropagation(); onToggleFavorite(unique_name); }}>
           {isFavorite ? "★" : "☆"}
         </button>
@@ -270,7 +270,7 @@ const InvModCard = memo(function InvModCard({ unique_name, name, category, image
       <button
         className={[INV_FAV_STAR, isFavorite ? INV_FAV_STAR_ON : INV_FAV_STAR_OFF].join(" ")}
         title={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
-        aria-label={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
+        aria-label="Show in Modular Window" aria-pressed={isFavorite}
         onClick={e => { e.stopPropagation(); onToggleFavorite(unique_name); }}
       >{isFavorite ? "★" : "☆"}</button>
       {view !== "text-cards" && (
@@ -362,7 +362,7 @@ const InvCard = memo(function InvCard({
       <div className={`${baseClass} inv-card-row ${invCardRowClass(view)}`}>
         <button className={invRowFavClass(view, isFavorite)}
           title={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
-          aria-label={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
+          aria-label="Show in Modular Window" aria-pressed={isFavorite}
           onClick={e => { e.stopPropagation(); onToggleFavorite(unique_name); }}>
           {isFavorite ? "★" : "☆"}
         </button>
@@ -391,7 +391,7 @@ const InvCard = memo(function InvCard({
       <button
         className={[INV_FAV_STAR, isFavorite ? INV_FAV_STAR_ON : INV_FAV_STAR_OFF].join(" ")}
         title={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
-        aria-label={isFavorite ? "Remove from Modular Window" : "Add to Modular Window"}
+        aria-label="Show in Modular Window" aria-pressed={isFavorite}
         onClick={e => { e.stopPropagation(); onToggleFavorite(unique_name); }}
       >{isFavorite ? "★" : "☆"}</button>
       <div className={view === "text-cards" && !showRank ? "hidden" : INV_MASTERY_ROW}>

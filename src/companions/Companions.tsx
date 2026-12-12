@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { ColorSwatch, ResolvedCompanion, TraitValue } from "../types/inventory";
 import type { InventoryItem } from "../types/items";
 import ItemImg from "../ItemImg";
+import { notifyFailure } from "../lib/notices";
 
 const COMPANIONS_CLASS = "flex min-h-0 flex-1 flex-col overflow-hidden";
 const SUB_TABS_CLASS = "flex shrink-0 gap-0.5 border-b border-border px-3 py-1.5";
@@ -59,7 +60,7 @@ function useCopyPath(path: string) {
     navigator.clipboard.writeText(path).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
+    }).catch(notifyFailure("Could not copy to the clipboard"));
   };
   return { copied, copy };
 }
@@ -191,7 +192,7 @@ export default function Companions({ companions, inventory }: Props) {
     <div className={COMPANIONS_CLASS}>
       <div className={SUB_TABS_CLASS}>
         {(["robotics", "beasts", "infested"] as MainTab[]).map(t => (
-          <button key={t} className={`${SUB_TAB_CLASS} ${tab === t ? SUB_TAB_ACTIVE_CLASS : SUB_TAB_IDLE_CLASS}`} onClick={() => setTab(t)}>
+          <button aria-pressed={tab === t} key={t} className={`${SUB_TAB_CLASS} ${tab === t ? SUB_TAB_ACTIVE_CLASS : SUB_TAB_IDLE_CLASS}`} onClick={() => setTab(t)}>
             {MAIN_TAB_LABEL[t]}
             <span className={SUB_TAB_COUNT}>{t === "robotics" ? robotics.length : t === "beasts" ? beasts.length : infested.length}</span>
           </button>

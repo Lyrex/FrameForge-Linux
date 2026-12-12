@@ -11,6 +11,7 @@ import type { GradedRiven, StatUnit } from "./rivenTypes";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import type { RivenAnalysis, RivenStat, SavedRiven } from "../types/rivens";
 import type { AnalyzeRivenArgs, SaveRivenRollArgs } from "../types/tauri";
+import { notifyFailure } from "../lib/notices";
 
 // ── Tailwind class constants (formerly RivenAnalyzer.css) ─────────────────────
 
@@ -326,7 +327,8 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
   };
 
   const deleteSaved = async (id: string) => {
-    await invoke("delete_saved_riven_roll", { id }).catch(() => {});
+    try { await invoke("delete_saved_riven_roll", { id }); }
+    catch (e) { notifyFailure("Could not delete the saved roll")(e); return; }
     setSavedRivens(prev => prev.filter(r => r.id !== id));
     setCompareIds(prev => { const s = new Set(prev); s.delete(id); return s; });
   };
@@ -334,7 +336,8 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
   const applyRename = async (id: string) => {
     const label = renameDraft[id]?.trim();
     if (!label) return;
-    await invoke("rename_saved_riven_roll", { id, label }).catch(() => {});
+    try { await invoke("rename_saved_riven_roll", { id, label }); }
+    catch (e) { notifyFailure("Could not rename the saved roll")(e); return; }
     setSavedRivens(prev => prev.map(r => r.id === id ? { ...r, label } : r));
     setRenameDraft(prev => { const d = { ...prev }; delete d[id]; return d; });
   };
@@ -470,10 +473,10 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
         <button
           className={RA_CREDIT}
           title="Open Riven price database on Google Sheets"
-          onClick={() => invoke(TAURI_COMMANDS.OPEN_URL, { url: "https://docs.google.com/spreadsheets/d/1zbaeJBuBn44cbVKzJins_E3hTDpnmvOk8heYN-G8yy8" }).catch(() => {})}
+          onClick={() => invoke(TAURI_COMMANDS.OPEN_URL, { url: "https://docs.google.com/spreadsheets/d/1zbaeJBuBn44cbVKzJins_E3hTDpnmvOk8heYN-G8yy8" }).catch(notifyFailure("Could not open the link"))}
         >data by 44bananas ↗</button>
-        <button className={RA_REFRESH_BTN} onClick={reloadDb} title="Reload database from Google Sheet">↻</button>
-        <button className={RA_REFRESH_BTN} title="View session log" onClick={async () => {
+        <button aria-label="Reload database from Google Sheet" className={RA_REFRESH_BTN} onClick={reloadDb} title="Reload database from Google Sheet">↻</button>
+        <button aria-label="View session log" className={RA_REFRESH_BTN} title="View session log" onClick={async () => {
           const log = await invoke<string>("get_riven_session_log").catch(() => "Log unavailable");
           setSessionLog(log);
           setShowLog(v => !v);
@@ -481,9 +484,9 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
       </div>
 
       <div className={RA_TABS}>
-        <button className={tab === "analyzer" ? RA_TAB_ON : RA_TAB_OFF} onClick={() => setTab("analyzer")}>Analyzer</button>
-        <button className={tab === "owned" ? RA_TAB_ON : RA_TAB_OFF} onClick={() => setTab("owned")}>Owned</button>
-        <button className={tab === "search" ? RA_TAB_ON : RA_TAB_OFF} onClick={() => setTab("search")}>Search</button>
+        <button aria-pressed={tab === "analyzer"} className={tab === "analyzer" ? RA_TAB_ON : RA_TAB_OFF} onClick={() => setTab("analyzer")}>Analyzer</button>
+        <button aria-pressed={tab === "owned"} className={tab === "owned" ? RA_TAB_ON : RA_TAB_OFF} onClick={() => setTab("owned")}>Owned</button>
+        <button aria-pressed={tab === "search"} className={tab === "search" ? RA_TAB_ON : RA_TAB_OFF} onClick={() => setTab("search")}>Search</button>
       </div>
 
       {tab === "owned"  && <RivenOwned onOpenInAnalyzer={openInAnalyzer} onSell={setSellTarget} canSell={wfmLoggedIn} />}
@@ -492,7 +495,7 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
       {tab === "analyzer" && <>
       {/* Weapon search */}
       <div className={RA_WEAPON_WRAP}>
-        <input
+        <input aria-label="Weapon"
           ref={inputRef}
           className={RA_WEAPON_INPUT}
           placeholder="Type weapon name…"
@@ -524,7 +527,7 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
             {ALL_STATS.map(stat => {
               const entry = builtStats.find(s => s.name === stat);
               return (
-                <button
+                <button aria-pressed={!!entry}
                   key={stat}
                   className={entry?.positive ? RA_STAT_BTN_SELECTED : RA_STAT_BTN}
                   onClick={() => toggleStat(stat)}
@@ -542,20 +545,20 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
               {builtStats.map(stat => (
                 <div key={stat.name} className={RA_VALUE_ROW}>
                   {/* +/- toggle */}
-                  <button
+                  <button aria-label={`${stat.name} positive`} aria-pressed={stat.positive}
                     className={stat.positive ? RA_SIGN_POS : RA_SIGN_NEG}
                     onClick={() => toggleStatSign(stat.name)}
                     title="Toggle positive / negative"
                   >{stat.positive ? "+" : "−"}</button>
                   <span className={RA_VALUE_LABEL}>{stat.name}</span>
-                  <input
+                  <input aria-label={`${stat.name} value`}
                     className={RA_VALUE_INPUT}
                     placeholder={stat.useMultiplier ? "e.g. 0.88" : "e.g. 85"}
                     value={stat.value}
                     onChange={e => updateStatValue(stat.name, e.target.value)}
                   />
                   {/* %/× toggle — click to switch format */}
-                  <button
+                  <button aria-label={`${stat.name} as multiplier`} aria-pressed={stat.useMultiplier}
                     className={RA_FMT_BTN}
                     onClick={() => toggleStatFormat(stat.name)}
                     title="Click to switch between % and × (multiplier)"
@@ -647,7 +650,7 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
                 <div key={r.id} className={isSelected ? RA_SAVED_CARD_SEL : RA_SAVED_CARD}>
                   {/* Card header */}
                   <div className={RA_SAVED_HEADER}>
-                    <input
+                    <input aria-label="Roll name"
                       className={RA_LABEL_INPUT}
                       value={isEditing ? inlineEditLabel : r.label}
                       onChange={e => isEditing ? setInlineEditLabel(e.target.value) : setRenameDraft(p => ({ ...p, [r.id]: e.target.value }))}
@@ -656,16 +659,16 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
                     />
                     <div className={RA_SAVED_ACTIONS}>
                       {isEditing ? (<>
-                        <button className={RA_CMP_ACTIVE} onClick={() => saveInlineEdit(r)} title="Save changes">✓</button>
-                        <button className={RA_DELETE_BTN} onClick={() => setInlineEditId(null)} title="Cancel edit">✕</button>
+                        <button aria-label="Save changes" className={RA_CMP_ACTIVE} onClick={() => saveInlineEdit(r)} title="Save changes">✓</button>
+                        <button aria-label="Cancel edit" className={RA_DELETE_BTN} onClick={() => setInlineEditId(null)} title="Cancel edit">✕</button>
                       </>) : (<>
-                        <button
+                        <button aria-label="Select for comparison" aria-pressed={isSelected}
                           className={isSelected ? RA_CMP_ACTIVE : RA_CMP_BASE}
                           onClick={() => toggleCompare(r.id)}
                           title="Select for comparison"
                         >{isSelected ? "✓" : "⚖"}</button>
-                        <button className={RA_EDIT_BTN} onClick={() => startInlineEdit(r)} title="Edit roll">✎</button>
-                        <button className={RA_DELETE_BTN} onClick={() => deleteSaved(r.id)} title="Delete">✕</button>
+                        <button aria-label="Edit roll" className={RA_EDIT_BTN} onClick={() => startInlineEdit(r)} title="Edit roll">✎</button>
+                        <button aria-label="Delete" className={RA_DELETE_BTN} onClick={() => deleteSaved(r.id)} title="Delete">✕</button>
                       </>)}
                     </div>
                   </div>
@@ -682,11 +685,11 @@ export default function RivenAnalyzer({ wfmLoggedIn }: { wfmLoggedIn: boolean })
                     {(isEditing ? inlineEditStats : stats).map((s, i) => (
                       <div key={i} className={RA_SAVED_STAT + " items-center gap-1"}>
                         {isEditing ? (<>
-                          <button
+                          <button aria-label={`${s.name} positive`} aria-pressed={s.positive}
                             className={(s.positive ? RA_SIGN_POS : RA_SIGN_NEG) + " !size-4.5 !min-w-0 !p-0 !text-11"}
                             onClick={() => setInlineEditStats(prev => prev.map((x, j) => j === i ? { ...x, positive: !x.positive } : x))}
                           >{s.positive ? "+" : "−"}</button>
-                          <input
+                          <input aria-label={`${s.name} value`}
                             className="w-12 rounded-3 border border-border/60 bg-black/30 px-1 py-px text-right text-11 text-foreground"
                             value={s.value}
                             onChange={e => setInlineEditStats(prev => prev.map((x, j) => j === i ? { ...x, value: e.target.value } : x))}

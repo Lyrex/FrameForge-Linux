@@ -6,6 +6,8 @@ import type { SettingsSnapshot } from "./settings";
 
 export interface RelicRewardsPayload {
   items: string[];
+  /** How many of the item each card awards, as in "2 X Forma Blueprint". A missing array means one each. */
+  counts?: number[];
   positions: number[];
 }
 
@@ -16,11 +18,6 @@ export interface OverlayWindowBounds extends Record<string, unknown> {
   y: number;
   w: number;
   h: number;
-}
-
-export interface InventoryRewardPayload extends Record<string, unknown> {
-  path: string;
-  qty: number;
 }
 
 export interface OcrRivenScreenResult {

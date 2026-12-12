@@ -7,6 +7,7 @@ export function blockerText(blocker: Blocker): string {
     case "mastery_rank_below": return `Requires MR ${blocker.required}`;
     case "mastery_rank_unknown": return "Mastery Rank unknown";
     case "credits_short": return `Needs ${formatCount(blocker.short)} more credits`;
+    case "forma_short": return `${formatCount(blocker.short)} Forma short`;
     case "credit_cost_unknown": return "Credit cost unknown";
     case "credits_unknown": return "Credits unknown";
     case "standing_unknown": return "Standing unknown";
@@ -16,8 +17,11 @@ export function blockerText(blocker: Blocker): string {
     case "missing_gate": return `${blocker.name} not cleared`;
     case "junction_tasks_unknown": return "Junction tasks unknown";
     case "node_unlock_unknown": return "Node unlock unknown";
+    case "steel_path_locked": return "Steel Path locked";
     case "baro_away": return "Baro away";
     case "baro_not_stocking": return "Not in Baro's stock";
     case "baro_visit_unknown": return "Baro's schedule unknown";
+    case "no_invasion_offering": return "No invasion offers it";
+    case "invasion_unknown": return "Invasions unknown";
   }
 }
