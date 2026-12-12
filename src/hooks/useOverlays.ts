@@ -88,7 +88,7 @@ export function useOverlays(
     const triggerOpen = () => {
       const now = Date.now();
       if (now - getRivenLastTriggerMs() < 4000) return;
-      runRivenCheck().catch(() => {});
+      runRivenCheck().catch(() => {}); // See setRivenManualTrigger above.
     };
     const unsubAutoDetect = listen(TAURI_EVENTS.RIVEN_SCREEN_OPEN, () => {
       if (localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
