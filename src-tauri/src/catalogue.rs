@@ -79,7 +79,7 @@ pub(crate) fn camel_to_words(s: &str) -> String {
 
 /// Determine the correct display category for an item, using all three WFCD fields
 /// in priority order: type → productCategory → category (display) → name/path heuristics.
-pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, wfcd_cat: &str, path: &str) -> String {
+pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, display_cat: &str, path: &str) -> String {
     // ── Tier 0: explicit exclusions ────────────────────────────────────────────
     // Exalted Weapons are frame abilities, not player inventory items.
     if matches!(item_type, "Exalted Weapon" | "Node") {
@@ -95,8 +95,8 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     // ── Tier 1: Mods and Arcanes ───────────────────────────────────────────────
     // Checked BEFORE the Blueprint name rule — some mods/arcanes have "Blueprint"
     // in their display name (e.g. "Balefire Surge Blueprint") and must not flip.
-    if wfcd_cat == "Mods"    { return "Mods".to_string(); }
-    if wfcd_cat == "Arcanes" { return "Arcanes".to_string(); }
+    if display_cat == "Mods"    { return "Mods".to_string(); }
+    if display_cat == "Arcanes" { return "Arcanes".to_string(); }
 
     // ── Tier 2: Blueprint name rule ────────────────────────────────────────────
     if name.contains("Blueprint") { return "Blueprints".to_string(); }
@@ -104,7 +104,7 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     // ── Tier 3: type field — most reliable, covers all 17 000 items ───────────
     match item_type {
         // Venari carries type Warframe; the game's profile files it with Kavats.
-        "Warframe" => return if wfcd_cat == "Companions" { "Companions" } else { "Warframes" }.to_string(),
+        "Warframe" => return if display_cat == "Companions" { "Companions" } else { "Warframes" }.to_string(),
 
         // Companion weapons MUST come before Primary/Secondary checks — WFCD stores
         // Sentinel weapons (Akaten, Sweeper, Verglas, etc.) with category=Primary.
@@ -189,8 +189,8 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
         _ => {}
     }
 
-    // ── Tier 5: wfcd_cat display-category fallback ─────────────────────────────
-    match wfcd_cat {
+    // ── Tier 5: display-category fallback ─────────────────────────────────────
+    match display_cat {
         "Companions"  => return "Companions".to_string(),
         "Archwing"    => return "Archwing".to_string(),
         "Railjack"    => return "Railjack".to_string(),
@@ -241,7 +241,7 @@ pub(crate) fn fix_category(name: &str, item_type: &str, product_category: &str, 
     }
 
     // WFCD mis-tags some direct-drop components as "Blueprints" (no "Blueprint" in name).
-    if wfcd_cat == "Blueprints" {
+    if display_cat == "Blueprints" {
         return "Parts".to_string();
     }
 
