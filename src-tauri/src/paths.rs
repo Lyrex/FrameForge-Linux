@@ -170,8 +170,9 @@ fn legacy_root() -> PathBuf {
     }
 }
 
-/// Caches no build reads any more. Early builds wrote them into the new cache
-/// directory too, so they are swept from there as well as from the old layout.
+/// No build reads these caches any more. Early builds also wrote them into the
+/// new cache directory, so the sweep removes them there as well as from the old
+/// layout.
 const RETIRED_CACHE_FILES: &[&str] = &[
     "items_cache.json",
     "recipes_cache.json",

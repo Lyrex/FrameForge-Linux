@@ -663,7 +663,8 @@ pub(crate) fn refresh_catalogue(app: &tauri::AppHandle, force: bool) -> Result<(
             let count = apply_catalogue(&state, result);
             tracing::info!(items = count, "catalogue refreshed in background");
             let restart = monitor_needs_restart(running, &before, &state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()));
-            if restart {
+            // Leave the monitor stopped if the user stopped it while the catalogue was applied.
+            if restart && state.monitor_active.load(std::sync::atomic::Ordering::SeqCst) {
                 crate::monitor::end_monitor_run(&state.monitor_active, &state.monitor_generation);
                 match crate::launch_monitor(app, &state) {
                     Ok(()) => tracing::info!(items = count, "monitor restarted on the refreshed item list"),

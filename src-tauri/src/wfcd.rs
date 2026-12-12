@@ -2319,6 +2319,14 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_source_whose_stored_body_is_gone_is_not_unchanged() {
+        let (store, etags) = last_build(None);
+        store.0.lock().expect("no test panics while holding this").remove(&optional_source().name);
+        let out = fetch_items_with(Some(&etags), false, &outage(None), &store);
+        assert!(!matches!(out, Ok(Fetched::NotModified)));
+    }
+
+    #[test]
     fn a_new_body_rebuilds_while_another_source_is_failing() {
         let (store, etags) = last_build(None);
         let out = fetch_items_with(Some(&etags), false, &outage(Some("Mods")), &store).expect("builds");
