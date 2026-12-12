@@ -73,18 +73,17 @@ const BLOB_PROBE_FALLBACK: std::time::Duration = std::time::Duration::from_secs(
 fn walk_is_due(
     outcome: &memory_scanner::ScanOutcome,
     sync_seen: bool,
-    has_cached_blob: bool,
     since_walk: std::time::Duration,
 ) -> bool {
     use memory_scanner::ScanOutcome;
     match outcome {
         ScanOutcome::Updated => false,
-        ScanOutcome::CacheMiss if sync_seen => true,
-        ScanOutcome::CacheMiss if has_cached_blob => since_walk >= WALK_MIN_INTERVAL,
+        ScanOutcome::CacheMiss { .. } if sync_seen => true,
+        ScanOutcome::CacheMiss { blob_known: true } => since_walk >= WALK_MIN_INTERVAL,
         // A sync that moved nothing looks identical to a stale address still
         // holding the old bytes, and the probe cannot tell them apart.
         ScanOutcome::Unchanged if sync_seen => since_walk >= WALK_MIN_INTERVAL,
-        ScanOutcome::CacheMiss => since_walk >= WALK_COLD_INTERVAL,
+        ScanOutcome::CacheMiss { blob_known: false } => since_walk >= WALK_COLD_INTERVAL,
         ScanOutcome::Unchanged => since_walk >= WALK_MAX_INTERVAL,
     }
 }
@@ -313,8 +312,7 @@ pub(crate) fn spawn_blob_capture_thread(
                     last_probe_time = Some(std::time::Instant::now());
                     let stitch_due = last_blob_probe
                         .is_none_or(|t: std::time::Instant| t.elapsed() >= BLOB_PROBE_FALLBACK)
-                        || blob_sync_pending.load(Ordering::SeqCst)
-                        || !memory_scanner::has_cached_blob();
+                        || blob_sync_pending.load(Ordering::SeqCst);
                     let (outcome, sync_marker) = match last_pid {
                         Some(pid) => memory_scanner_linux::probe_tick(pid, blob_tx.clone(), stitch_due),
                         None => (None, false),
@@ -337,12 +335,11 @@ pub(crate) fn spawn_blob_capture_thread(
                         blob_sync_pending.store(true, Ordering::SeqCst);
                     }
                     let sync_seen  = blob_sync_pending.load(Ordering::SeqCst);
-                    let blob_known = memory_scanner::has_cached_blob();
                     let since_walk = last_walk_time
                         .map_or(std::time::Duration::MAX, |t: std::time::Instant| t.elapsed());
                     should_capture = outcome
                         .as_ref()
-                        .is_some_and(|o| walk_is_due(o, sync_seen, blob_known, since_walk));
+                        .is_some_and(|o| walk_is_due(o, sync_seen, since_walk));
                     if should_capture || outcome == Some(memory_scanner::ScanOutcome::Updated) {
                         blob_sync_pending.store(false, Ordering::SeqCst);
                     }
@@ -351,7 +348,7 @@ pub(crate) fn spawn_blob_capture_thread(
                             Some(t) => format!("{:.1}s", t.elapsed().as_secs_f64()),
                             None => "never".into(),
                         };
-                        info!(outcome = ?outcome, sync_seen, blob_known, since_last_walk = %since, "escalating to full walk");
+                        info!(outcome = ?outcome, sync_seen, since_last_walk = %since, "escalating to full walk");
                     }
                 }
 
@@ -769,58 +766,50 @@ mod walk_policy_tests {
     use crate::memory_scanner::ScanOutcome;
     use std::time::Duration;
 
-    /// At the login screen no blob has ever been found, and re-checking that
-    /// every WALK_MIN_INTERVAL reads gigabytes and costs the player frames for
-    /// seconds at a time.
-    #[test]
-    fn a_client_with_no_blob_yet_waits_for_the_backstop() {
-        let just_walked = WALK_MIN_INTERVAL + Duration::from_secs(1);
-        assert!(!walk_is_due(&ScanOutcome::CacheMiss, false, false, just_walked));
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, false, false, WALK_COLD_INTERVAL));
-    }
+    const KNOWN: ScanOutcome = ScanOutcome::CacheMiss { blob_known: true };
+    const COLD: ScanOutcome = ScanOutcome::CacheMiss { blob_known: false };
 
-    /// A settled inventory answers "unchanged" every couple of seconds for as
-    /// long as the player stays docked.
+    /// Every outcome against the marker and elapsed times either side of each
+    /// interval.
     #[test]
-    fn a_settled_inventory_does_not_walk_on_the_minute() {
-        assert!(!walk_is_due(&ScanOutcome::Unchanged, false, true, Duration::from_secs(60)));
-        assert!(!walk_is_due(&ScanOutcome::Unchanged, false, true, Duration::from_secs(300)));
-        assert!(walk_is_due(&ScanOutcome::Unchanged, false, true, WALK_MAX_INTERVAL));
-    }
-
-    /// The client announced a fetch and our copy did not move. Usually a sync
-    /// with no delta, but it is also what a stale address holding the old bytes
-    /// looks like.
-    #[test]
-    fn an_unchanged_probe_with_a_marker_still_walks() {
-        assert!(walk_is_due(&ScanOutcome::Unchanged, true, true, WALK_MIN_INTERVAL));
-        assert!(!walk_is_due(&ScanOutcome::Unchanged, true, true, Duration::from_secs(3)));
-    }
-
-    /// The probe already delivered the new inventory.
-    #[test]
-    fn a_fresh_parse_never_escalates() {
-        assert!(!walk_is_due(&ScanOutcome::Updated, true, true, Duration::MAX));
-    }
-
-    /// Once a blob is known, a miss plausibly means the game reallocated it.
-    #[test]
-    fn a_miss_on_a_known_blob_keeps_the_old_cadence() {
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, false, true, WALK_MIN_INTERVAL));
-        assert!(!walk_is_due(&ScanOutcome::CacheMiss, false, true, Duration::from_secs(4)));
-    }
-
-    /// The marker resolves the ambiguity, including at the login screen.
-    #[test]
-    fn a_sync_marker_escalates_immediately() {
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, true, false, Duration::ZERO));
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, true, true, Duration::ZERO));
-    }
-
-    /// The first tick after the game appears has no previous walk to rate-limit
-    /// against, so the app still gets one immediately at startup.
-    #[test]
-    fn the_first_walk_is_never_delayed() {
-        assert!(walk_is_due(&ScanOutcome::CacheMiss, false, false, Duration::MAX));
+    fn walk_decisions_by_outcome_marker_and_elapsed_time() {
+        let below = |i: Duration| i - Duration::from_secs(1);
+        let cases: [(&ScanOutcome, bool, Duration, bool); 24] = [
+            (&ScanOutcome::Updated, false, Duration::MAX, false),
+            (&ScanOutcome::Updated, true, Duration::MAX, false),
+            // Settled inventory: only the backstop walks, unless a sync was announced.
+            (&ScanOutcome::Unchanged, false, below(WALK_MAX_INTERVAL), false),
+            (&ScanOutcome::Unchanged, false, WALK_MAX_INTERVAL, true),
+            (&ScanOutcome::Unchanged, true, below(WALK_MIN_INTERVAL), false),
+            (&ScanOutcome::Unchanged, true, WALK_MIN_INTERVAL, true),
+            // A known blob that moved keeps the short cadence.
+            (&KNOWN, false, below(WALK_MIN_INTERVAL), false),
+            (&KNOWN, false, WALK_MIN_INTERVAL, true),
+            (&KNOWN, false, WALK_MAX_INTERVAL, true),
+            (&KNOWN, true, Duration::ZERO, true),
+            (&KNOWN, true, WALK_MIN_INTERVAL, true),
+            // No blob ever found (login screen): the long backstop, unless a sync was announced.
+            (&COLD, false, WALK_MIN_INTERVAL, false),
+            (&COLD, false, below(WALK_COLD_INTERVAL), false),
+            (&COLD, false, WALK_COLD_INTERVAL, true),
+            (&COLD, true, Duration::ZERO, true),
+            (&COLD, true, WALK_COLD_INTERVAL, true),
+            // The first tick has no previous walk to rate-limit against.
+            (&KNOWN, false, Duration::MAX, true),
+            (&COLD, false, Duration::MAX, true),
+            (&ScanOutcome::Unchanged, false, Duration::MAX, true),
+            (&ScanOutcome::Unchanged, true, Duration::MAX, true),
+            (&KNOWN, true, Duration::MAX, true),
+            (&COLD, true, Duration::MAX, true),
+            (&ScanOutcome::Unchanged, false, Duration::ZERO, false),
+            (&ScanOutcome::Unchanged, true, Duration::ZERO, false),
+        ];
+        for (outcome, sync_seen, since, due) in cases {
+            assert_eq!(
+                walk_is_due(outcome, sync_seen, since),
+                due,
+                "{outcome:?} sync_seen={sync_seen} since={since:?}"
+            );
+        }
     }
 }
