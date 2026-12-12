@@ -590,6 +590,27 @@ pub(crate) fn get_current_crafting(state: State<AppState>) -> Vec<CraftingJob> {
     state.current_crafting.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Drop sources for parts the fetched data no longer locates, keyed by the
+/// blueprint path a plan runs short of. Entries come from warframe-drop-data,
+/// except those with a `note`, which were curated by hand.
+const BUNDLED_DROP_SOURCES: &str = include_str!("../resources/drop_sources.json");
+
+#[derive(serde::Deserialize)]
+struct DropSource {
+    path: String,
+    locations: Vec<wfcd::DropLocation>,
+}
+
+/// Runs on every load, so an edit to the table ships with the build and
+/// needs no catalogue refetch.
+pub(crate) fn patch_drop_locations(mut fetched: HashMap<String, Vec<wfcd::DropLocation>>) -> HashMap<String, Vec<wfcd::DropLocation>> {
+    let curated: Vec<DropSource> = serde_json::from_str(BUNDLED_DROP_SOURCES).expect("bundled drop_sources.json is valid");
+    for source in curated {
+        fetched.entry(source.path).or_insert(source.locations);
+    }
+    fetched
+}
+
 #[tracing::instrument(level = "info", skip_all)]
 #[tauri::command]
 pub(crate) fn get_item_list_status(state: State<AppState>) -> serde_json::Value {
@@ -697,7 +718,7 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     *state.recipe_consumers.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(mastery_recipe::recipe_consumers(&result.recipes));
     *state.recipes.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.recipes);
     *state.relic_drops.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_drops;
-    *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(result.drop_locations);
+    *state.drop_locations.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(patch_drop_locations(result.drop_locations));
     *state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()) = result.relic_rewards;
     *state.blueprint_to_result.lock().unwrap_or_else(|e| e.into_inner()) = result.blueprint_names;
     if !result.weapon_dispositions.is_empty() {
@@ -965,5 +986,35 @@ mod catalogue_cap_tests {
         assert_eq!(catalogue_cap(&none, &chamber), Some(30));
         assert_eq!(catalogue_cap(&none, &voidrig), Some(40));
         assert_eq!(catalogue_cap(&none, &ferrite), None);
+    }
+}
+
+#[cfg(test)]
+mod drop_source_tests {
+    use super::*;
+    use crate::wfcd::DropLocation;
+
+    const FOLLIE_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieBlueprint";
+    const FOLLIE_CHASSIS_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisBlueprint";
+
+    #[test]
+    fn curated_sources_fill_only_what_fetched_data_leaves_unlocated() {
+        let fetched = vec![DropLocation { location: "Earth/Mantle (Capture)".into(), chance: Some(7.5) }];
+        let merged = patch_drop_locations([(FOLLIE_BP.to_string(), fetched.clone())].into());
+        assert_eq!(merged[FOLLIE_BP], fetched);
+        assert_eq!(merged[FOLLIE_CHASSIS_BP].first().map(|d| (d.location.as_str(), d.chance)), Some(("Venus/Vesper Relay (Follie's Hunt), Rotation A", Some(5.0))));
+    }
+
+    #[test]
+    fn bundled_drop_sources_parse_and_hand_entries_cite_a_source() {
+        let entries: Vec<serde_json::Value> = serde_json::from_str(BUNDLED_DROP_SOURCES).expect("bundled drop_sources.json is valid");
+        for entry in &entries {
+            let path = entry["path"].as_str().expect("every entry has a path");
+            assert!(entry["locations"].as_array().is_some_and(|l| !l.is_empty()), "{path} lists no location");
+            // Cinta and Feverspine are absent from warframe-drop-data.
+            if path.contains("DaxDuviriAsymmetricalLongBow") || path.contains("HoverboardInfestedB") {
+                assert!(entry["note"].as_str().is_some_and(|n| !n.is_empty()), "{path} has no source note");
+            }
+        }
     }
 }
