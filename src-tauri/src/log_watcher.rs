@@ -271,18 +271,28 @@ pub(crate) fn note_inventory_sync(text: &str, blob_sync_pending: &AtomicBool) {
     }
 }
 
+fn is_riven_trigger(lower: &str) -> bool {
+    lower.contains("omegarerollselection.swf") || lower.contains("samodeusdioramaloaded")
+}
+
+fn riven_trigger_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| is_riven_trigger(&line.to_lowercase()))
+        .unwrap_or("<unknown trigger line>")
+        .trim()
+}
+
 /// Detect riven reroll/unveil screen open and close from freshly-read EE.log text.
 /// `last_riven_fire` is the caller's cooldown/session state, carried across calls.
 /// Called from the single EE.log tailer thread in `reward_watcher.rs`.
 pub(crate) fn handle_riven_events(
     app: &tauri::AppHandle,
+    text: &str,
     lower: &str,
     last_riven_fire: &mut Option<std::time::Instant>,
 ) {
     // ── Riven reroll / unveil ─────────────────────────────────────────
-    let riven_trigger =
-        lower.contains("omegarerollselection.swf") ||
-        lower.contains("samodeusdioramaloaded");
+    let riven_trigger = is_riven_trigger(lower);
 
     let cooldown_ok = last_riven_fire
         .is_none_or(|t| t.elapsed().as_secs() >= 4);
@@ -290,6 +300,13 @@ pub(crate) fn handle_riven_events(
     if riven_trigger && cooldown_ok
         && app.state::<AppState>().overlays_enabled.load(Ordering::SeqCst) {
         *last_riven_fire = Some(std::time::Instant::now());
+        let _ = append_to_file(&app.state::<AppState>().riven_log, &format!(
+            "[STEP 1] EE.log TRIGGER\n\
+             ├─ Time     : {}\n\
+             └─ Line     : \"{}\"\n\n",
+            chrono::Local::now().format("%H:%M:%S%.3f"),
+            riven_trigger_line(text),
+        ));
         let _ = app.emit(events::RIVEN_SCREEN_OPEN, ());
         let _ = app.emit(events::FF_STATUS, "🎲 Riven screen detected");
     }
@@ -627,9 +644,21 @@ pub(crate) struct VoidProjectionState {
     sequence_completed: bool,
     other_ids: std::collections::HashSet<String>,
     own_item: String,
+    /// Log block for the last completed handshake, written by the caller once
+    /// the session log it belongs to exists.
+    squad_block: Option<String>,
 }
 
 impl VoidProjectionState {
+    /// Append the pending squad block to the session log, or drop it when `log` is false.
+    pub(crate) fn flush_squad_block(&mut self, session_log_path: &std::path::Path, log: bool) {
+        if let Some(block) = self.squad_block.take() {
+            if log {
+                let _ = append_to_file(session_log_path, &block);
+            }
+        }
+    }
+
     pub(crate) fn consume_sequence_completed(&mut self) -> bool {
         std::mem::take(&mut self.sequence_completed)
     }
@@ -663,7 +692,6 @@ pub(crate) fn collect_void_projection_state(
     text: &str,
     state: &mut VoidProjectionState,
     squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
-    session_log_path: &std::path::Path,
     own_item_shared: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) {
     for line in text.lines() {
@@ -709,13 +737,14 @@ pub(crate) fn collect_void_projection_state(
                 }
                 state.in_sequence = false;
                 state.sequence_completed = true;
-                let _ = append_to_file(
-                    session_log_path,
-                    &format!(
+                state.squad_block = Some(
+                    format!(
                         "[EE.log] VoidProjections squad\n\
+                         ├─ Time : {}\n\
                          ├─ Local item : {}\n\
                          ├─ Other players (unique IDs) : {}\n\
                          └─ Squad size : {} total (upper bound on reward cards — some may be empty-handed)\n\n",
+                        chrono::Local::now().format("%H:%M:%S%.3f"),
                         if state.own_item.is_empty() { "(not found)" } else { &state.own_item },
                         state.other_ids.len(),
                         squad_total,
@@ -800,6 +829,14 @@ pub(crate) fn dismiss_relic_rewards(
         return false;
     }
 
+    // Past this point the handler only tracks state and parks the overlay;
+    // nothing is logged or published while the monitor is off.
+    let monitor_on = app.state::<AppState>().monitor_active.load(Ordering::SeqCst);
+    let log = |entry: &str| {
+        if monitor_on {
+            let _ = append_to_file(session_log_path, entry);
+        }
+    };
     let dismiss_line = text.lines()
         .find(|line| {
             let line = line.to_lowercase();
@@ -810,8 +847,7 @@ pub(crate) fn dismiss_relic_rewards(
         .unwrap_or("<unknown dismiss line>")
         .trim();
     let elapsed = active_since.map(|time| time.elapsed().as_secs_f64());
-    let _ = append_to_file(
-        session_log_path,
+    log(
         &format!(
             "[STEP 4] DISMISS\n\
              ├─ Time     : {}\n\
@@ -840,7 +876,7 @@ pub(crate) fn dismiss_relic_rewards(
     if let Some(store_path) = projection_state.take_own_item() {
         // The bump previews the next memory scan. With the monitor off no scan
         // follows to confirm it, so the count is left alone.
-        if app.state::<AppState>().monitor_active.load(Ordering::SeqCst) {
+        if monitor_on {
             apply_reward_inventory_update(app, store_path, session_log_path);
         }
     }
@@ -859,15 +895,14 @@ pub(crate) fn dismiss_relic_rewards(
     // but a confirmed partial match may be sitting ready — publish it now instead of
     // discarding it, so the user sees something rather than nothing. The full grace
     // period applies from this moment since the overlay hasn't been visible yet.
-    let late_payload = if emitted_at == 0 {
+    let late_payload = if emitted_at == 0 && monitor_on {
         best_reward_payload.lock().ok().and_then(|mut guard| guard.take())
     } else {
         None
     };
     let delay_ms = if let Some(payload) = &late_payload {
         publish_relic_rewards(app, Some(payload));
-        let _ = append_to_file(session_log_path,
-            "[STEP 3] OVERLAY OPENED (published on dismiss — partial result)\n\n");
+        log("[STEP 3] OVERLAY OPENED (published on dismiss — partial result)\n\n");
         MIN_DISPLAY_MS
     } else if emitted_at > 0 {
         MIN_DISPLAY_MS.saturating_sub(now_ms.saturating_sub(emitted_at))
@@ -885,7 +920,9 @@ pub(crate) fn dismiss_relic_rewards(
         if let Ok(mut rewards) = dismiss_app.state::<AppState>().pending_relic_rewards.lock() {
             *rewards = None;
         }
-        let _ = dismiss_app.emit(events::RELIC_REWARDS, serde_json::Value::Null);
+        if monitor_on {
+            let _ = dismiss_app.emit(events::RELIC_REWARDS, serde_json::Value::Null);
+        }
     });
     true
 }
@@ -1031,6 +1068,19 @@ pub(crate) fn build_fallback_reward_catalog(
     catalog.sort_by(|a, b| a.0.cmp(&b.0));
     catalog.dedup_by(|a, b| a.0 == b.0);
     (!catalog.is_empty()).then(|| std::sync::Arc::new(catalog))
+}
+
+/// The EE.log line that fired a reward trigger, handshake completion included.
+pub(crate) fn reward_trigger_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| {
+            let line = line.to_lowercase();
+            line.contains("voidprojections: openvoidprojectionrewardscreenrmi")
+                || line.contains("voidprojections: getvoidprojectionreward")
+                || line.contains("has reward info for all players now")
+        })
+        .unwrap_or("<unknown trigger line>")
+        .trim()
 }
 
 /// Start the diagnostic files for a relic-reward OCR session.
@@ -1804,7 +1854,10 @@ mod login_scan_tests {
 
 #[cfg(test)]
 mod void_projection_tests {
-    use super::{collect_void_projection_state, VoidProjectionState};
+    use super::{
+        collect_void_projection_state, prepare_reward_session, reward_trigger_line,
+        riven_trigger_line, RewardTrigger, VoidProjectionState,
+    };
     use std::sync::{Arc, Mutex};
 
     const SEQUENCE: &str = "\
@@ -1823,7 +1876,7 @@ mod void_projection_tests {
         let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();
 
-        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &session_log, &own_item);
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
 
         assert_eq!(*squad_size.lock().expect("test holds the only lock"), Some(3));
         assert_eq!(
@@ -1836,5 +1889,63 @@ mod void_projection_tests {
             state.take_own_item().as_deref(),
             Some("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel"),
         );
+    }
+
+    #[test]
+    fn the_squad_block_follows_the_step_1_header_when_it_shares_the_triggers_chunk() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let session_log = dir.path().join("session.txt");
+        let squad_size = Arc::new(Mutex::new(None));
+        let own_item = Arc::new(Mutex::new(None));
+        let mut state = VoidProjectionState::default();
+
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        prepare_reward_session(
+            &session_log,
+            &Arc::new(Mutex::new(Vec::new())),
+            RewardTrigger {
+                timestamp: "12:00:00.000",
+                trigger_line: reward_trigger_line(SEQUENCE),
+                prefilter_log: "",
+                catalog_len: 0,
+            },
+            None,
+            &Arc::new(Mutex::new(None)),
+            &dir.path().join("last.txt"),
+        );
+        state.flush_squad_block(&session_log, true);
+
+        let log = std::fs::read_to_string(&session_log).expect("session log was written");
+        let step1 = log.find("[STEP 1]").expect("header present");
+        let squad = log.find("[EE.log] VoidProjections squad").expect("squad block survives");
+        assert!(step1 < squad);
+        assert!(log[squad..].contains("├─ Time : "));
+    }
+
+    #[test]
+    fn a_squad_block_is_dropped_when_the_monitor_is_off() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let session_log = dir.path().join("session.txt");
+        let mut state = VoidProjectionState::default();
+        let squad_size = Arc::new(Mutex::new(None));
+        let own_item = Arc::new(Mutex::new(None));
+
+        collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
+        state.flush_squad_block(&session_log, false);
+
+        assert!(!session_log.exists());
+    }
+
+    #[test]
+    fn the_handshake_closing_line_is_a_trigger_line() {
+        let chunk = "100.500 Script [Info]: Client has reward info for all players now\n";
+        assert_eq!(reward_trigger_line(chunk), chunk.trim());
+        assert_eq!(reward_trigger_line("nothing here\n"), "<unknown trigger line>");
+    }
+
+    #[test]
+    fn the_riven_trigger_line_is_found_in_a_chunk() {
+        let chunk = "1.0 Sys: x\n2.0 UI: OmegaRerollSelection.swf loaded\n";
+        assert_eq!(riven_trigger_line(chunk), "2.0 UI: OmegaRerollSelection.swf loaded");
     }
 }
