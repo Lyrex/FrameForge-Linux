@@ -14,6 +14,7 @@ const TRACKING_TOGGLE_ON = "border-accent! text-accent! bg-accent/10!";
 import type { MatchedFissure } from "../types/worldstate";
 import { useWorldState } from "../worldstate";
 import { fmt } from "../utils";
+import { shortId } from "../lib/unknownItem";
 import { buildable, craftableNow, craftRows } from "../lib/craftPlan";
 import { usePlanCrafts } from "../shared/usePlanCrafts";
 import { CraftCounts } from "../shared/CraftCounts";
@@ -204,6 +205,17 @@ export default function ModularWindow({
 
   // ── Section bodies ───────────────────────────────────────────────────────
 
+  const arrows = (idx: number, len: number, move: (i: number, d: -1 | 1) => void) => (
+    <div className={MW_ITEM_ARROWS}>
+      <button className={MW_ARROW_BTN_ITEM} disabled={idx === 0} onClick={() => move(idx, -1)} title="Move up">
+        <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 5L5 1L9 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+      <button className={MW_ARROW_BTN_ITEM} disabled={idx === len - 1} onClick={() => move(idx, 1)} title="Move down">
+        <svg viewBox="0 0 10 6" fill="none" className={MW_ARROW_SVG_ITEM}><path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+    </div>
+  );
+
   const trackingBody = (
     tracked.length === 0 ? (
       <div className={MW_EMPTY}>Star ☆ items in Foundry to track them.</div>
@@ -211,7 +223,18 @@ export default function ModularWindow({
       <div className={MW_TRACKED_LIST}>
         {tracked.map((id, idx) => {
           const item = craftable.find(c => c.unique_name === id);
-          if (!item) return null;
+          if (!item) return (
+            <div key={id} className={MW_GROUP}>
+              <div className={MW_TRACKED_ROW}>
+                {arrows(idx, tracked.length, moveTracked)}
+                <div className={MW_NAME_AREA}>
+                  <span className={MW_ITEM_NAME + " italic text-muted"} title={`Unknown item: ${id}`}>{shortId(id)}</span>
+                </div>
+                <span className={MW_ITEM_STATUS} title="Not in the catalogue">?</span>
+                <button className={MW_REMOVE_BTN} onClick={() => onUntrack(id)}>×</button>
+              </div>
+            </div>
+          );
           const plan = plans[id];
           const isOwned = (inventory[item.unique_name]?.quantity ?? 0) > 0;
           const needs = plan ? craftRows(plan) : [];
@@ -280,7 +303,13 @@ export default function ModularWindow({
         <div className={MW_FAV_LIST}>
           {favorites.map((id, idx) => {
             const item = catalog.find(c => c.unique_name === id);
-            if (!item) return null;
+            if (!item) return (
+              <div key={id} className={MW_FAV_ITEM}>
+                {arrows(idx, favorites.length, moveFavorite)}
+                <span className={MW_FAV_NAME + " italic text-muted"} title={`Unknown item: ${id}`}>{shortId(id)} (unknown)</span>
+                <button className={MW_FAV_STAR} title="Remove from favorites" onClick={() => onUnfavorite(id)}>★</button>
+              </div>
+            );
             const qty = inventory[id]?.quantity ?? 0;
             return (
               <div key={id} className={MW_FAV_ITEM}>

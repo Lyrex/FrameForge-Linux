@@ -15,6 +15,7 @@ import { TAURI_COMMANDS } from "./constants/tauri";
 import { useCatalog } from "./hooks/useCatalog";
 import type { ArchonShard, CatalogItem, CraftingJob, InventoryItem, RecipeComponent, RecipeComponentStatus, RecipeMap, RelicDropMap } from "./types/items";
 import type { CraftPlan } from "./types/mastery";
+import { missingFrom } from "./lib/unknownItem";
 import { componentStatus, craftableNow, craftRows, distinct, type CraftRow } from "./lib/craftPlan";
 import { usePlanCrafts } from "./shared/usePlanCrafts";
 import { CraftCounts } from "./shared/CraftCounts";
@@ -709,6 +710,17 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       (filterMastered || filterUnmastered || filterOwned || filterUnowned || filterReady) ? inventory : null,
   ]);
 
+  // Tracked ids with no recipe stay visible so tracking never looks like data loss.
+  // They are rendered apart from `visible`, so they never count toward craftable totals.
+  const unknownTracked = useMemo(() => {
+    if (activeCat !== "All") return [];
+    const terms = splitSearchTerms(search);
+    const nameOf = (id: string) => catalog.find(c => c.unique_name === id)?.name ?? id;
+    return missingFrom(tracked, craftable)
+      .map(id => ({ id, name: nameOf(id) }))
+      .filter(u => matchesSearchTerms(terms, u.name));
+  }, [tracked, craftable, catalog, activeCat, search]);
+
   const PAGE_SIZE = pageSize;
   const pageOf = useCallback((items: CatalogItem[]) => items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [page, PAGE_SIZE]);
 
@@ -848,6 +860,13 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
               {craftable.length === 0 ? "No recipes loaded — refresh item list first." : "No items match."}
             </EmptyMessage>
           )}
+          {page === 0 && unknownTracked.map(u => (
+            <div key={u.id} className={FY_TEXT_CARD} title={u.id}>
+              <div className={FY_CTC_NAME}>{u.name}</div>
+              <div className={FY_CTC_META}><span className="italic text-muted">Recipe unknown</span></div>
+              <button className="ml-auto text-muted hover:text-foreground cursor-pointer" title="Untrack" onClick={() => onTrackToggle(u.id)}>★</button>
+            </div>
+          ))}
           {pagedItems.map(item => (
             <CraftCard
               key={item.unique_name}
