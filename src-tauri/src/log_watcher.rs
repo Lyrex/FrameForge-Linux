@@ -612,9 +612,56 @@ pub(crate) fn collect_ee_log_names(
     }
 }
 
+/// Where a squad-size hint came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HintSource {
+    RelicCount,
+    Handshake,
+}
+
+/// Expected number of reward cards, with the evidence it rests on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SquadHint {
+    pub(crate) size: usize,
+    pub(crate) source: HintSource,
+}
+
+impl SquadHint {
+    #[cfg(test)]
+    pub(crate) fn handshake(size: usize) -> Self {
+        Self { size, source: HintSource::Handshake }
+    }
+
+    pub(crate) fn describe(self) -> String {
+        let source = match self.source {
+            HintSource::RelicCount => "relic count",
+            HintSource::Handshake => "VoidProjections handshake",
+        };
+        format!("{} players (from {})", self.size, source)
+    }
+}
+
+fn is_dismiss_line(lower: &str) -> bool {
+    lower.contains("relic reward screen shut down")
+        || lower.contains("closevoidprojectionrewardscreen")
+        || lower.contains("matchingservice::endsession")
+}
+
 /// Collect the distinct relic projection paths announced while squad loadouts download.
-pub(crate) fn collect_session_relics(text: &str, session_relics: &mut Vec<String>) {
+///
+/// `round_relics` holds only the relics loaded since the last dismiss line, in
+/// log order, so a chunk that spans a dismiss splits the rounds correctly.
+/// `session_relics` outlives dismisses: the next round's relic loads between
+/// the dismiss and the relic screen closing, and the OCR prefilter needs it.
+pub(crate) fn collect_session_relics(
+    text: &str,
+    session_relics: &mut Vec<String>,
+    round_relics: &mut Vec<String>,
+) {
     for line in text.lines() {
+        if is_dismiss_line(&line.to_ascii_lowercase()) {
+            round_relics.clear();
+        }
         if line.contains("Resource load completed")
             && line.contains("/Lotus/Types/Game/Projections/")
         {
@@ -622,6 +669,9 @@ pub(crate) fn collect_session_relics(text: &str, session_relics: &mut Vec<String
                 let path = line[paren + 1..].split(')').next().unwrap_or("").trim();
                 if !path.is_empty() && !session_relics.iter().any(|relic| relic == path) {
                     session_relics.push(path.to_string());
+                }
+                if !path.is_empty() && !round_relics.iter().any(|relic| relic == path) {
+                    round_relics.push(path.to_string());
                 }
             }
         }
@@ -636,7 +686,11 @@ pub(crate) fn collect_session_relics(text: &str, session_relics: &mut Vec<String
 /// Reads the last `BACKFILL_BYTES` of EE.log and only considers text after the
 /// most recent dismiss marker in that window (mirroring the live clear-on-dismiss
 /// behavior), so relics from an already-closed earlier cycle aren't seeded in.
-pub(crate) fn seed_session_relics(log_path: &std::path::Path, session_relics: &mut Vec<String>) {
+pub(crate) fn seed_session_relics(
+    log_path: &std::path::Path,
+    session_relics: &mut Vec<String>,
+    round_relics: &mut Vec<String>,
+) {
     use std::io::{Read, Seek, SeekFrom};
     const BACKFILL_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -657,7 +711,7 @@ pub(crate) fn seed_session_relics(log_path: &std::path::Path, session_relics: &m
         .filter_map(|marker| lower.rfind(marker))
         .max();
     let scan_from = last_dismiss_pos.unwrap_or(0);
-    collect_session_relics(&text[scan_from..], session_relics);
+    collect_session_relics(&text[scan_from..], session_relics, round_relics);
 }
 
 #[derive(Default)]
@@ -705,7 +759,7 @@ impl VoidProjectionState {
 pub(crate) fn collect_void_projection_state(
     text: &str,
     state: &mut VoidProjectionState,
-    squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
     own_item_shared: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) {
     for line in text.lines() {
@@ -747,7 +801,7 @@ pub(crate) fn collect_void_projection_state(
             } else if lower.contains("has reward info for all players now") {
                 let squad_total = (1 + state.other_ids.len()).clamp(1, 4);
                 if let Ok(mut size) = squad_size.lock() {
-                    *size = Some(squad_total);
+                    *size = Some(SquadHint { size: squad_total, source: HintSource::Handshake });
                 }
                 state.in_sequence = false;
                 state.sequence_completed = true;
@@ -1112,8 +1166,8 @@ pub(crate) fn prepare_reward_session(
 pub(crate) fn prepare_reward_trigger(
     app: &tauri::AppHandle,
     squad_names: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
-    session_relics: &[String],
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
+    round_relics: &[String],
 ) {
     if let Ok(local_player) = app.state::<AppState>().local_player_name.lock() {
         if let Some(name) = local_player.as_ref() {
@@ -1124,11 +1178,19 @@ pub(crate) fn prepare_reward_trigger(
             }
         }
     }
-    let relic_hint = session_relics.len().min(4);
+    seed_relic_hint(squad_size, round_relics);
+}
+
+fn seed_relic_hint(
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
+    round_relics: &[String],
+) {
+    let relic_hint = round_relics.len().min(4);
     if relic_hint >= 1 {
         if let Ok(mut hint) = squad_size.lock() {
-            if hint.is_none() {
-                *hint = Some(relic_hint);
+            // A handshake count is exact; an earlier relic count is only a guess.
+            if hint.is_none_or(|held| held.source == HintSource::RelicCount) {
+                *hint = Some(SquadHint { size: relic_hint, source: HintSource::RelicCount });
             }
         }
     }
@@ -1136,7 +1198,7 @@ pub(crate) fn prepare_reward_trigger(
 
 /// Give the VoidProjections sequence a short window to provide an OCR card-count hint.
 pub(crate) async fn wait_for_squad_hint(
-    squad_size: &std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+    squad_size: &std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
 ) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
     while std::time::Instant::now() < deadline {
@@ -1151,7 +1213,7 @@ pub(crate) async fn wait_for_squad_hint(
 pub(crate) async fn capture_reward_items(
     app: &tauri::AppHandle,
     catalog: std::sync::Arc<Vec<(String, String)>>,
-    squad_size: std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+    squad_size: std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
     squad_names: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     own_item: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) -> Option<RewardOcrResult> {
@@ -1819,8 +1881,9 @@ mod login_scan_tests {
 #[cfg(test)]
 mod void_projection_tests {
     use super::{
-        collect_void_projection_state, prepare_reward_session, reward_trigger_line,
-        riven_trigger_line, RewardTrigger, VoidProjectionState,
+        collect_session_relics, collect_void_projection_state, prepare_reward_session,
+        reward_trigger_line, riven_trigger_line, seed_relic_hint, HintSource, RewardTrigger,
+        SquadHint, VoidProjectionState,
     };
     use std::sync::{Arc, Mutex};
 
@@ -1832,17 +1895,75 @@ mod void_projection_tests {
 100.400 Script [Info]: Still waiting on response from 3c4d\n\
 100.500 Script [Info]: Client has reward info for all players now\n";
 
+    fn relic_loads(paths: &[&str]) -> String {
+        paths
+            .iter()
+            .map(|path| format!("1.0 Sys [Info]: Resource load completed ({path})\n"))
+            .collect()
+    }
+
+    const DISMISS: &str = "2.0 Script [Info]: ProjectionRewardChoice.lua: Relic reward screen shut down\n";
+
+    #[test]
+    fn each_round_seeds_the_hint_from_its_own_relics() {
+        let (mut session, mut round) = (Vec::new(), Vec::new());
+        let hint = Arc::new(Mutex::new(None));
+        let round_one = ["A", "B", "C"].map(|name| format!("/Lotus/Types/Game/Projections/{name}"));
+        collect_session_relics(&relic_loads(&round_one.each_ref().map(String::as_str)), &mut session, &mut round);
+        collect_session_relics(DISMISS, &mut session, &mut round);
+        // Same paths again: the second round loads the squad's relics afresh.
+        collect_session_relics(&relic_loads(&round_one.each_ref().map(String::as_str)), &mut session, &mut round);
+
+        seed_relic_hint(&hint, &round);
+
+        assert_eq!(
+            *hint.lock().expect("test holds the only lock"),
+            Some(SquadHint { size: 3, source: HintSource::RelicCount }),
+        );
+        assert_eq!(session.len(), 3);
+    }
+
+    #[test]
+    fn a_relic_loaded_after_the_dismiss_counts_toward_the_next_round() {
+        let (mut session, mut round) = (Vec::new(), Vec::new());
+        let text = format!(
+            "{}{DISMISS}{}",
+            relic_loads(&["/Lotus/Types/Game/Projections/A", "/Lotus/Types/Game/Projections/B"]),
+            relic_loads(&["/Lotus/Types/Game/Projections/C"]),
+        );
+
+        collect_session_relics(&text, &mut session, &mut round);
+
+        assert_eq!(round, ["/Lotus/Types/Game/Projections/C"]);
+        assert_eq!(session.len(), 3, "the prefilter keeps every relic of the mission");
+    }
+
+    #[test]
+    fn a_handshake_hint_is_not_replaced_by_a_relic_count() {
+        let hint = Arc::new(Mutex::new(Some(SquadHint::handshake(2))));
+        seed_relic_hint(&hint, &["a".into(), "b".into(), "c".into()]);
+        assert_eq!(*hint.lock().expect("test holds the only lock"), Some(SquadHint::handshake(2)));
+    }
+
+    #[test]
+    fn the_hint_names_its_source() {
+        let relic = SquadHint { size: 3, source: HintSource::RelicCount }.describe();
+        let handshake = SquadHint::handshake(3).describe();
+        assert_eq!(relic, "3 players (from relic count)");
+        assert_eq!(handshake, "3 players (from VoidProjections handshake)");
+    }
+
     #[test]
     fn a_completed_sequence_sets_the_squad_size_and_fires_once() {
         let dir = tempfile::tempdir().expect("system temp dir is writable");
         let session_log = dir.path().join("session.txt");
-        let squad_size = Arc::new(Mutex::new(Some(4)));
+        let squad_size = Arc::new(Mutex::new(Some(SquadHint { size: 4, source: HintSource::RelicCount })));
         let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();
 
         collect_void_projection_state(SEQUENCE, &mut state, &squad_size, &own_item);
 
-        assert_eq!(*squad_size.lock().expect("test holds the only lock"), Some(3));
+        assert_eq!(*squad_size.lock().expect("test holds the only lock"), Some(SquadHint::handshake(3)));
         assert_eq!(
             own_item.lock().expect("test holds the only lock").as_deref(),
             Some("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel"),

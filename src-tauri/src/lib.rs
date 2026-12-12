@@ -77,7 +77,7 @@ pub struct OcrParams<'a> {
     game_h: u32,
     catalog: &'a [(String, String)],
     capture_info: &'a str,
-    hint_squad_size: Option<usize>,
+    hint_squad_size: Option<log_watcher::SquadHint>,
     player_names: &'a [String],
     own_item: Option<&'a str>,
     /// Where an empty read leaves the captured frame.
