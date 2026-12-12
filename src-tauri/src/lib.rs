@@ -249,7 +249,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ) = match cached_catalogue {
         Some(c) => (
             patch_catalogue_items(c.items, &corrections),
-            mastery_recipe::normalize_recipes(c.recipes),
+            mastery_recipe::with_correction_names(mastery_recipe::normalize_recipes(c.recipes), &corrections),
             c.relic_drops,
             patch_drop_locations(c.drop_locations),
             c.relic_rewards,

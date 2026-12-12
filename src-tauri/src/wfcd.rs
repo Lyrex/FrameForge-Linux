@@ -1757,13 +1757,15 @@ fn fetch_from_wfcd(
     // The actual relic-drop blueprint (XakuPrimeChassisBlueprint) is absent.
     // Fix: rename component-path items to strip " Blueprint", add the real blueprint.
     {
-        // result_type → blueprint_unique, restricted to WarframeRecipes components
+        // result_type → blueprint_unique, restricted to Warframe and Archwing components
+        let is_part_path = |p: &str| p.starts_with("/Lotus/Types/Recipes/WarframeRecipes/")
+            || p.starts_with("/Lotus/Types/Recipes/ArchwingRecipes/");
         let warframe_component_map: HashMap<String, String> = export_recipes
             .iter()
             .filter(|(result_type, recipe)| {
-                result_type.starts_with("/Lotus/Types/Recipes/WarframeRecipes/") &&
+                is_part_path(result_type) &&
                 !result_type.ends_with("Blueprint") &&
-                recipe.blueprint_unique.starts_with("/Lotus/Types/Recipes/WarframeRecipes/")
+                is_part_path(&recipe.blueprint_unique)
             })
             .map(|(rt, recipe)| (rt.clone(), recipe.blueprint_unique.clone()))
             .collect();
@@ -2273,7 +2275,13 @@ mod tests {
             (FROST_CHASSIS_BP.to_string(), "Frost Chassis Blueprint".to_string()),
             (FERRITE.to_string(), "Ferrite".to_string()),
         ]);
-        assert_eq!(names("/Lotus/Powersuits/Archwing/DemolitionJetPack/DemolitionJetPack")[1], (ELYTRON_HARNESS_BP.to_string(), "Elytron Harness Blueprint".to_string()));
+        assert_eq!(names("/Lotus/Powersuits/Archwing/DemolitionJetPack/DemolitionJetPack")[..2], [
+            (ELYTRON_HARNESS.to_string(), "Elytron Harness".to_string()),
+            (ELYTRON_HARNESS_BP.to_string(), "Elytron Harness Blueprint".to_string()),
+        ]);
+        let listed = |unique: &str| out.items.iter().find(|i| i.unique_name == unique).map(|i| (i.name.as_str(), i.category.as_str()));
+        assert_eq!(listed(ELYTRON_HARNESS), Some(("Elytron Harness", "Parts")));
+        assert_eq!(listed(ELYTRON_HARNESS_BP), Some(("Elytron Harness Blueprint", "Blueprints")));
         let price = |name: &str| out.items.iter().find(|i| i.name == name).expect("listed").bp_cost;
         assert_eq!((price("Astilla"), price("Frost")), (Some(20_000), None));
         let at = |unique: &str| out.drop_locations.get(unique).map(|v| v.iter().map(|d| d.location.as_str()).collect::<Vec<_>>());
