@@ -259,7 +259,7 @@ fn trimmed(v: f64, decimals: usize) -> String {
 
 fn format_value(unit: Unit, v: f64) -> String {
     // Negative values already carry their sign.
-    let sign = if v >= 0.0 { "+" } else { "" };
+    let sign = if v.is_sign_positive() { "+" } else { "" };
     match unit {
         Unit::Percent => format!("{sign}{}%", trimmed(v * 100.0, 1)),
         Unit::Multiplier => format!("x{}", trimmed(1.0 + v, 2)),
@@ -423,6 +423,9 @@ mod tests {
         assert_eq!(format_value(Percent, 0.72), "+72%");
         assert_eq!(format_value(Percent, 0.725), "+72.5%");
         assert_eq!(format_value(Percent, -0.30), "-30%");
+        assert_eq!(format_value(Percent, -0.395), "-39.5%");
+        // An uncapped curse at the bottom of its range computes to -0.0.
+        assert_eq!(format_value(Percent, -0.0), "-0%");
         assert_eq!(format_value(Multiplier, 0.3), "x1.3");
         assert_eq!(format_value(Multiplier, -0.19), "x0.81");
         assert_eq!(format_value(Metres, 1.7), "+1.7");
