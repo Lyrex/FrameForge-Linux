@@ -98,6 +98,6 @@ test("tolerates a payload missing every section", () => {
   const inv = parseCompanionInventory({});
   assert.deepEqual(inv.quantities, {});
   assert.deepEqual(inv.modCopies, []);
-  assert.equal(inv.consumedSuits, null);
+  assert.deepEqual(inv.consumedSuits, []);
   assert.equal(inv.playerLevel, null);
 });

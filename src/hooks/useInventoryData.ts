@@ -288,7 +288,8 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   }, []);
 
   // ── Warframe API ───────────────────────────────────────────────────────────
-  // Everything here fills gaps only: a value the memory scanner reported wins.
+  // The memory scanner's values win, so every merge below lets the state
+  // already present override the API's values.
   const prevApiQtyRef = useRef<QuantityMap>({});
   const showApiInventory = (inv: ApiInventory) => {
     prevApiQtyRef.current = inv.quantities;
@@ -316,7 +317,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     const stored: ApiInventory = {
       quantities: inv.quantities,
       modCopies: inv.modCopies,
-      consumedSuits: inv.consumedSuits ?? [],
+      consumedSuits: inv.consumedSuits,
       rivens: inv.rivens,
     };
     showApiInventory(stored);

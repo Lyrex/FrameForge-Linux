@@ -122,7 +122,6 @@ pub struct AppState {
     /// When true, save a timestamped inventory blob to blobs/ on each full scan pass.
     pub blob_log_enabled: Arc<AtomicBool>,
     pub blob_log_dir: PathBuf,
-    /// When true, save each raw Warframe API response to `api_log_dir`.
     pub api_log_enabled: Arc<AtomicBool>,
     pub api_log_dir: PathBuf,
     /// Checked in the API commands too, so they refuse even when invoked directly.

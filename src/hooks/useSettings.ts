@@ -212,8 +212,8 @@ export function useSettings(): UseSettingsReturn {
         const s = JSON.parse(json) as SettingsFile;
         if (typeof s.memoryScannerEnabled === "boolean") setMemoryScannerEnabled(s.memoryScannerEnabled);
         if (typeof s.blobLogEnabled === "boolean") setBlobLogEnabled(s.blobLogEnabled);
-        // Not the older `companionApiEnabled` key: a value left from a past
-        // version must not opt anyone back in.
+        // This reads a new key, so a `companionApiEnabled` value left by a past
+        // version cannot opt anyone back in.
         if (typeof s.warframeApiEnabled === "boolean") setWarframeApiEnabled(s.warframeApiEnabled);
         if (typeof s.apiLogEnabled === "boolean") setApiLogEnabled(s.apiLogEnabled);
         if (typeof s.wfmWhisperLogEnabled === "boolean") setWfmWhisperLogEnabled(s.wfmWhisperLogEnabled);

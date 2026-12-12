@@ -335,12 +335,13 @@ fn scan_credential_regions(
     process: &dyn ProcessHandle,
     regions: impl IntoIterator<Item = MemoryRegionInfo>,
 ) -> Option<(String, String, String)> {
-    // Anything larger is a texture or heap arena, not the small login JSON,
-    // and reading it would copy hundreds of megabytes per scan.
+    // A mapping this large holds textures or a heap arena. Reading it would
+    // copy hundreds of megabytes per scan to find a small login JSON.
     const MAX_REGION: usize = 128 * 1024 * 1024;
 
-    // Not routed through `walk_regions`: its 64 MiB chunks would split the
-    // larger mappings accepted here and lose a match across the boundary.
+    // This reads each mapping whole. `walk_regions` reads in 64 MiB chunks,
+    // which would split the larger mappings accepted here and could lose a
+    // match across the boundary.
     let mut buffer = Vec::new();
     for region in regions {
         if region.is_executable || !region.is_readable || region.region_size > MAX_REGION {
@@ -432,7 +433,6 @@ pub fn dump_inventory_regions(max_hits: usize) -> Vec<String> {
     results
 }
 
-/// Context around the request strings the game builds its API calls from.
 pub fn scan_api_url_strings() -> Result<Vec<String>, String> {
     const NEEDLES: &[&[u8]] = &[
         b"/API/PHP/",

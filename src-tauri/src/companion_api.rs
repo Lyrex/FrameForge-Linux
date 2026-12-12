@@ -19,7 +19,7 @@ fn truncate(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// Reads the session the game holds after login; no password is ever handled.
+/// The game keeps this session in memory after login, so the app never handles a password.
 #[tauri::command]
 pub(crate) async fn scan_warframe_credentials(state: State<'_, AppState>) -> Result<(String, String, String), String> {
     require_enabled(&state)?;
@@ -55,8 +55,8 @@ fn fetch_inventory_sync(
     steam_id: &str,
     log_dir: Option<std::path::PathBuf>,
 ) -> Result<serde_json::Value, String> {
-    // An account inventory runs to several megabytes, past ureq's 10 MB
-    // default for `read_to_string` on large accounts.
+    // ureq's `read_to_string` refuses bodies over 10 MB by default, and a large
+    // account's inventory can come close to that.
     const MAX_BODY: u64 = 64 * 1024 * 1024;
     let endpoints = [
         "https://api.warframe.com/api/inventory.php",
@@ -99,8 +99,7 @@ fn fetch_inventory_sync(
     Err(last_err)
 }
 
-/// Raises mastery ranks from API affinity in the Mastery tab's record; a
-/// higher rank always wins. Returns the ranks so the UI shows the same numbers.
+/// Returns the ranks so the UI shows the same numbers the Mastery tab stores.
 #[tauri::command]
 pub(crate) fn save_mastery_data(
     app: tauri::AppHandle,
@@ -125,9 +124,9 @@ pub(crate) struct ApiModCopy {
     pub(crate) count: i64,
 }
 
-/// The last Warframe API poll. Kept out of the inventory cache because that
-/// file seeds the scanner's own state at startup, where API values would pass
-/// for scanned ones.
+/// This file is separate from the inventory cache because that cache seeds the
+/// scanner's state at startup, and API values stored there would pass for
+/// scanned ones.
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct ApiInventory {
@@ -162,8 +161,8 @@ pub(crate) fn save_api_inventory(state: State<'_, AppState>, inventory: ApiInven
     atomic_write(&api_inventory_path(&state), &json).map_err(|e| e.to_string())
 }
 
-/// Owned rivens from the last scan. The scanner reads every riven from one
-/// blob, so the API list stands in only when the scanner has none.
+/// The scanner reads every riven from one blob, so the API list stands in only
+/// when the scanner has none.
 #[tauri::command]
 pub(crate) async fn get_rivens(state: State<'_, AppState>) -> Result<Vec<memory_scanner::BlobRivenEntry>, String> {
     let path = state.inventory_state_cache_path.clone();

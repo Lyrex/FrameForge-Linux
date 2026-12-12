@@ -431,7 +431,6 @@ export default function App() {
     for (const path of allPaths) {
       const cat = pathToCatalog.get(path);
       const name = cat?.name ?? path;
-      // The Warframe API only fills items the scanner never reported.
       let qty = quantities[path] ?? (warframeApiEnabled && !(path in scannerMods) ? apiQuantities[path] ?? 0 : 0);
       if (scannerMods[path]) qty = Math.max(qty, scannerMods[path].total);
       if (subsummedWarframes.has(path)) qty = 0;

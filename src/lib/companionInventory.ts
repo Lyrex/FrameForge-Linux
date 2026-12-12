@@ -6,11 +6,10 @@ export interface CompanionInventory {
   quantities: QuantityMap;
   modCopies: ModCopy[];
   rivens: BlobRivenEntry[];
-  /** Highest affinity reported per item, owned or not. */
+  /** Holds the highest affinity seen per item, including items the account no longer owns. */
   xp: Record<string, number>;
   shards: Record<string, RawArchonShard[]>;
-  /** Null when the payload has no InfestedFoundry section. */
-  consumedSuits: string[] | null;
+  consumedSuits: string[];
   pendingRecipes: { unique_name: string; completion_ms: number }[];
   playerLevel: number | null;
 }
@@ -33,7 +32,7 @@ const blankRiven = (item_type: string): BlobRivenEntry => ({
   mod_rank: 0, count: 1, rerolls: 0,
 });
 
-/** Parses an inventory.php response. The payload is DE's and changes without notice, so every section is optional. */
+/** DE changes this payload without notice, so the parser treats every section as optional. */
 export function parseCompanionInventory(raw: unknown): CompanionInventory {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const data: any = raw ?? {};
@@ -129,10 +128,9 @@ export function parseCompanionInventory(raw: unknown): CompanionInventory {
     shards[suit.ItemType] = upgrades.map(u => ({ color: u.Color ?? "", upgrade_type: u.UpgradeType ?? "" }));
   }
 
-  const consumed = data.InfestedFoundry?.ConsumedSuits;
-  const consumedSuits = Array.isArray(consumed)
-    ? consumed.map(e => (typeof e === "string" ? e : e?.s ?? e?.ItemType ?? "")).filter(Boolean)
-    : null;
+  const consumedSuits: string[] = list(data.InfestedFoundry?.ConsumedSuits)
+    .map(e => (typeof e === "string" ? e : e?.s ?? e?.ItemType ?? ""))
+    .filter(Boolean);
 
   const pendingRecipes = list(data.PendingRecipes)
     .filter(r => r.ItemType)

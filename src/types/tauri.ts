@@ -142,7 +142,6 @@ export interface BlobStatusPayload {
 
 export type WarframeCredentials = [accountId: string, nonce: string, steamId: string];
 
-/** The last Warframe API poll, as stored by `save_api_inventory`. */
 export interface ApiInventory {
   quantities: QuantityMap;
   modCopies: ModCopy[];
