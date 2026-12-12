@@ -15,7 +15,7 @@ use tracing::{debug, error, info, warn};
 use crate::mem_regions::{ProcessRegions, RegionSource, RegionStats};
 use crate::memory_scanner::{
     cold_log_search_due, looks_like_log_buffer, newest_sync_timestamp, probe_outcome,
-    scan_cached_blob, stitch_blobs, sync_marker_is_new,
+    scan_auth_credentials, scan_cached_blob, scan_steam_id, stitch_blobs, sync_marker_is_new,
     BlobInventory, ScanOutcome, LAST_LOG_REGION, LOG_LINE_MARKER,
     LOG_SEARCH_BACKOFF, LOG_SEARCH_BACKOFF_PROBES, MAX_LOG_REGION, MAX_SCAN,
 };
@@ -320,6 +320,49 @@ fn walk_regions(
     Ok(())
 }
 
+// ==============================================================================
+// Credentials
+// ==============================================================================
+
+pub fn scan_warframe_credentials_process() -> Result<(String, String, String), String> {
+    let pid = Platform::find_warframe_pid().ok_or("Warframe is not running")?;
+    let process = Platform::open_process(pid)?;
+    let regions: Vec<MemoryRegionInfo> = process.regions_from(0).collect();
+    scan_credential_regions(process.as_ref(), regions).ok_or_else(|| {
+        "Credentials not found in memory. Make sure you are in the orbiter (not loading screen) \
+         and Warframe has been running for a few minutes."
+            .into()
+    })
+}
+
+fn scan_credential_regions(
+    process: &dyn ProcessHandle,
+    regions: impl IntoIterator<Item = MemoryRegionInfo>,
+) -> Option<(String, String, String)> {
+    // Anything larger is a texture or heap arena, not the small login JSON,
+    // and reading it would copy hundreds of megabytes per scan.
+    const MAX_REGION: usize = 128 * 1024 * 1024;
+
+    // Not routed through `walk_regions`: its 64 MiB chunks would split the
+    // larger mappings accepted here and lose a match across the boundary.
+    let mut buffer = Vec::new();
+    for region in regions {
+        if region.is_executable || !region.is_readable || region.region_size > MAX_REGION {
+            continue;
+        }
+        buffer.resize(region.region_size, 0);
+        let read = process.read_into(region.base_address, &mut buffer);
+        if read == 0 {
+            continue;
+        }
+        let data = &buffer[..read];
+        if let Some((id, nonce)) = scan_auth_credentials(data) {
+            return Some((id, nonce, scan_steam_id(data).unwrap_or_default()));
+        }
+    }
+    None
+}
+
 /// Open the process and discover its regions, then delegate to
 /// [`walk_regions`]. The one-shot diagnostic tools below only ever walk once,
 /// so they keep this single-call shape rather than plumbing a process handle
@@ -391,6 +434,49 @@ pub fn dump_inventory_regions(max_hits: usize) -> Vec<String> {
         results.push("No matches found".to_string());
     }
     results
+}
+
+/// Context around the request strings the game builds its API calls from.
+pub fn scan_api_url_strings() -> Result<Vec<String>, String> {
+    const NEEDLES: &[&[u8]] = &[
+        b"/API/PHP/",
+        b"inventory.php",
+        b"login.php",
+        b"warframe.com/A",
+        b"Nonce",
+        b"accountId",
+    ];
+    const MAX_RESULTS: usize = 40;
+
+    let pid = Platform::find_warframe_pid().ok_or("Warframe is not running")?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut found: Vec<String> = Vec::new();
+
+    walk_linux_regions(pid, |region| !region.is_executable, deadline, |_, data| {
+        for needle in NEEDLES {
+            for position in memmem::find_iter(data, needle) {
+                let start = position.saturating_sub(30);
+                let end = (position + 100).min(data.len());
+                let context: String = data[start..end]
+                    .iter()
+                    .map(|&byte| if (0x20..0x7f).contains(&byte) { byte as char } else { ' ' })
+                    .collect();
+                let trimmed = context.split_whitespace().collect::<Vec<_>>().join(" ");
+                // Near-identical strings appear in thousands of copies, so the
+                // first 30 characters act as the deduplication key.
+                let key = &trimmed[..trimmed.len().min(30)];
+                if !found.iter().any(|seen| seen.contains(key)) {
+                    found.push(format!("[{}] {}", String::from_utf8_lossy(needle), trimmed));
+                }
+                if found.len() >= MAX_RESULTS {
+                    return false;
+                }
+            }
+        }
+        true
+    })?;
+
+    Ok(found)
 }
 
 #[tracing::instrument(level = "info", skip_all)]
@@ -539,6 +625,29 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn credential_scan_skips_executable_and_reads_data_regions() {
+        let code = br#"{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","Nonce":111111111}"#.to_vec();
+        let data = br#"{"id":"594144e63ade7f2f2091c48e","Nonce":123456789,"steamId=76561198000000000"}"#.to_vec();
+        let regions = vec![
+            MemoryRegionInfo { is_executable: true, ..region(&code) },
+            region(&data),
+        ];
+        let process = Platform::open_process(std::process::id()).expect("current process is readable");
+
+        let found = scan_credential_regions(process.as_ref(), regions);
+
+        assert_eq!(
+            found,
+            Some((
+                "594144e63ade7f2f2091c48e".to_string(),
+                "123456789".to_string(),
+                "76561198000000000".to_string(),
+            ))
+        );
+    }
 
     /// The probe answers without walking memory, so what matters is that each
     /// cached-region result maps onto the outcome the caller's escalation

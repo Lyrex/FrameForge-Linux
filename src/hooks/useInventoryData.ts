@@ -5,8 +5,45 @@ import { mark } from "../startupMark";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
-import type { ChangeLogEntry, InventoryUpdate, ResolvedCompanion } from "../types/inventory";
-import type { ItemListStatus } from "../types/tauri";
+import type { ChangeLogEntry, InventoryUpdate, ModCopy, RawArchonShard, ResolvedCompanion } from "../types/inventory";
+import type { ItemListStatus, WarframeCredentials } from "../types/tauri";
+import { parseCompanionInventory } from "../lib/companionInventory";
+
+type Shard = { type: string; tauforged: boolean; color: string; boost?: string };
+
+const SHARD_COLORS: { prefix: string; type: string; colorHex: string; tauHex: string }[] = [
+  { prefix: "ACC_RED",    type: "Crimson",  colorHex: "#e04040", tauHex: "#ff7070" },
+  { prefix: "ACC_BLUE",   type: "Azure",    colorHex: "#4488ff", tauHex: "#77aaff" },
+  { prefix: "ACC_GREEN",  type: "Viridian", colorHex: "#44cc66", tauHex: "#66ff99" },
+  { prefix: "ACC_YELLOW", type: "Amber",    colorHex: "#ffaa00", tauHex: "#ffcc44" },
+  { prefix: "ACC_PURPLE", type: "Violet",   colorHex: "#9944ff", tauHex: "#bb77ff" },
+];
+const INT_TO_ACC = ["ACC_RED","ACC_BLUE","ACC_GREEN","ACC_YELLOW","ACC_PURPLE"];
+
+function toShards(raw: Record<string, RawArchonShard[]>): Record<string, Shard[]> {
+  const parsed: Record<string, Shard[]> = {};
+  for (const [wfPath, shards] of Object.entries(raw)) {
+    parsed[wfPath] = shards.map(s => {
+      let color = s.color.toUpperCase();
+      if (/^\d+$/.test(color)) {
+        const n = parseInt(color);
+        color = INT_TO_ACC[n % 5] ?? color;
+      }
+      const tauforged = color.includes("MYTHIC") || color.includes("TAU") || parseInt(s.color) >= 5;
+      const entry = SHARD_COLORS.find(e => color.startsWith(e.prefix));
+      const colorInfo = entry ?? { type: "Unknown", colorHex: "#b0b0b0", tauHex: "#d0d0d0" };
+      const seg = s.upgrade_type.split("/").pop() ?? "";
+      const boostRaw = seg.replace(/^ArchonCrystalUpgrade(?:Warframe|Companion)?/, "");
+      const boost = boostRaw.replace(/([A-Z])/g, " $1").trim() || undefined;
+      return { type: colorInfo.type, tauforged, color: tauforged ? colorInfo.tauHex : colorInfo.colorHex, boost };
+    });
+  }
+  return parsed;
+}
+
+/** Poll interval while the API has not answered yet, and once it has. */
+const API_RETRY_MS = 60_000;
+const API_REFRESH_MS = 300_000;
 
 interface UseInventoryDataReturn {
   // State
@@ -35,6 +72,9 @@ interface UseInventoryDataReturn {
   imgCacheDir: string;
   itemsRefreshKey: number;
   companions: ResolvedCompanion[];
+  apiQuantities: QuantityMap;
+  apiModCopies: ModCopy[];
+  wfConnected: boolean;
 
   // Refs
   catalogRef: React.MutableRefObject<CatalogItem[]>;
@@ -58,7 +98,7 @@ interface UseInventoryDataReturn {
   setPlayerName: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
-export function useInventoryData(): UseInventoryDataReturn {
+export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataReturn {
   // ── State ───────────────────────────────────────────────────────────────────
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [quantities, setQuantities] = useState<QuantityMap>({});
@@ -85,6 +125,9 @@ export function useInventoryData(): UseInventoryDataReturn {
   const [imgCacheDir, setImgCacheDir] = useState("");
   const [itemsRefreshKey, setItemsRefreshKey] = useState(0);
   const [companions, setCompanions] = useState<ResolvedCompanion[]>([]);
+  const [apiQuantities, setApiQuantities] = useState<QuantityMap>({});
+  const [apiModCopies, setApiModCopies] = useState<ModCopy[]>([]);
+  const [wfConnected, setWfConnected] = useState(false);
 
   // ── Refs ────────────────────────────────────────────────────────────────────
   const inventoryReadyRef = useRef(false);
@@ -208,32 +251,7 @@ export function useInventoryData(): UseInventoryDataReturn {
         setScannerMods(p.mods);
       }
       if (p.socketed_shards) {
-        const SHARD_COLORS: { prefix: string; type: string; colorHex: string; tauHex: string }[] = [
-          { prefix: "ACC_RED",    type: "Crimson",  colorHex: "#e04040", tauHex: "#ff7070" },
-          { prefix: "ACC_BLUE",   type: "Azure",    colorHex: "#4488ff", tauHex: "#77aaff" },
-          { prefix: "ACC_GREEN",  type: "Viridian", colorHex: "#44cc66", tauHex: "#66ff99" },
-          { prefix: "ACC_YELLOW", type: "Amber",    colorHex: "#ffaa00", tauHex: "#ffcc44" },
-          { prefix: "ACC_PURPLE", type: "Violet",   colorHex: "#9944ff", tauHex: "#bb77ff" },
-        ];
-        const INT_TO_ACC = ["ACC_RED","ACC_BLUE","ACC_GREEN","ACC_YELLOW","ACC_PURPLE"];
-        const parsed: Record<string, { type: string; tauforged: boolean; color: string; boost?: string }[]> = {};
-        for (const [wfPath, shards] of Object.entries(p.socketed_shards)) {
-          parsed[wfPath] = shards.map(s => {
-            let raw = s.color.toUpperCase();
-            if (/^\d+$/.test(raw)) {
-              const n = parseInt(raw);
-              raw = INT_TO_ACC[n % 5] ?? raw;
-            }
-            const tauforged = raw.includes("MYTHIC") || raw.includes("TAU") || parseInt(s.color) >= 5;
-            const entry = SHARD_COLORS.find(e => raw.startsWith(e.prefix));
-            const colorInfo = entry ?? { type: "Unknown", colorHex: "#b0b0b0", tauHex: "#d0d0d0" };
-            const seg = s.upgrade_type.split("/").pop() ?? "";
-            const boostRaw = seg.replace(/^ArchonCrystalUpgrade(?:Warframe|Companion)?/, "");
-            const boost = boostRaw.replace(/([A-Z])/g, " $1").trim() || undefined;
-            const color = tauforged ? colorInfo.tauHex : colorInfo.colorHex;
-            return { type: colorInfo.type, tauforged, color, boost };
-          });
-        }
+        const parsed = toShards(p.socketed_shards);
         if (p.is_full_pass) {
           setArchonShards(parsed);
         } else if (Object.keys(parsed).length > 0) {
@@ -269,6 +287,91 @@ export function useInventoryData(): UseInventoryDataReturn {
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
+  // ── Warframe API ───────────────────────────────────────────────────────────
+  // Everything here fills gaps only: a value the memory scanner reported wins.
+  const prevApiQtyRef = useRef<QuantityMap>({});
+  const applyApiInventory = (raw: unknown) => {
+    const inv = parseCompanionInventory(raw);
+
+    const prev = prevApiQtyRef.current;
+    if (Object.keys(prev).length > 0) {
+      const changes = [...new Set([...Object.keys(prev), ...Object.keys(inv.quantities)])]
+        .filter(k => (prev[k] ?? 0) !== (inv.quantities[k] ?? 0))
+        .map(k => ({ item_name: k, old_qty: prev[k] ?? 0, new_qty: inv.quantities[k] ?? 0 }));
+      if (changes.length > 0) invoke(TAURI_COMMANDS.LOG_API_CHANGES, { changes }).catch(() => {});
+    }
+    prevApiQtyRef.current = inv.quantities;
+    setApiQuantities(inv.quantities);
+    setApiModCopies(inv.modCopies);
+
+    if (inv.playerLevel != null) setMasteryRank(prev => prev ?? inv.playerLevel);
+    const shards = toShards(inv.shards);
+    if (Object.keys(shards).length > 0) setArchonShards(prev => ({ ...shards, ...prev }));
+    if (inv.consumedSuits && inv.consumedSuits.length > 0) {
+      setSubsummedWarframes(prev => new Set([...prev, ...inv.consumedSuits!]));
+    }
+    if (inv.pendingRecipes.length > 0) {
+      setCrafting(prev => {
+        const merged = [...prev];
+        for (const r of inv.pendingRecipes) {
+          if (merged.some(c => c.unique_name === r.unique_name)) continue;
+          const name = catalogRef.current.find(i => i.unique_name === r.unique_name)?.name
+            ?? r.unique_name.split("/").pop() ?? r.unique_name;
+          merged.push({ ...r, item_name: name });
+        }
+        return merged;
+      });
+    }
+    if (Object.keys(inv.xp).length > 0) {
+      invoke<Record<string, number>>(TAURI_COMMANDS.SAVE_MASTERY_DATA, { xp: inv.xp })
+        .then(ranks => setMasteryData(prev => ({ ...ranks, ...prev })))
+        .catch(() => {});
+    }
+    invoke(TAURI_COMMANDS.SAVE_API_INVENTORY, {
+      apiQuantities: inv.quantities,
+      apiModCopies: inv.modCopies,
+      consumedSuits: inv.consumedSuits ?? [],
+    }).catch(() => {});
+    if (inv.rivens.length > 0) invoke(TAURI_COMMANDS.SAVE_API_RIVENS, { rivens: inv.rivens }).catch(() => {});
+  };
+  const applyApiInventoryRef = useRef(applyApiInventory);
+  applyApiInventoryRef.current = applyApiInventory;
+
+  useEffect(() => {
+    if (!warframeApiEnabled) {
+      setWfConnected(false);
+      return;
+    }
+    let cancelled = false;
+    let connected = false;
+    let lastCreds: WarframeCredentials | null = null;
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const poll = async () => {
+      try {
+        lastCreds = await invoke<WarframeCredentials>(TAURI_COMMANDS.SCAN_WARFRAME_CREDENTIALS);
+      } catch {
+        // The login response can leave memory while the session stays valid.
+      }
+      if (lastCreds && !cancelled) {
+        const [accountId, nonce, steamId] = lastCreds;
+        try {
+          const data = await invoke<unknown>(TAURI_COMMANDS.FETCH_WARFRAME_INVENTORY, { accountId, nonce, steamId });
+          if (cancelled) return;
+          applyApiInventoryRef.current(data);
+          connected = true;
+        } catch {
+          connected = false;
+          lastCreds = null;
+        }
+        if (!cancelled) setWfConnected(connected);
+      }
+      if (!cancelled) timeoutId = setTimeout(poll, connected ? API_REFRESH_MS : API_RETRY_MS);
+    };
+    poll();
+    return () => { cancelled = true; clearTimeout(timeoutId); };
+  }, [warframeApiEnabled]);
+
   return {
     // State
     catalog,
@@ -296,6 +399,9 @@ export function useInventoryData(): UseInventoryDataReturn {
     imgCacheDir,
     itemsRefreshKey,
     companions,
+    apiQuantities,
+    apiModCopies,
+    wfConnected,
 
     // Refs
     catalogRef,
