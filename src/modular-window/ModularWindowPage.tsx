@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { MODULAR_SECTION_ORDER_DEFAULT } from "../constants/settings";
 import ModularWindow from "./ModularWindow";
+import { createSettingsPersister } from "../lib/settingsPersister";
 import type { FissureWatch } from "../types/settings";
 import type { CatalogItem, InventoryItem, QuantityMap } from "../types/items";
 import type { InventoryUpdate } from "../types/inventory";
@@ -47,6 +48,8 @@ export default function ModularWindowPage() {
   const [sectionOrder, setSectionOrder] = useState<string[]>([...MODULAR_SECTION_ORDER_DEFAULT]);
 
   const popoutSettingsLoadedRef = useRef(false);
+  // This window has its own JS context, so it needs its own persister to queue its writes.
+  const [persister] = useState(() => createSettingsPersister(json => invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json })));
   useEffect(() => {
     invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS).then(json => {
       // A missing file is a first launch and safe to write to.
@@ -73,6 +76,13 @@ export default function ModularWindowPage() {
   }, []);
 
   useEffect(() => {
+    const unlisten = listen(TAURI_EVENTS.CATALOGUE_UPDATED, () => {
+      invoke<CatalogItem[]>(TAURI_COMMANDS.GET_ALL_ITEMS).then(setCatalog).catch(() => {});
+    });
+    return () => { unlisten.then(fn => fn()); };
+  }, []);
+
+  useEffect(() => {
     const unlisten = listen<InventoryUpdate>(TAURI_EVENTS.INVENTORY_UPDATE, e => {
       setQuantities(e.payload.quantities);
     });
@@ -81,7 +91,8 @@ export default function ModularWindowPage() {
 
   useEffect(() => {
     const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => {
-      invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS).then(json => {
+      // A file read while this window's own write is pending could revert it.
+      persister.idle().then(() => invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS)).then(json => {
         if (!json) return;
         try {
           const s = JSON.parse(json) as SettingsFile;
@@ -94,17 +105,15 @@ export default function ModularWindowPage() {
       }).catch(() => {});
     });
     return () => { unlisten.then(fn => fn()); };
-  }, []);
+  }, [persister]);
 
   const saveModularSettings = useCallback((patch: SettingsPatch) => {
     if (!popoutSettingsLoadedRef.current) {
       console.error("save_settings skipped: settings not loaded yet in pop-out");
       return;
     }
-    invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) }).catch((e) => {
-      console.error("save_settings failed:", e);
-    });
-  }, []); // eslint-disable-line
+    void persister.save(patch);
+  }, [persister]);
 
   useEffect(() => {
     const win = getCurrentWindow();

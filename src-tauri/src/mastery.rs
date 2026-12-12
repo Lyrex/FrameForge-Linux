@@ -8,7 +8,7 @@ use crate::inventory_state::{inventory_path_aliases, load_inventory_state_cache,
 use crate::mastery_nodes;
 use crate::mastery_progress::{MasteryPlan, PlayerProgress, PurchaseComparison, Provenance, ProvenanceState};
 use crate::memory_scanner::BlobAffiliation;
-use crate::mastery_recipe::{catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement};
+use crate::mastery_recipe::{catalogue_index, forma_ingredient, is_blueprint, purchasable, Art, CraftPlan, Ledger, Requirement, FORMA};
 use crate::mastery_relics::{Relics, RelicRoute};
 use crate::mastery_rules::{self, Unobtainable};
 use crate::monitor::CraftingJob;
@@ -856,9 +856,9 @@ pub(crate) fn suggest(overview: &MasteryOverview, observed: &Observed) -> Vec<Op
     // Recipes draw on one ledger in display order, which is why every recipe
     // row sits in the Craft stage whatever its final action, except a farm
     // whose shortages a relic or drop route locates, which is further from
-    // done and so lands in Acquire. A standalone pass finds which targets are craftable on their
-    // own, so those plan first and keep their ingredients instead of losing
-    // them to a target short anyway.
+    // done and so lands in Acquire. A standalone pass finds which targets are
+    // craftable on their own, so those plan first and keep their ingredients
+    // instead of losing them to a target short anyway.
     let mut crafting: Vec<usize> = (0..opportunities.len()).filter(|&i| opportunities[i].action == Action::Farm).collect();
     let standalone: HashMap<String, u8> = crafting.iter().map(|&i| {
         let path = &opportunities[i].source.unique_name;
@@ -1244,7 +1244,7 @@ fn unlocated<'a>(o: &'a Opportunity, plan: &'a CraftPlan) -> impl Iterator<Item 
         .chain(o.drop.iter().flat_map(|r| &r.parts).map(|p| p.unique_name.as_str()))
         .collect();
     // Research hands out every part blueprint its lab lists, so those need
-    // no drop source.
+    // no drop location.
     let lab = match &o.source.route { Some(RouteKind::Research { lab }) => Some(lab.as_str()), _ => None };
     let researched = move |r: &Requirement| lab.is_some() && research_lab(r.name.strip_suffix(" Blueprint").unwrap_or(&r.name)) == lab;
     plan.shortages().filter(move |r| !located.contains(r.unique_name.as_str()) && !researched(r))
@@ -1294,7 +1294,11 @@ fn access(o: &Opportunity, observed: &Observed) -> (Access, Vec<Blocker>) {
     match o.action {
         Action::Level => if let Some(plan) = &o.craft {
             if plan.credits_short > 0 { note(Access::Blocked, Blocker::CreditsShort { short: plan.credits_short }); }
-            else if plan.shortages().next().is_some() { note(Access::Blocked, Blocker::FormaShort { short: plan.shortages().map(|r| r.short).sum() }); }
+            else if plan.shortages().next().is_some() {
+                // Once Forma's recipe expands, the shortages are its parts. The count shown is Forma not in stock.
+                let short = plan.requirements.iter().find(|r| r.unique_name == FORMA).map_or(0, |forma| forma.needed - forma.from_stock);
+                note(Access::Blocked, Blocker::FormaShort { short });
+            }
         },
         Action::Spend | Action::Complete | Action::Unlock => { debug_assert!(false, "settled when the row was built"); }
         Action::Claim => if o.build_completion_ms.is_some_and(|done| done > observed.now_ms) {
@@ -1514,7 +1518,7 @@ mod tests {
     use std::sync::LazyLock;
     use crate::mastery_progress::{PlayerProgress, Provenance, ProvenanceState};
     use crate::memory_scanner::{BlobAffiliation, BlobMission};
-    use crate::mastery_recipe::{IngredientState, Requirement, FORMA};
+    use crate::mastery_recipe::{IngredientState, Requirement};
     use crate::wfcd::{RecipeComponent, SyndicateOffer};
 
     const ORION: &str = "/Lotus/Powersuits/SiriusOrion/OrionSuit";
@@ -1856,7 +1860,7 @@ mod tests {
             path: PLEXUS.into(), name: Some("Plexus".into()), category: Some("Railjack".into()),
             masterable: Some(true), ..Default::default()
         });
-        let catalog = crate::catalogue::with_table_only(catalog(), &corrections);
+        let catalog = crate::catalogue::with_uncatalogued_masterables(catalog(), &corrections);
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(PLEXUS, 640_341)]);
         let overview = build_mastery_overview(&catalog, &corrections, &progress, &HashSet::new());
         assert_eq!(names(&overview, "Vehicles"), ["Bad Baby", "Plexus", "Voidrig"]);
@@ -2491,6 +2495,28 @@ mod tests {
     }
 
     #[test]
+    fn forma_short_counts_forma_when_its_recipe_expands() {
+        let part = |name: &str, path: &str| RecipeComponent { unique_name: path.into(), name: name.into(), count: 1, result_count: 1, components: vec![], credits: Some(35_000), reusable: false };
+        let recipes: HashMap<String, Vec<RecipeComponent>> = [(FORMA.to_string(), vec![
+            part("Forma Blueprint", "/Lotus/Types/Recipes/Components/FormaBlueprint"),
+            part("Neurodes", "/Lotus/Types/Items/MiscItems/Neurode"),
+            part("Morphics", "/Lotus/Types/Items/MiscItems/Morphic"),
+            part("Orokin Cell", "/Lotus/Types/Items/MiscItems/OrokinCell"),
+            part("Polymer Bundle", "/Lotus/Types/Items/MiscItems/PolymerBundle"),
+        ])].into();
+        let owned = HashMap::new();
+        let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![12, 24])].into();
+        let forma: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![3, 0])].into();
+        let offers = HashMap::new();
+        let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(KUVA, 288_000)]);
+        let gear = Observed { owned_forma: &forma, ..observed_gear(&owned, &levels, &[], &recipes, &offers, Some(30)) };
+        let overview = with_suggestions(&catalog(), &corrections(), &progress, &HashSet::new(), &gear);
+        let kuva = overview.opportunities.iter().find(|o| o.source.unique_name == KUVA).expect("row");
+        assert!(kuva.craft.as_ref().expect("plan").shortages().count() > 1, "the fixture expands Forma's recipe");
+        assert_eq!(kuva.blockers, [Blocker::FormaShort { short: 2 }]);
+    }
+
+    #[test]
     fn a_craft_takes_forma_before_the_level_rows() {
         let owned = HashMap::new();
         let levels: HashMap<String, Vec<u32>> = [(KUVA.to_string(), vec![38]), (MECH.to_string(), vec![38])].into();
@@ -2935,7 +2961,7 @@ mod tests {
     }
 
     #[test]
-    fn curated_drop_sources_locate_parts_the_fetched_data_lost() {
+    fn curated_drop_locations_locate_parts_the_fetched_data_lost() {
         const FOLLIE: &str = "/Lotus/Powersuits/Inkblot/Inkblot";
         const FOLLIE_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieBlueprint";
         const FOLLIE_CHASSIS: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisComponent";

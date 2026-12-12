@@ -1,10 +1,6 @@
 import type { KeyboardEvent } from "react";
 
-/**
- * Spread onto a clickable element that is not a `<button>` so the keyboard
- * reaches it. Enter and Space replay its own click, so the mouse handler
- * (which may sit on an ancestor) stays the only action.
- */
+/** Enter and Space replay the element's own click, so a click handler on an ancestor runs too. */
 export const pressable = {
   role: "button",
   tabIndex: 0,

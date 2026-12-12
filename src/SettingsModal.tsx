@@ -50,7 +50,7 @@ export interface SettingsModalProps {
   foundryFilters: FoundryFilters; setFoundryFilters: Setter<FoundryFilters>;
   marketFilters: MarketFilters; setMarketFilters: Setter<MarketFilters>;
   relicFilters: RelicFilters; setRelicFilters: Setter<RelicFilters>;
-  foundryPageSize: FoundryPageSize; setFoundryPageSize: Setter<FoundryPageSize>; masteryExclude: MasteryExclude; setMasteryExclude: Setter<MasteryExclude>; saveSettings: (patch: SettingsPatch) => Promise<void>;
+  foundryPageSize: FoundryPageSize; setFoundryPageSize: Setter<FoundryPageSize>; masteryExclude: MasteryExclude; setMasteryExclude: Setter<MasteryExclude>; saveSettings: (patch: SettingsPatch) => Promise<boolean>;
   memoryScannerEnabled: boolean; setMemoryScannerEnabled: Setter<boolean>; modularPopout: boolean; setModularPopout: Setter<boolean>; overlayStatus: string; overlaysEnabled: boolean; setOverlaysEnabled: Setter<boolean>;
   overlayEnabled: boolean; setOverlayEnabled: Setter<boolean>; overlayPriority: RelicOverlayPriority; setOverlayPriority: Setter<RelicOverlayPriority>;
   overlayOffsets: OverlayOffsets; setOverlayOffsets: Setter<OverlayOffsets>;
@@ -435,7 +435,7 @@ export default function SettingsModal(props: SettingsModalProps) {
                   </div>
                 </div>
 
-                <EeLogSettings />
+                <EeLogSettings saveSettings={saveSettings} />
 
                 {/* Relic Pick Overlay */}
                 <div className={SECTION_CLASS}>

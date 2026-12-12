@@ -5,7 +5,7 @@
 //! the cache root, the user's settings in the config root, the database and the
 //! auction IDs in the data root, and logs, debug dumps and scan results in the
 //! state root.
-//! `init` carries the irreplaceable files over from the old layout.
+//! `migrate` carries the irreplaceable files over from the old layout.
 
 use std::fs;
 use std::io;
@@ -85,25 +85,27 @@ pub struct Roots {
 }
 
 /// The only place directories get created: the lookups below are pure so hot
-/// callers can use them freely. Doing nothing when the old directory is gone
-/// makes the migration safe to run on every launch, so no marker file records
-/// that it ran. A root deleted mid-session comes back through the write
-/// helpers, which recreate the parent of whatever they write.
+/// callers can use them freely. A root deleted mid-session comes back through
+/// the write helpers, which recreate the parent of whatever they write.
 pub fn init() -> Result<Roots, PathError> {
     if let Some(root) = std::env::var_os("FRAMEFORGE_ROOT").filter(|root| !root.is_empty()) {
         let _ = ROOT_OVERRIDE.set(PathBuf::from(root));
     }
-    let roots = Roots {
+    Ok(Roots {
         config: ensure(config_dir()?)?,
         data: ensure(data_dir()?)?,
         cache: ensure(cache_dir()?)?,
         state: ensure(state_dir()?)?,
-    };
+    })
+}
+
+/// Doing nothing when the old directory is gone makes the migration safe to
+/// run on every launch, so no marker file records that it ran.
+pub fn migrate(roots: &Roots) {
     touch_cache_tag(&roots.cache);
     // First, so a scan file already in the cache dir beats an older legacy copy.
     move_scan_state(&roots.cache, &roots.state);
     migrate_into(&legacy_root(), &roots.config, &roots.data, &roots.state);
-    Ok(roots)
 }
 
 /// Downloaded catalogues, price snapshots, item images, OCR models: anything
@@ -356,11 +358,25 @@ pub(crate) fn move_file(src: &Path, dst: &Path) -> bool {
 }
 
 fn copy_then_delete(src: &Path, dst: &Path) -> io::Result<()> {
-    fs::copy(src, dst)?;
-    // The delete below makes the copy the only remaining version, so it has to
-    // be on the platter before then, directory entry included: a power loss
-    // right after the unlink would lose the file despite its synced contents.
-    fs::OpenOptions::new().write(true).open(dst)?.sync_all()?;
+    // The copy only takes `dst`'s name once complete. A copy cut short at `dst`
+    // (a full disk) would count as moved on the next launch and lose the
+    // source.
+    let mut partial = dst.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let staged = (|| {
+        fs::copy(src, &partial)?;
+        // The delete below makes the copy the only remaining version, so it
+        // has to be on the platter before then, directory entry included: a
+        // power loss right after the unlink would lose the file despite its
+        // synced contents.
+        fs::OpenOptions::new().write(true).open(&partial)?.sync_all()?;
+        fs::rename(&partial, dst)
+    })();
+    if staged.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    staged?;
     #[cfg(unix)]
     if let Some(dir) = dst.parent() {
         fs::File::open(dir)?.sync_all()?;
@@ -637,6 +653,18 @@ mod tests {
 
         assert!(old.join("quantities_cache.json").exists());
         assert!(!dir.join("old.migrated").exists());
+    }
+
+    /// Reading /proc/self/mem from offset 0 fails with EIO after the copy has
+    /// created its target, like a disk filling up partway through.
+    #[test]
+    fn a_copy_that_fails_partway_leaves_no_file_at_the_destination() {
+        let dir = scratch("partial-copy");
+        let dst = dir.join("state").join("quantities_cache.json");
+
+        assert!(!move_file(Path::new("/proc/self/mem"), &dst));
+
+        assert_eq!(fs::read_dir(dir.join("state")).unwrap().count(), 0);
     }
 
     #[test]

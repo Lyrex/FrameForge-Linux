@@ -21,7 +21,6 @@ export const subscribeTopModal = (listener: () => void) => {
 };
 export const getTopModal = (): HTMLDialogElement | null => openModals[openModals.length - 1] ?? null;
 
-/** Shows the dialog and returns its close. Closing refocuses the opener. */
 export function openModal(dialog: HTMLDialogElement, opener: Element | null) {
   dialog.showModal();
   setOpenModals([...openModals, dialog]);

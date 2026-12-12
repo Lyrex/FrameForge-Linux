@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { ResizeHandle } from "../shared/ResizeHandle";
-import { TAURI_COMMANDS } from "../constants/tauri";
+import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { TIMER_LABELS } from "../constants/timers";
 import { getTimerInfo, fmtMs, matchesWatch } from "../TimerHelper";
 import type { FissureWatch } from "../types/settings";
@@ -139,7 +140,10 @@ export default function ModularWindow({
   }, []);
 
   useEffect(() => {
-    invoke<CatalogItem[]>(TAURI_COMMANDS.GET_CRAFTABLE_ITEMS).then(setCraftable).catch(() => {});
+    const load = () => { invoke<CatalogItem[]>(TAURI_COMMANDS.GET_CRAFTABLE_ITEMS).then(setCraftable).catch(() => {}); };
+    load();
+    const unlisten = listen(TAURI_EVENTS.CATALOGUE_UPDATED, load);
+    return () => { unlisten.then(fn => fn()); };
   }, []);
 
   // Retry if tracked items are present but craftable hasn't loaded (e.g. backend was restarting).

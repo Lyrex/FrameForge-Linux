@@ -90,6 +90,15 @@ test("a direct save advances the baseline so the next commit does not resend it"
   assert.deepEqual(sent, [{ textScale: 3 }]);
 });
 
+test("a direct save resolves to whether its write landed", async () => {
+  const p = createSettingsPersister(fakeInvoke().send);
+  p.commit(loaded);
+  assert.equal(await p.save({ textScale: 2 }), true);
+  const failing = createSettingsPersister(fakeInvoke(true).send);
+  failing.commit(loaded);
+  assert.equal(await failing.save({ textScale: 2 }), false);
+});
+
 test("saves queued behind one in flight are coalesced without losing a key", async () => {
   const sent: Snapshot[] = [];
   let release!: () => void;

@@ -45,8 +45,9 @@ fn crop_bgra(
 /// Which page-segmentation mode a rectangle wants from Tesseract.
 ///
 /// The hint is derived from the rectangle rather than passed in, so the shared
-/// OCR entry signature stays as upstream defines it. Full width means the caller handed us a whole game frame —
-/// the only case that wants sparse mode. Every cropped region is a panel.
+/// OCR entry signature stays as upstream defines it. Full width means the
+/// caller handed us a whole game frame — the only case that wants sparse mode.
+/// Every cropped region is a panel.
 ///
 /// shortcut: heuristic stands in for an explicit parameter. It holds while
 /// "full width" and "whole frame" mean the same thing. A future caller that
@@ -386,7 +387,7 @@ pub fn capture_warframe_reward_area() -> Option<(Vec<u8>, u32, u32, u32, String)
     pixels.truncate((width * cap_h * 4) as usize);
     let avg = avg_brightness(&pixels);
     let info =
-        format!("xcap/X11  {width}×{full_h}px (top 80%, cap {cap_h}px)  avg_brightness={avg}");
+        format!("xcb/X11  {width}×{full_h}px (top 80%, cap {cap_h}px)  avg_brightness={avg}");
     Some((pixels, width, cap_h, full_h, info))
 }
 
@@ -757,9 +758,6 @@ mod tesseract_tests {
         assert!((positions[0].2 - 0.42).abs() < 0.01);
     }
 
-    /// The mask is what makes Tesseract usable on a game frame, and the word
-    /// check is what stops a mask that isolated nothing from being trusted over
-    /// the greyscale fallback. Both directions matter, so both are pinned here.
     #[test]
     fn the_ui_colour_mask_covers_the_newer_themes() {
         // Conquera primary (200,100,200), Pom 2 secondary (100,255,100); BGRA.
@@ -767,6 +765,9 @@ mod tesseract_tests {
         assert_eq!(ui_text_mask(&pixels), Some(vec![0, 0]));
     }
 
+    /// The mask is what makes Tesseract usable on a game frame, and the word
+    /// check is what stops a mask that isolated nothing from being trusted over
+    /// the greyscale fallback. Both directions matter, so both are pinned here.
     #[test]
     fn the_ui_colour_mask_keeps_interface_text_and_drops_artwork() {
         // Two pixels of Zephyr-theme text, one of artwork that is merely close to

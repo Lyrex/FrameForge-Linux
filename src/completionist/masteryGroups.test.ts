@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSources, matchesSearch, rowNotes, sectionCategories, systemRank } from "./masteryGroups.ts";
+import { catalogueLoading, groupSources, matchesSearch, rowNotes, sectionCategories, systemRank } from "./masteryGroups.ts";
 import type { MasterySource } from "../types/mastery.ts";
 
 const source = (name: string, group = "Standard", unique_name = `/Lotus/Weapons/Tenno/${name}`): MasterySource => ({
@@ -64,6 +64,12 @@ const intrinsics = category("Intrinsics", [
   { ...source("Piloting", "Railjack", "LPS_PILOTING"), category: "Intrinsics", cap: 10, earned_rank: 9 },
   { ...source("Combat", "Drifter", "LPS_DRIFT_COMBAT"), category: "Intrinsics", cap: 10, earned_rank: 10 },
 ]);
+
+test("the catalogue reads as loading until an equipment category arrives", () => {
+  const chart = category("Star Chart", [{ ...source("Casta", "Ceres", "SolNode1"), category: "Star Chart", cap: 1 }]);
+  assert.ok(catalogueLoading([intrinsics, chart]));
+  assert.ok(!catalogueLoading([melee, intrinsics, chart]));
+});
 
 test("one category's sections carry group headers, none for a lone group", () => {
   assert.deepEqual(sectionCategories([melee], () => true).map(s => s.header), ["Standard", "Prime"]);

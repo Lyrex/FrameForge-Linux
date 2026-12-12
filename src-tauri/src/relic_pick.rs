@@ -184,15 +184,9 @@ fn relic_drop_rate(rarity: &str, refinement: &str) -> f64 {
 
 pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> serde_json::Value {
     let state = app.state::<AppState>();
-    // era_prefix matches wfcd_items display names (e.g. "Lith A1 Intact" starts with "Lith ")
-    let era_prefix = match era {
-        "LITH" => "Lith ",
-        "MESO" => "Meso ",
-        "NEO"  => "Neo ",
-        "AXI"  => "Axi ",
-        "ALL"  => "",
-        _      => return serde_json::json!({ "era": era, "relics": [] }),
-    };
+    if !matches!(era, "LITH" | "MESO" | "NEO" | "AXI" | "ALL") {
+        return serde_json::json!({ "era": era, "relics": [] });
+    }
 
     let quantities    = state.current_quantities.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let relic_rewards = state.relic_rewards.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -202,12 +196,13 @@ pub(crate) fn build_relic_pick_payload(era: &str, app: &tauri::AppHandle) -> ser
 
     info!("relic-pick payload: quantities={} relic_rewards={} wfcd_items={} plat_prices={}",
           quantities.len(), relic_rewards.len(), wfcd_items.len(), plat_prices.len());
-    relic_pick_payload(era, era_prefix, &quantities, &relic_rewards, &wfcd_items, &plat_prices, &recipes)
+    relic_pick_payload(era, &quantities, &relic_rewards, &wfcd_items, &plat_prices, &recipes)
 }
 
+/// Lists the owned relics of every era. The overlay opens on the `era` tab
+/// and filters this list on the client.
 fn relic_pick_payload(
     era: &str,
-    era_prefix: &str,
     quantities: &HashMap<String, i64>,
     relic_rewards: &HashMap<String, Vec<RelicReward>>,
     wfcd_items: &[WfcdItem],
@@ -271,7 +266,6 @@ fn relic_pick_payload(
     let mut owned: Vec<(&str, i64, Vec<&str>)> = Vec::new();
     for item in wfcd_items.iter()
         .filter(|item| item.category == "Relics")
-        .filter(|item| era_prefix.is_empty() || item.name.starts_with(era_prefix))
     {
         let count = *quantities.get(&item.unique_name).unwrap_or(&0);
         if count <= 0 { continue; }
@@ -419,7 +413,7 @@ mod tests {
         ].into();
         let stock: HashMap<String, i64> = [(D.to_string(), 1), (E.to_string(), 2)].into();
 
-        let payload = relic_pick_payload("LITH", "Lith ", &stock, &tables, &[relic(D), relic(E)], &HashMap::new(), &HashMap::new());
+        let payload = relic_pick_payload("LITH", &stock, &tables, &[relic(D), relic(E)], &HashMap::new(), &HashMap::new());
 
         let relics = payload["relics"].as_array().expect("relic list");
         assert_eq!(relics.len(), 1);
@@ -427,5 +421,20 @@ mod tests {
         let rewards: Vec<(&str, f64)> = relics[0]["rewards"].as_array().expect("rewards").iter()
             .map(|r| (r["name"].as_str().expect("name"), r["drop_rate"].as_f64().expect("rate"))).collect();
         assert_eq!(rewards, [("Gauss Prime Systems Blueprint", 0.02), ("Forma Blueprint", 0.2533), ("Zylok Prime Barrel", 0.11)]);
+    }
+
+    #[test]
+    fn a_detected_era_still_lists_every_era() {
+        let relic = |name: &str, path: &str| WfcdItem { name: name.into(), unique_name: path.into(), category: "Relics".into(), ..Default::default() };
+        let items = [relic("Lith A1 Intact", "/lith"), relic("Meso B2 Intact", "/meso")];
+        let stock: HashMap<String, i64> = [("/lith".to_string(), 1), ("/meso".to_string(), 1)].into();
+
+        let payload = relic_pick_payload("LITH", &stock, &HashMap::new(), &items, &HashMap::new(), &HashMap::new());
+
+        assert_eq!(payload["era"], "LITH");
+        let mut names: Vec<&str> = payload["relics"].as_array().expect("relic list").iter()
+            .map(|r| r["name"].as_str().expect("name")).collect();
+        names.sort();
+        assert_eq!(names, ["Lith A1 Intact", "Meso B2 Intact"]);
     }
 }

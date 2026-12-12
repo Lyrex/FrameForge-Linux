@@ -590,13 +590,13 @@ pub(crate) fn get_current_crafting(state: State<AppState>) -> Vec<CraftingJob> {
     state.current_crafting.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Drop sources for parts the fetched data no longer locates, keyed by the
+/// Drop locations for parts the fetched data no longer locates, keyed by the
 /// blueprint path a plan runs short of. Entries come from warframe-drop-data,
 /// except those with a `note`, which were curated by hand.
-const BUNDLED_DROP_SOURCES: &str = include_str!("../resources/drop_sources.json");
+const BUNDLED_DROP_LOCATIONS: &str = include_str!("../resources/drop_locations.json");
 
 #[derive(serde::Deserialize)]
-struct DropSource {
+struct CuratedDropLocations {
     path: String,
     locations: Vec<wfcd::DropLocation>,
 }
@@ -604,9 +604,9 @@ struct DropSource {
 /// Runs on every load, so an edit to the table ships with the build and
 /// needs no catalogue refetch.
 pub(crate) fn patch_drop_locations(mut fetched: HashMap<String, Vec<wfcd::DropLocation>>) -> HashMap<String, Vec<wfcd::DropLocation>> {
-    let curated: Vec<DropSource> = serde_json::from_str(BUNDLED_DROP_SOURCES).expect("bundled drop_sources.json is valid");
-    for source in curated {
-        fetched.entry(source.path).or_insert(source.locations);
+    let curated: Vec<CuratedDropLocations> = serde_json::from_str(BUNDLED_DROP_LOCATIONS).expect("bundled drop_locations.json is valid");
+    for entry in curated {
+        fetched.entry(entry.path).or_insert(entry.locations);
     }
     fetched
 }
@@ -635,7 +635,7 @@ const CATALOGUE_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3
 /// reapplied on every load and a new build never needs the cache cleared.
 #[tracing::instrument(level = "info", skip_all)]
 pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
-    with_table_only(dedup_known_aliases(
+    with_uncatalogued_masterables(dedup_known_aliases(
         items
             .into_iter()
             .map(|mut i| {
@@ -650,7 +650,7 @@ pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<
 /// The Plexus has no WFCD entry. A masterable, named corrections row the
 /// catalogue lacks joins the item list as a stand-in carrying the row's
 /// name and category.
-pub(crate) fn with_table_only(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+pub(crate) fn with_uncatalogued_masterables(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
     let catalogued: std::collections::HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
     let mut table_only: Vec<WfcdItem> = corrections.values()
         .filter(|c| !catalogued.contains(c.path.as_str())
@@ -1017,7 +1017,7 @@ mod catalogue_cap_tests {
             path: path.into(), name: Some(name.into()), category: Some("Railjack".into()), masterable, ..Default::default()
         });
         let corrections = [row(PLEXUS, "Plexus", Some(true)), row(NEGATOR, "Ascaris Negator", None), row(VOIDRIG, "Voidrig", Some(true))].into();
-        let items = with_table_only(vec![wfcd(VOIDRIG, Some(true))], &corrections);
+        let items = with_uncatalogued_masterables(vec![wfcd(VOIDRIG, Some(true))], &corrections);
         let listed: Vec<_> = items.iter().map(|i| (i.unique_name.as_str(), i.name.as_str(), i.category.as_str(), i.masterable)).collect();
         assert_eq!(listed, [(VOIDRIG, "", "", Some(true)), (PLEXUS, "Plexus", "Railjack", Some(true))]);
     }
@@ -1062,7 +1062,7 @@ mod monitor_restart_tests {
 }
 
 #[cfg(test)]
-mod drop_source_tests {
+mod drop_location_tests {
     use super::*;
     use crate::wfcd::DropLocation;
 
@@ -1070,7 +1070,7 @@ mod drop_source_tests {
     const FOLLIE_CHASSIS_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/FollieChassisBlueprint";
 
     #[test]
-    fn curated_sources_fill_only_what_fetched_data_leaves_unlocated() {
+    fn curated_locations_fill_only_what_fetched_data_leaves_unlocated() {
         let fetched = vec![DropLocation { location: "Earth/Mantle (Capture)".into(), chance: Some(7.5) }];
         let merged = patch_drop_locations([(FOLLIE_BP.to_string(), fetched.clone())].into());
         assert_eq!(merged[FOLLIE_BP], fetched);
@@ -1078,8 +1078,8 @@ mod drop_source_tests {
     }
 
     #[test]
-    fn bundled_drop_sources_parse_and_hand_entries_cite_a_source() {
-        let entries: Vec<serde_json::Value> = serde_json::from_str(BUNDLED_DROP_SOURCES).expect("bundled drop_sources.json is valid");
+    fn bundled_drop_locations_parse_and_hand_entries_cite_a_source() {
+        let entries: Vec<serde_json::Value> = serde_json::from_str(BUNDLED_DROP_LOCATIONS).expect("bundled drop_locations.json is valid");
         for entry in &entries {
             let path = entry["path"].as_str().expect("every entry has a path");
             assert!(entry["locations"].as_array().is_some_and(|l| !l.is_empty()), "{path} lists no location");

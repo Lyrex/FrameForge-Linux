@@ -43,7 +43,6 @@ pub(crate) struct DismissState<'a> {
     pub(crate) active_since: &'a mut Option<std::time::Instant>,
     pub(crate) last_dismiss_at: &'a mut Option<std::time::Instant>,
     pub(crate) session_relics: &'a mut Vec<String>,
-    pub(crate) projection_state: &'a mut VoidProjectionState,
 }
 
 // ── Trade dialog parser ───────────────────────────────────────────────────────
@@ -627,9 +626,12 @@ pub(crate) struct SquadHint {
 }
 
 impl SquadHint {
-    #[cfg(test)]
     pub(crate) fn handshake(size: usize) -> Self {
         Self { size, source: HintSource::Handshake }
+    }
+
+    pub(crate) fn relic_count(size: usize) -> Self {
+        Self { size, source: HintSource::RelicCount }
     }
 
     pub(crate) fn describe(self) -> String {
@@ -641,10 +643,10 @@ impl SquadHint {
     }
 }
 
+const DISMISS_MARKERS: [&str; 3] = ["relic reward screen shut down", "closevoidprojectionrewardscreen", "matchingservice::endsession"];
+
 fn is_dismiss_line(lower: &str) -> bool {
-    lower.contains("relic reward screen shut down")
-        || lower.contains("closevoidprojectionrewardscreen")
-        || lower.contains("matchingservice::endsession")
+    DISMISS_MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
 /// Collect the distinct relic projection paths announced while squad loadouts download.
@@ -706,7 +708,7 @@ pub(crate) fn seed_session_relics(
     // below can't land mid-character (unlike `to_lowercase()`, which can change
     // byte length for some non-ASCII input such as accented player names).
     let lower = text.to_ascii_lowercase();
-    let last_dismiss_pos = ["relic reward screen shut down", "closevoidprojectionrewardscreen", "matchingservice::endsession"]
+    let last_dismiss_pos = DISMISS_MARKERS
         .iter()
         .filter_map(|marker| lower.rfind(marker))
         .max();
@@ -801,7 +803,7 @@ pub(crate) fn collect_void_projection_state(
             } else if lower.contains("has reward info for all players now") {
                 let squad_total = (1 + state.other_ids.len()).clamp(1, 4);
                 if let Ok(mut size) = squad_size.lock() {
-                    *size = Some(SquadHint { size: squad_total, source: HintSource::Handshake });
+                    *size = Some(SquadHint::handshake(squad_total));
                 }
                 state.in_sequence = false;
                 state.sequence_completed = true;
@@ -845,13 +847,9 @@ pub(crate) fn dismiss_relic_rewards(
         active_since,
         last_dismiss_at,
         session_relics,
-        projection_state,
     } = state;
     let lower = text.to_lowercase();
-    let is_dismiss = lower.contains("relic reward screen shut down")
-        || lower.contains("closevoidprojectionrewardscreen")
-        || lower.contains("matchingservice::endsession");
-    if !is_dismiss {
+    if !is_dismiss_line(&lower) {
         return false;
     }
 
@@ -864,12 +862,7 @@ pub(crate) fn dismiss_relic_rewards(
         }
     };
     let dismiss_line = text.lines()
-        .find(|line| {
-            let line = line.to_lowercase();
-            line.contains("relic reward screen shut down")
-                || line.contains("closevoidprojectionrewardscreen")
-                || line.contains("matchingservice::endsession")
-        })
+        .find(|line| is_dismiss_line(&line.to_lowercase()))
         .unwrap_or("<unknown dismiss line>")
         .trim();
     let elapsed = active_since.map(|time| time.elapsed().as_secs_f64());
@@ -1197,7 +1190,7 @@ fn seed_relic_hint(
         if let Ok(mut hint) = squad_size.lock() {
             // A handshake count is exact; an earlier relic count is only a guess.
             if hint.is_none_or(|held| held.source == HintSource::RelicCount) {
-                *hint = Some(SquadHint { size: relic_hint, source: HintSource::RelicCount });
+                *hint = Some(SquadHint::relic_count(relic_hint));
             }
         }
     }
@@ -1896,7 +1889,7 @@ mod login_scan_tests {
 mod void_projection_tests {
     use super::{
         collect_session_relics, collect_void_projection_state, prepare_reward_session,
-        reward_trigger_line, riven_trigger_line, seed_relic_hint, HintSource, RewardTrigger,
+        reward_trigger_line, riven_trigger_line, seed_relic_hint, RewardTrigger,
         SquadHint, VoidProjectionState,
     };
     use std::sync::{Arc, Mutex};
@@ -1932,7 +1925,7 @@ mod void_projection_tests {
 
         assert_eq!(
             *hint.lock().expect("test holds the only lock"),
-            Some(SquadHint { size: 3, source: HintSource::RelicCount }),
+            Some(SquadHint::relic_count(3)),
         );
         assert_eq!(session.len(), 3);
     }
@@ -1961,7 +1954,7 @@ mod void_projection_tests {
 
     #[test]
     fn the_hint_names_its_source() {
-        let relic = SquadHint { size: 3, source: HintSource::RelicCount }.describe();
+        let relic = SquadHint::relic_count(3).describe();
         let handshake = SquadHint::handshake(3).describe();
         assert_eq!(relic, "3 players (from relic count)");
         assert_eq!(handshake, "3 players (from VoidProjections handshake)");
@@ -1969,9 +1962,7 @@ mod void_projection_tests {
 
     #[test]
     fn a_completed_sequence_sets_the_squad_size_and_fires_once() {
-        let dir = tempfile::tempdir().expect("system temp dir is writable");
-        let session_log = dir.path().join("session.txt");
-        let squad_size = Arc::new(Mutex::new(Some(SquadHint { size: 4, source: HintSource::RelicCount })));
+        let squad_size = Arc::new(Mutex::new(Some(SquadHint::relic_count(4))));
         let own_item = Arc::new(Mutex::new(None));
         let mut state = VoidProjectionState::default();
 

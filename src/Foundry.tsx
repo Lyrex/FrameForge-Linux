@@ -15,7 +15,7 @@ import { TAURI_COMMANDS } from "./constants/tauri";
 import { useCatalog } from "./hooks/useCatalog";
 import type { ArchonShard, CatalogItem, CraftingJob, InventoryItem, RecipeComponent, RecipeComponentStatus, RecipeMap, RelicDropMap } from "./types/items";
 import type { CraftPlan } from "./types/mastery";
-import { missingFrom } from "./lib/unknownItem";
+import { recipeUnknown } from "./lib/unknownItem";
 import { componentStatus, craftableNow, craftRows, distinct, type CraftRow } from "./lib/craftPlan";
 import { usePlanCrafts } from "./shared/usePlanCrafts";
 import { CraftCounts } from "./shared/CraftCounts";
@@ -713,10 +713,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
   const unknownTracked = useMemo(() => {
     if (activeCat !== "All") return [];
     const terms = splitSearchTerms(search);
-    const nameOf = (id: string) => catalog.find(c => c.unique_name === id)?.name ?? id;
-    return missingFrom(tracked, craftable)
-      .map(id => ({ id, name: nameOf(id) }))
-      .filter(u => matchesSearchTerms(terms, u.name));
+    return recipeUnknown(tracked, craftable, catalog).filter(u => matchesSearchTerms(terms, u.name));
   }, [tracked, craftable, catalog, activeCat, search]);
 
   const PAGE_SIZE = pageSize;

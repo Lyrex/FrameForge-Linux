@@ -168,11 +168,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 
+    let roots = paths::init()?;
+    // Before the migration, the DB open and the cache loads below, so their
+    // lines and spans are captured.
+    logging::init(&roots.state);
     // Everything below used to sit in a single directory; carry the files that
     // cannot be refetched over to the split layout before anything opens them.
-    let roots = paths::init()?;
-    // Before the DB open and cache loads below, so their spans are captured.
-    logging::init(&roots.state);
+    paths::migrate(&roots);
     if let Some(root) = paths::root() {
         info!("FRAMEFORGE_ROOT: keeping all files under {}", root.display());
     }
@@ -300,7 +302,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut context = tauri::generate_context!();
     if let Some(root) = paths::root() {
-        // On Linux and Windows every webview, the frontend's included, stores its data here.
+        // Every webview, the frontend's included, stores its data here.
         context.config_mut().app.app_directories_override =
             Some(tauri::utils::config::AppDirectoriesOverride::Directories(
                 tauri::utils::config::AppDirectoryOverrides {

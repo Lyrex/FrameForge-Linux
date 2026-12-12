@@ -4,7 +4,7 @@ import { formatCount } from "../lib/formatters.ts";
 import SearchBar from "../shared/SearchBar";
 import { FilterChip } from "../shared/ui/FilterControls";
 import { MASTERY_EXCLUDE_OPTIONS } from "../constants/settings";
-import { EXCLUDED_NOTE, matchesSearch, mrRequired, rowNotes, sectionCategories } from "./masteryGroups";
+import { catalogueLoading, EXCLUDED_NOTE, matchesSearch, mrRequired, rowNotes, sectionCategories } from "./masteryGroups";
 import { Row, RowList } from "../shared/RowList";
 import { progressText } from "./topBar";
 import type { MasteryCounts, MasteryOverview, MasterySource, MasteryState } from "../types/mastery";
@@ -130,7 +130,7 @@ export default function Collection({ overview }: { overview: MasteryOverview }) 
       </div>
 
       <div className={MST_BODY}>
-        {!categories.some(c => c.category !== "Star Chart") && <div className={MST_EMPTY}>Loading item catalogue…</div>}
+        {catalogueLoading(categories) && <div className={MST_EMPTY}>Loading item catalogue…</div>}
         {categories.length > 0 && sections.length === 0 && (
           <div className={MST_EMPTY}>{isFiltered ? "Nothing matches." : "Nothing in this category."}</div>
         )}

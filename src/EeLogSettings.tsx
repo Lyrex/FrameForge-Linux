@@ -1,10 +1,8 @@
-// Self-contained on purpose: state, persistence and UI all live here so the
-// upstream sync only ever sees a two-line touch in App.tsx. Persistence rides
-// the existing `save_settings` command, which merges the given keys over the
-// settings file, so saving `{ eeLogPath }` alone cannot clobber other
-// settings and other saves cannot clobber it.
+// Self-contained on purpose: state and UI live here so the upstream sync only
+// ever sees a small touch in SettingsModal.tsx.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { SettingsPatch } from "./types/tauri";
 import { ROW_CLASS, ROW_INFO_CLASS, ROW_LABEL_CLASS, ROW_DESC_CLASS, SECTION_CLASS, SECTION_TITLE_CLASS } from "./shared/settingsStyles";
 
 interface EeLogStatus {
@@ -12,7 +10,7 @@ interface EeLogStatus {
   exists: boolean;
 }
 
-export default function EeLogSettings() {
+export default function EeLogSettings({ saveSettings }: { saveSettings: (patch: SettingsPatch) => Promise<boolean> }) {
   // Committed value and live input are separate so status checks and saves
   // run on blur, not per keystroke. `path === null` means the saved value has
   // not loaded yet.
@@ -68,9 +66,7 @@ export default function EeLogSettings() {
               setDraft(next);
               if (next === path) return;
               setPath(next);
-              invoke("save_settings", { json: JSON.stringify({ eeLogPath: next }) }).catch(e2 => {
-                console.error("Failed to save EE.log path:", e2);
-              });
+              void saveSettings({ eeLogPath: next });
             }}
           />
           <span className={`${ROW_DESC_CLASS} mt-1`}>
