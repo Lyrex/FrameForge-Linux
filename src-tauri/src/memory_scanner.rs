@@ -1257,7 +1257,7 @@ pub(crate) fn stitch_blobs(
             scan.latch.search(&scan.data);
             let Some(end_pos) = scan.latch.blob_end(&scan.data) else {
                 if exceeds_limit {
-                    warn!(scan_id = scan.id, max_mb = MAX_SCAN / 1024 / 1024, "scan exceeded size limit without end — dropped");
+                    warn!(target: "frameforge::blob_capture", scan_id = scan.id, max_mb = MAX_SCAN / 1024 / 1024, "scan exceeded size limit without end — dropped");
                     return false; // drop oversized scan
                 }
                 return true; // keep waiting for end
@@ -1266,6 +1266,7 @@ pub(crate) fn stitch_blobs(
             match parse_full_account_blob(&scan.data) {
                 Some(inv) => {
                     info!(
+                        target: "frameforge::blob_capture",
                         scan_id = scan.id,
                         addr = format_args!("0x{:012x}", scan.seed_addr),
                         unique = inv.unique_items.len(),
@@ -1288,7 +1289,7 @@ pub(crate) fn stitch_blobs(
                     }
                 }
                 None => {
-                    warn!(scan_id = scan.id, "end marker found but JSON parse failed — dropped");
+                    warn!(target: "frameforge::blob_capture", scan_id = scan.id, "end marker found but JSON parse failed — dropped");
                 }
             }
             false // remove completed (or failed) scan
@@ -1390,6 +1391,7 @@ pub(crate) fn stitch_blobs(
             starts_found += 1;
             let pre_bytes = combined.len() - n;
             debug!(
+                target: "frameforge::blob_capture",
                 scan_id = id,
                 addr = format_args!("0x{region_addr:012x}"),
                 start_off,
@@ -1455,7 +1457,7 @@ pub(crate) fn stitch_blobs(
         }
     }
 
-    debug!(
+    info!(
         target: "frameforge::blob_capture",
         regions_read,
         starts_found,
@@ -1904,22 +1906,31 @@ mod blob_digest_tests {
     }
 }
 
+/// LAST_LOG_REGION, LAST_SYNC_TIMESTAMP and LOG_SEARCH_BACKOFF are
+/// process-global, and reset_log_region clears them all at once, so a test
+/// that touches any of them races every other such test mid-sequence.
+#[cfg(test)]
+static LOG_STATE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn log_state_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    let guard = LOG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    reset_log_region();
+    guard
+}
+
 #[cfg(test)]
 mod sync_marker_tests {
     use super::{
-        cold_log_search_due, looks_like_log_buffer, newest_sync_timestamp, reset_log_region,
-        sync_marker_is_new, LOG_SEARCH_BACKOFF, LOG_SEARCH_BACKOFF_PROBES,
+        cold_log_search_due, log_state_test_guard, looks_like_log_buffer, newest_sync_timestamp,
+        reset_log_region, sync_marker_is_new, LOG_SEARCH_BACKOFF, LOG_SEARCH_BACKOFF_PROBES,
     };
-
-    // LAST_SYNC_TIMESTAMP and LOG_SEARCH_BACKOFF are process-global, and
-    // reset_log_region clears both at once, so a test calling it races any
-    // other test mid-sequence. Every test here that resets takes this lock.
-    static LOG_STATE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::log_watcher::note_inventory_sync;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn a_failed_cold_search_sits_out_the_next_probes() {
-        let _guard = LOG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset_log_region();
+        let _guard = log_state_test_guard();
         assert!(cold_log_search_due(), "the first search runs");
 
         LOG_SEARCH_BACKOFF.store(LOG_SEARCH_BACKOFF_PROBES, std::sync::atomic::Ordering::Relaxed);
@@ -1969,8 +1980,7 @@ mod sync_marker_tests {
 
     #[test]
     fn baseline_reports_only_unseen_syncs() {
-        let _guard = LOG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset_log_region();
+        let _guard = log_state_test_guard();
         assert!(sync_marker_is_new(Some(100.000)), "the first marker seen is not yet reported");
         assert!(!sync_marker_is_new(Some(100.000)), "the same sync must not report twice");
         assert!(sync_marker_is_new(Some(140.250)), "a later sync reports");
@@ -1987,11 +1997,51 @@ mod sync_marker_tests {
     /// first observation on a baseline would drop it on every restart.
     #[test]
     fn login_sync_after_a_restart_is_reported() {
-        let _guard = LOG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset_log_region();
+        let _guard = log_state_test_guard();
         assert!(sync_marker_is_new(Some(9821.400)), "a marker from the previous client");
         reset_log_region();
         assert!(sync_marker_is_new(Some(13.036)), "the new client's login sync must report");
+    }
+
+    #[test]
+    fn tail_line_already_reported_from_memory_is_not_rearmed() {
+        let _guard = log_state_test_guard();
+        let pending = AtomicBool::new(false);
+        assert!(sync_marker_is_new(Some(19761.848)));
+        note_inventory_sync("19761.848 Sys [Info]: OnInventoryResults completed in 339ms\n", &pending);
+        assert!(!pending.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn tail_line_memory_missed_arms_once() {
+        let _guard = log_state_test_guard();
+        let pending = AtomicBool::new(false);
+        assert!(sync_marker_is_new(Some(19761.848)));
+        note_inventory_sync(
+            "19800.000 Sys [Info]: OnInventoryResults completed in 41ms\n\
+             19900.500 Sys [Info]: OnInventoryResults completed in 88ms\n",
+            &pending,
+        );
+        assert!(pending.load(Ordering::SeqCst));
+        assert!(!sync_marker_is_new(Some(19900.500)), "memory must not report the tail's sync again");
+    }
+
+    #[test]
+    fn tail_line_from_a_restarted_client_arms() {
+        let _guard = log_state_test_guard();
+        let pending = AtomicBool::new(false);
+        assert!(sync_marker_is_new(Some(9821.400)));
+        note_inventory_sync("13.036 Sys [Info]: OnInventoryResults completed in 339ms\n", &pending);
+        assert!(pending.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn tail_line_without_a_stamp_still_arms() {
+        let _guard = log_state_test_guard();
+        let pending = AtomicBool::new(false);
+        assert!(sync_marker_is_new(Some(19761.848)));
+        note_inventory_sync("Sys [Info]: OnInventoryResults completed in 339ms\n", &pending);
+        assert!(pending.load(Ordering::SeqCst));
     }
 }
 
