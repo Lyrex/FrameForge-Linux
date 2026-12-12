@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import InventoryGrid from "./InventoryGrid";
 import { ViewToggle } from "../shared/ViewToggle";
-import { useModal } from "../shared/useModal";
+import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { ModalCloseButton } from "../shared/ui/ModalCloseButton";
 import { FilterChip } from "../shared/ui/FilterControls";
 import type { ViewMode } from "../types/ui";
@@ -49,7 +49,7 @@ export default function InventoryBatchPreview({ onClose }: InventoryBatchPreview
   useEffect(() => closeButtonRef.current?.focus(), []);
 
   return (
-    <dialog className="fixed inset-0 z-350 hidden h-full max-h-none w-full max-w-none items-center justify-center bg-black/70 p-5 text-foreground open:flex backdrop:bg-transparent max-[600px]:p-2" aria-label="Inventory change preview" {...modal}>
+    <dialog className={`${MODAL_OVERLAY} z-350 bg-black/70 p-5 max-[600px]:p-2`} aria-label="Inventory change preview" {...modal}>
       <section className="flex max-h-[min(620px,90vh)] w-[min(760px,95vw)] flex-col overflow-hidden rounded-12 border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,0.6)] [&_.item-grid]:min-h-0" onClick={event => event.stopPropagation()}>
         <header className="flex items-center gap-2.5 border-b border-border px-4 py-3 max-[600px]:p-2.5">
           <div className="min-w-0 flex-1">
