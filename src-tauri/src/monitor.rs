@@ -33,7 +33,10 @@ pub struct InventoryUpdate {
     pub owned_levels: HashMap<String, Vec<u32>>,
     pub changes: Vec<QuantityChange>,
     pub warframe_running: bool,
-    pub scanned_at: i64,
+    /// None only on the startup replay of a cache that never recorded a scan time.
+    pub scanned_at: Option<i64>,
+    /// Replayed from the persisted cache at startup rather than read from a live blob.
+    pub from_cache: bool,
     /// Warframe unique-name paths from InfestedFoundry.ConsumedSuits (Helminth subsumed).
     /// Non-empty only when the memory scanner found the ConsumedSuits array this window.
     pub consumed_suits: Vec<String>,
@@ -286,6 +289,8 @@ pub(crate) struct MonitorStartupState {
     pub current_forma_counts: HashMap<String, u32>,
     pub last_snapshot_date: String,
     pub current_companions: Vec<crate::companions::ResolvedCompanion>,
+    /// When the startup cache was last observed from a live blob.
+    pub cached_scanned_at: Option<i64>,
 }
 
 pub(crate) fn init_monitor_startup_state(
@@ -353,12 +358,13 @@ pub(crate) fn init_monitor_startup_state(
         .filter_map(|(k, v)| v.forma_count.map(|n| (k.clone(), n)))
         .collect();
     let current_companions = startup_cache.companions.clone();
+    let cached_scanned_at = startup_cache.last_scanned_at;
 
     MonitorStartupState {
         known, unique_quantities, known_mods, prev_mods,
         current_mastery_rank, current_mastery_data, current_owned_levels,
         current_recipes, current_consumed_suits, current_socketed_shards,
-        current_forma_counts, last_snapshot_date, current_companions,
+        current_forma_counts, last_snapshot_date, current_companions, cached_scanned_at,
     }
 }
 

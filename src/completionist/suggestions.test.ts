@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  acquisitionLines, actionText, activePreset, alsoNeedsText, chanceText, costText, DEFAULT_CONTROLS, inSuggestions, parseControls, quoteText, PRESETS, rankPurchases, readyText, remainingText, shownControls, sourceLines, statusPill, visibleOpportunities, visiblePurchases,
+  acquisitionLines, actionText, activeFilters, activePreset, alsoNeedsText, chanceText, costText, DEFAULT_CONTROLS, inSuggestions, parseControls, quoteText, PRESETS, rankPurchases, readyText, remainingText, shownControls, sourceLines, statusPill, visibleOpportunities, visiblePurchases,
 } from "./suggestions.ts";
 import { RELIC_SUGGESTION_THRESHOLD } from "../constants/relics.ts";
 import { blockerText } from "../constants/blockers.ts";
@@ -15,7 +15,7 @@ const opportunity = (name: string, over: Partial<Opportunity> = {}): Opportunity
   unique_name: `/Lotus/Weapons/Tenno/${name}`, name, category: "Primary", image_name: null, mastery_req: null,
   cap: 30, earned_rank: 12, remaining_mastery: 1800, state: "partial", unobtainable: null, excluded: false,
   stage: "level_claim", action: "level", owned: true, owned_level: 12, build_completion_ms: null,
-  forma: null, vendors: [], spend: null, baro: null, craft: null, relic: null, drop: null, purchase: null, access: "available", blockers: [], route: null, ...over,
+  forma: null, vendors: [], spend: null, baro: null, invasion: null, craft: null, relic: null, drop: null, purchase: null, access: "available", blockers: [], route: null, ...over,
 });
 
 const NOW = 1_700_000_000;
@@ -384,4 +384,11 @@ test("blocker labels come from the kind, with the numbers formatted", () => {
 test("an opportunity whose access is unknown never reads as available", () => {
   assert.deepEqual(statusPill(opportunity("Braton", { access: "unknown", blockers: [{ kind: "drop_sources_unknown" }] })), { label: "Unknown access", tone: "unknown" });
   assert.equal(statusPill(opportunity("Braton")).label, "Available");
+});
+
+test("Show All appears when only the sort or the relic filter differs from the defaults", () => {
+  const overview = { categories: [] } as unknown as Parameters<typeof activeFilters>[0];
+  assert.equal(activeFilters(overview, DEFAULT_CONTROLS, "").isFiltered, false);
+  assert.equal(activeFilters(overview, { ...DEFAULT_CONTROLS, hideRelics: true }, "").isFiltered, true);
+  assert.equal(activeFilters(overview, { ...DEFAULT_CONTROLS, sort: "name" }, "").isFiltered, true);
 });

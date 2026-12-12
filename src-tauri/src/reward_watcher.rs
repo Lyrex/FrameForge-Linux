@@ -69,7 +69,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
     // completes, read by OCR loop for each attempt. This lets late-arriving squad
     // data (VoidProjections often arrives 1-2 s after the screen opens) inform
     // subsequent OCR retries so the card count is always correct.
-    let shared_squad_size: Arc<Mutex<Option<usize>>> = Arc::new(Mutex::new(None));
+    let shared_squad_size: Arc<Mutex<Option<log_watcher::SquadHint>>> = Arc::new(Mutex::new(None));
 
     // Squad member names collected from EE.log "AddSquadMember:" lines.
     // Passed to OCR so it can reject any text that fuzzy-matches a player name.
@@ -133,11 +133,13 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
         // while squad loadouts download. Used at trigger time to narrow the OCR
         // candidate list from ~700 items to the ~6-24 rewards of the active relics.
         let mut session_relics: Vec<String> = Vec::new();
+        // Relics loaded since the last dismiss: seeds the squad-size hint.
+        let mut round_relics: Vec<String> = Vec::new();
         // Catch up relics already loaded this mission before this thread
         // started (e.g. FrameForge launched mid-mission) — otherwise the
         // live tailer below, which only reads past the backfill, would
         // never see those earlier "Resource load completed" lines.
-        log_watcher::seed_session_relics(&log_path, &mut session_relics);
+        log_watcher::seed_session_relics(&log_path, &mut session_relics, &mut round_relics);
         // One diagnostics folder per trigger→dismiss cycle.
         // Created at trigger, BMP written after overlay confirmed, session log at dismiss.
         let diag_arc: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::new(Mutex::new(None));
@@ -156,6 +158,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                 trade_buffer.clear();
                 vp_state = log_watcher::VoidProjectionState::default();
                 session_relics.clear();
+                round_relics.clear();
                 last_dismiss_at = None;
                 line_carry.clear();
             }
@@ -199,12 +202,11 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     &buf,
                     &mut vp_state,
                     &shared_squad_size,
-                    &session_log_path,
                     &shared_own_item,
                 );
 
                 // Relics are announced before the reward screen opens, narrowing OCR candidates.
-                log_watcher::collect_session_relics(&buf, &mut session_relics);
+                log_watcher::collect_session_relics(&buf, &mut session_relics, &mut round_relics);
 
                 // AddSquadMember, avatar changes and local login all feed the OCR filter.
                 log_watcher::collect_ee_log_names(&buf, &shared_squad_names, &app);
@@ -214,7 +216,7 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     log_watcher::parse_and_emit_wfm_whisper(&app, &buf);
                 }
 
-                log_watcher::handle_riven_events(&app, &lower, &mut last_riven_fire);
+                log_watcher::handle_riven_events(&app, &buf, &lower, &mut last_riven_fire);
                 log_watcher::handle_relic_pick_events(&app, &lower, &mut last_relic_pick_trigger);
                 log_watcher::handle_trade_completion(&app, &buf, &mut trade_buffer);
 
@@ -300,19 +302,10 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                         &app,
                         &shared_squad_names,
                         &shared_squad_size,
-                        &session_relics,
+                        &round_relics,
                     );
 
-                    // Find the exact EE.log line that matched so we can log it
-                    let trigger_line = buf.lines()
-                        .find(|l| {
-                            let ll = l.to_lowercase();
-                            ll.contains("voidprojections: openvoidprojectionrewardscreenrmi")
-                                || ll.contains("voidprojections: getvoidprojectionreward")
-                        })
-                        .unwrap_or("<unknown trigger line>")
-                        .trim()
-                        .to_string();
+                    let trigger_line = log_watcher::reward_trigger_line(&buf).to_string();
 
                     let ts0 = now_hms();
 
@@ -370,6 +363,9 @@ pub(crate) fn spawn_reward_watcher_thread(deps: RewardWatcherDeps) {
                     });
                 }
 
+                // After the trigger so the block lands under the new session's header.
+                vp_state.flush_squad_block(&session_log_path, flag.load(Ordering::SeqCst));
+
                 log_watcher::auto_dismiss_relic_rewards(
                     &app,
                     &session_log_path,
@@ -396,7 +392,7 @@ struct RewardOcrTask {
     slog: std::path::PathBuf,
     active: Arc<AtomicBool>,
     emitted_ms: Arc<std::sync::atomic::AtomicU64>,
-    squad_arc: Arc<Mutex<Option<usize>>>,
+    squad_arc: Arc<Mutex<Option<log_watcher::SquadHint>>>,
     names_arc: Arc<Mutex<Vec<String>>>,
     diag_arc: Arc<Mutex<Option<std::path::PathBuf>>>,
     own_item_arc: Arc<Mutex<Option<String>>>,
@@ -482,7 +478,7 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                 screenshot_saved = true;
             }
             // Re-read hint for confirm_ready logic below (same mutex, post-capture value).
-            let hint_squad = squad_arc.lock().ok().and_then(|g| *g);
+            let hint_squad = squad_arc.lock().ok().and_then(|g| *g).map(|hint| hint.size);
 
             let ts = now_hms();
             let sleep_ms = match &result {
@@ -550,7 +546,7 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                                 last_path: &lpath,
                             },
                         );
-                    } else if !*complete {
+                    } else if !*complete || !confirm_ready {
                         // Logged so a read that matched nothing new (e.g. the
                         // "Retrieving rewards..." transition) leaves no gap in the session log.
                         log_watcher::log_reward_partial_no_improvement(

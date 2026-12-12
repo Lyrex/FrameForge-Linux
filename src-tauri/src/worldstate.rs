@@ -299,6 +299,15 @@ pub(crate) fn void_trader(raw: &serde_json::Value) -> Option<VoidTrader> {
     Some(VoidTrader { activation_ms: ws_ms(&trader["Activation"]), expiry_ms: ws_ms(&trader["Expiry"]), manifest })
 }
 
+/// The unique names of every item the active invasions reward, on either side.
+pub(crate) fn invasion_rewards(raw: &serde_json::Value) -> std::collections::HashSet<String> {
+    raw["Invasions"].as_array().into_iter().flatten()
+        .filter(|inv| !inv["Completed"].as_bool().unwrap_or(false))
+        .flat_map(|inv| ["AttackerReward", "DefenderReward"].into_iter().flat_map(move |side| inv[side]["countedItems"].as_array().into_iter().flatten()))
+        .filter_map(|item| Some(store_to_unique(item["ItemType"].as_str()?)))
+        .collect()
+}
+
 /// Map store item paths to catalog unique_names where possible.
 /// /Lotus/StoreItems/X   → /Lotus/X        (direct catalog items like mods, primes)
 /// /Lotus/Types/StoreItems/... → unchanged  (bundle packages — no catalog entry)
@@ -1138,6 +1147,21 @@ mod parse_worldstate_value_tests {
         let result = parse_worldstate_value(&raw, 0, &catalog);
         assert_eq!(result["invasions"][0]["attReward"], "Detonite Injector");
         assert_eq!(result["invasions"][0]["defReward"], "Fieldron");
+    }
+
+    #[test]
+    fn invasion_rewards_resolve_to_unique_names_for_active_invasions_only() {
+        let reward = |path: &str| json!({ "countedItems": [{ "ItemType": path, "ItemCount": 1 }] });
+        let raw = json!({ "Invasions": [
+            { "Completed": false,
+              "AttackerReward": reward("/Lotus/StoreItems/Types/Recipes/Weapons/WeaponParts/DeraVandalBarrel"),
+              "DefenderReward": reward("/Lotus/StoreItems/Types/Recipes/Weapons/DeraVandalBlueprint") },
+            { "Completed": true, "AttackerReward": reward("/Lotus/StoreItems/Types/Recipes/Weapons/KarakWraithBlueprint") },
+        ] });
+        let rewards = super::invasion_rewards(&raw);
+        assert_eq!(rewards.len(), 2);
+        assert!(rewards.contains("/Lotus/Types/Recipes/Weapons/WeaponParts/DeraVandalBarrel"));
+        assert!(rewards.contains("/Lotus/Types/Recipes/Weapons/DeraVandalBlueprint"));
     }
 }
 

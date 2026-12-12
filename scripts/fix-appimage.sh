@@ -8,13 +8,23 @@
 # tree, so it is broken on every machine except the build host. The result is
 # a nameless, iconless launcher entry. There is no Tauri hook between
 # linuxdeploy and the squashfs packing, hence the repack after the fact.
+#
+# --notices appends the notices of the bundled shared libraries to the shipped
+# THIRD_PARTY_NOTICES.txt. It needs the build host's dpkg database, so it only
+# works where the AppImage was built.
 set -euo pipefail
 
+notices=false
+if [ "${1-}" = --notices ]; then
+  notices=true
+  shift
+fi
 if [ $# -ne 1 ] || [ ! -f "$1" ]; then
-  echo "usage: $0 <AppImage>" >&2
+  echo "usage: $0 [--notices] <AppImage>" >&2
   exit 1
 fi
 appimage=$(realpath "$1")
+scripts=$(dirname "$(realpath "$0")")
 
 if ! command -v mksquashfs > /dev/null; then
   echo "mksquashfs not found - install squashfs-tools" >&2
@@ -53,6 +63,14 @@ rm -f squashfs-root/usr/lib/libwayland-client.so.0
 # host's xdg-open looks it up on PATH and would find the stale copy first.
 rm -f squashfs-root/usr/bin/xdg-open squashfs-root/usr/bin/xdg-mime
 
+# After the removals above, so only libraries that ship are listed.
+notices_file=squashfs-root/usr/lib/FrameForge/THIRD_PARTY_NOTICES.txt
+if $notices; then
+  [ -f "$notices_file" ]
+  echo >> "$notices_file"
+  bash "$scripts/appimage-lib-notices.sh" squashfs-root >> "$notices_file"
+fi
+
 # The desktop file's real copy lives under usr/share/applications, and the
 # root FrameForge.png is already a regular file, so both are safe sources.
 rm squashfs-root/FrameForge.desktop squashfs-root/.DirIcon
@@ -90,7 +108,12 @@ mkdir verify && cd verify
 "$appimage" --appimage-extract .DirIcon > /dev/null
 grep -q '^Name=FrameForge$' squashfs-root/FrameForge.desktop
 grep -q "^X-AppImage-Version=v$version\$" squashfs-root/FrameForge.desktop
-[ -s squashfs-root/.DirIcon ] && [ ! -L squashfs-root/.DirIcon ]
+[ -s squashfs-root/.DirIcon ]
+[ ! -L squashfs-root/.DirIcon ]
+if $notices; then
+  "$appimage" --appimage-extract "${notices_file#squashfs-root/}" > /dev/null
+  grep -q '^Shared libraries bundled in the AppImage$' "$notices_file"
+fi
 objcopy -O binary --only-section=.upd_info "$appimage" updinfo.bin
 [ -s updinfo.bin ]
 [ "$(tr -d '\0' < updinfo.bin | wc -c)" -eq 0 ]

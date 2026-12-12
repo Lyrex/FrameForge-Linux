@@ -18,7 +18,8 @@ import type { ArchonShard, QuantityMap } from "./types/items";
 import type { ChangeLogEntry } from "./types/inventory";
 import type { ClockFormat } from "./lib/clockFormat";
 import { MODAL_OVERLAY, useModal } from "./shared/useModal";
-import type { FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority, SettingsSnapshot } from "./types/settings";
+import type { FoundryPageSize, MasteryExclude, OverlayOffsets, RelicOverlayPriority, RelicPickLines, RelicPickPriority } from "./types/settings";
+import type { SettingsPatch } from "./types/tauri";
 import { OVERLAY_OFFSET_LIMIT, clampOverlayOffset } from "./types/settings";
 import type { FilterPresetModule, FilterPresetSettings } from "./types/filterPresets";
 import type { FoundryFilters, InventoryFilters, MarketFilters, RelicFilters } from "./types/filters";
@@ -48,7 +49,7 @@ export interface SettingsModalProps {
   foundryFilters: FoundryFilters; setFoundryFilters: Setter<FoundryFilters>;
   marketFilters: MarketFilters; setMarketFilters: Setter<MarketFilters>;
   relicFilters: RelicFilters; setRelicFilters: Setter<RelicFilters>;
-  foundryPageSize: FoundryPageSize; setFoundryPageSize: Setter<FoundryPageSize>; masteryExclude: MasteryExclude; setMasteryExclude: Setter<MasteryExclude>; settingsRef: MutableRefObject<SettingsSnapshot>; saveAllSettings: () => Promise<void>;
+  foundryPageSize: FoundryPageSize; setFoundryPageSize: Setter<FoundryPageSize>; masteryExclude: MasteryExclude; setMasteryExclude: Setter<MasteryExclude>; saveSettings: (patch: SettingsPatch) => Promise<void>;
   memoryScannerEnabled: boolean; setMemoryScannerEnabled: Setter<boolean>; modularPopout: boolean; setModularPopout: Setter<boolean>; overlayStatus: string; overlaysEnabled: boolean; setOverlaysEnabled: Setter<boolean>;
   overlayEnabled: boolean; setOverlayEnabled: Setter<boolean>; overlayPriority: RelicOverlayPriority; setOverlayPriority: Setter<RelicOverlayPriority>;
   overlayOffsets: OverlayOffsets; setOverlayOffsets: Setter<OverlayOffsets>;
@@ -95,7 +96,7 @@ function RefreshAllButton() {
 }
 
 export default function SettingsModal(props: SettingsModalProps) {
-  const { settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, settingsRef, saveAllSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, blobLogEnabled, setBlobLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled, onUpdateFound } = props;
+  const { settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, blobLogEnabled, setBlobLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled, onUpdateFound } = props;
   const [clearMsg, setClearMsg] = useState("");
   const [notifyTestResult, setNotifyTestResult] = useState("");
   const [overlayLogCopied, setOverlayLogCopied] = useState(false);
@@ -154,11 +155,10 @@ export default function SettingsModal(props: SettingsModalProps) {
   const offsetRow = (keyX: keyof OverlayOffsets, keyY: keyof OverlayOffsets, disabled: boolean) => {
     const saveOffsets = async (next: OverlayOffsets) => {
       setOverlayOffsets(next);
-      settingsRef.current = { ...settingsRef.current, overlayOffsets: next };
       localStorage.setItem(PREFERENCE_KEYS.OVERLAY_OFFSETS, JSON.stringify(next));
       // Rust reads offsets from settings.json, so wait for the write to land
       // before re-applying placement of an overlay that is currently shown.
-      await saveAllSettings();
+      await saveSettings({ overlayOffsets: next });
       try {
         if (rewardShown) await showRewardOverlay();
         if (pickShown)   await placePickOverlay();
@@ -248,8 +248,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onChange={e => {
                         const next = Number(e.target.value) as FoundryPageSize;
                         setFoundryPageSize(next);
-                        settingsRef.current = { ...settingsRef.current, foundryPageSize: next };
-                        saveAllSettings();
                       }}>
                       {FOUNDRY_PAGE_SIZE_OPTIONS.map(size => <option key={size} value={size}>{size}</option>)}
                     </select>
@@ -271,8 +269,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                           onClick={() => {
                             const next = { ...masteryExclude, [key]: !masteryExclude[key] };
                             setMasteryExclude(next);
-                            settingsRef.current = { ...settingsRef.current, masteryExclude: next };
-                            saveAllSettings();
                           }}
                         >{masteryExclude[key] ? "On" : "Off"}</SecondaryButton>
                       </div>
@@ -318,8 +314,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onClick={() => {
                         const next = !modularPopout;
                         setModularPopout(next);
-                        settingsRef.current = { ...settingsRef.current, modularPopout: next };
-                        saveAllSettings();
                       }}
                     >{modularPopout ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -340,8 +334,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       const next = !overlaysEnabled;
                       setOverlaysEnabled(next);
                       localStorage.setItem(PREFERENCE_KEYS.OVERLAYS_ENABLED, String(next));
-                      settingsRef.current = { ...settingsRef.current, overlaysEnabled: next };
-                      saveAllSettings();
                       if (!next) {
                         closePreviews();
                         emit(TAURI_EVENTS.OVERLAYS_DISABLED, {}).catch(() => {});
@@ -394,8 +386,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = !overlayEnabled;
                         setOverlayEnabled(next);
                         localStorage.setItem(PREFERENCE_KEYS.OVERLAY_ENABLED, String(next));
-                        settingsRef.current = { ...settingsRef.current, overlayEnabled: next };
-                        saveAllSettings();
                         if (!next) {
                           emit(TAURI_EVENTS.RELIC_SCREEN, true).catch(() => {});
                         }
@@ -415,8 +405,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = e.target.value as RelicOverlayPriority;
                         setOverlayPriority(next);
                         localStorage.setItem(PREFERENCE_KEYS.OVERLAY_PRIORITY, next);
-                        settingsRef.current = { ...settingsRef.current, overlayPriority: next };
-                        saveAllSettings();
                       }}
                     >
                       {RELIC_OVERLAY_PRIORITY_OPTIONS.map(priority => (
@@ -453,8 +441,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onClick={() => {
                         const next = !relicPickEnabled;
                         setRelicPickEnabled(next);
-                        settingsRef.current = { ...settingsRef.current, relicPickEnabled: next };
-                        saveAllSettings();
                         invoke(TAURI_COMMANDS.SET_RELIC_PICK_ENABLED, { enabled: next });
                       }}
                     >{relicPickEnabled ? "On" : "Off"}</SecondaryButton>
@@ -468,8 +454,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onChange={e => {
                         const next = e.target.value as RelicPickPriority;
                         setRelicPickPriority(next);
-                        settingsRef.current = { ...settingsRef.current, relicPickPriority: next };
-                        saveAllSettings();
                       }}>
                       {RELIC_PICK_PRIORITY_OPTIONS.map(priority => (
                         <option key={priority} value={priority}>{priority === "unowned" ? "Unowned / Mastery" : priority === "ducat" ? "Most Ducats (EV)" : "Most Platinum (EV)"}</option>
@@ -485,8 +469,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onChange={e => {
                         const next = e.target.value as RelicPickLines;
                         setRelicPickLines(next);
-                        settingsRef.current = { ...settingsRef.current, relicPickLines: next };
-                        saveAllSettings();
                       }}>
                       {RELIC_PICK_LINES_OPTIONS.map(lines => (
                         <option key={lines} value={lines}>{lines === "all" ? "All items" : lines === "best" ? "Only most valuable" : "Score summary only"}</option>
@@ -521,8 +503,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = !rivenEnabled;
                         setRivenEnabled(next);
                         localStorage.setItem(PREFERENCE_KEYS.RIVEN_OVERLAY_ENABLED, String(next));
-                        settingsRef.current = { ...settingsRef.current, rivenEnabled: next };
-                        saveAllSettings();
                       }}
                     >{rivenEnabled ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -553,8 +533,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onClick={() => {
                         const next = !arbOverlayEnabled;
                         setArbOverlayEnabled(next);
-                        settingsRef.current = { ...settingsRef.current, arbitrationOverlayEnabled: next };
-                        saveAllSettings();
                         invoke(TAURI_COMMANDS.SET_ARBITRATION_OVERLAY_ENABLED, { enabled: next });
                       }}
                     >{arbOverlayEnabled ? "On" : "Off"}</SecondaryButton>
@@ -593,8 +571,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = !wfmInvisibleOnStart;
                         setWfmInvisibleOnStart(next);
                         wfmInvisibleOnStartRef.current = next;
-                        settingsRef.current = { ...settingsRef.current, wfmInvisibleOnStart: next };
-                        saveAllSettings();
                       }}
                     >{wfmInvisibleOnStart ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -610,8 +586,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = !wfmInvisibleOnClose;
                         setWfmInvisibleOnClose(next);
                         wfmInvisibleOnCloseRef.current = next;
-                        settingsRef.current = { ...settingsRef.current, wfmInvisibleOnClose: next };
-                        saveAllSettings();
                       }}
                     >{wfmInvisibleOnClose ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -628,8 +602,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                           onChange={e => {
                             const v = Math.max(1, Math.min(480, parseInt(e.target.value) || 30));
                             setWfmAutoInvisibleMins(v);
-                            settingsRef.current = { ...settingsRef.current, wfmAutoInvisibleMins: v };
-                            saveAllSettings();
                           }}
                         />{" "}
                         minutes, automatically set status to Invisible.
@@ -640,8 +612,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onClick={() => {
                         const next = !wfmAutoInvisible;
                         setWfmAutoInvisible(next);
-                        settingsRef.current = { ...settingsRef.current, wfmAutoInvisible: next };
-                        saveAllSettings();
                       }}
                     >{wfmAutoInvisible ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -658,8 +628,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                       onClick={() => {
                         const next = !wfmRecordSales;
                         setWfmRecordSales(next);
-                        settingsRef.current = { ...settingsRef.current, wfmRecordSales: next };
-                        saveAllSettings();
                       }}
                     >{wfmRecordSales ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -711,8 +679,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = !colorblindMode;
                         setColorblindMode(next);
                         localStorage.setItem(PREFERENCE_KEYS.COLORBLIND_MODE, String(next));
-                        settingsRef.current = { ...settingsRef.current, colorblindMode: next };
-                        saveAllSettings();
                       }}
                     >{colorblindMode ? "On" : "Off"}</SecondaryButton>
                   </div>
@@ -728,8 +694,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         setTextScale(v);
                         document.documentElement.style.setProperty("--ff-scale", v.toString());
                         localStorage.setItem(PREFERENCE_KEYS.TEXT_SCALE, v.toString());
-                        settingsRef.current = { ...settingsRef.current, textScale: v };
-                        saveAllSettings();
                       }} />
                   </div>
                   <div className={ROW_CLASS + " mt-2"}>
@@ -742,8 +706,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         <SecondaryButton key={f} className={"min-w-11" + (clockFormat === f ? " border-accent! bg-accent/15!" : "")}
                           onClick={() => {
                             setClockFormat(f);
-                            settingsRef.current = { ...settingsRef.current, clockFormat: f };
-                            saveAllSettings();
                           }}>
                           {f === "auto" ? "Auto" : f}
                         </SecondaryButton>
@@ -955,8 +917,6 @@ export default function SettingsModal(props: SettingsModalProps) {
                         const next = !autoDiagEnabled;
                         setAutoDiagEnabled(next);
                         localStorage.setItem(PREFERENCE_KEYS.AUTO_DIAGNOSTICS, String(next));
-                        settingsRef.current = { ...settingsRef.current, autoDiagEnabled: next };
-                        saveAllSettings();
                       }}>{autoDiagEnabled ? "On" : "Off"}</SecondaryButton>
                     <SecondaryButton
                       className={clearButtonClass(diagFolderSize > 0)}

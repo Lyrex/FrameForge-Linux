@@ -146,7 +146,7 @@ export default function App() {
     filterPresets, setFilterPresets,
     settingsLoadedRef, settingsRef,
     wfmInvisibleOnStartRef, wfmInvisibleOnCloseRef,
-    saveAllSettings, loadSettings,
+    saveSettings, settingsLoaded, settingsReloaded, settingsIdle, loadSettings,
   } = settings;
 
   const { tracked, favorites, modularWidth, modularSectionOrder, modularPopout, toggleTracked, toggleFavorite, applySettings: applyModularSettings, setTracked, setFavorites, setModularWidth, setModularSectionOrder, setModularPopout } = modular;
@@ -326,24 +326,24 @@ export default function App() {
         arbitrationAlerts.restoreFired(settings);
         settingsLoadedRef.current = true;
       }
+      settingsLoaded();
     });
     getVersion().then(setAppVersion).catch(() => {});
-  }, [loadSettings, applyModularSettings, applyTimerSettings, applyArbitrationSettings, arbitrationAlerts.restoreFired]);
+  }, [loadSettings, settingsLoaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings, arbitrationAlerts.restoreFired]);
 
   useEffect(() => {
-    const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => {
-      invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS).then(json => {
-        if (!json) return;
-        try {
-          const updated = JSON.parse(json) as SettingsFile;
-          applyModularSettings(updated);
-          applyTimerSettings(updated);
-          applyArbitrationSettings(updated);
-        } catch {}
-      }).catch(() => {});
+    const reload = (): Promise<void> => settingsIdle().then(() => invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS)).then(json => {
+      if (!json) return;
+      let updated: SettingsFile;
+      try { updated = JSON.parse(json) as SettingsFile; } catch { return; }
+      if (!settingsReloaded(updated)) return reload();
+      applyModularSettings(updated);
+      applyTimerSettings(updated);
+      applyArbitrationSettings(updated);
     });
+    const unlisten = listen(TAURI_EVENTS.SETTINGS_UPDATED, () => { reload().catch(() => {}); });
     return () => { unlisten.then(fn => fn()); };
-  }, [applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
+  }, [settingsIdle, settingsReloaded, applyModularSettings, applyTimerSettings, applyArbitrationSettings]);
 
   // ── Blob processing status ────────────────────────────────────────────────
   useEffect(() => {
@@ -383,7 +383,7 @@ export default function App() {
       unlistenMove.then(fn => fn());
       unlistenResize.then(fn => fn());
     };
-  }, []); // eslint-disable-line
+  }, []);
 
   // The launch check fires at most once, so opening the dialog here cannot nag:
   // dismissing it leaves only the header badge until the next launch or a
@@ -398,14 +398,9 @@ export default function App() {
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
-  useEffect(() => {
-    if (settingsLoadedRef.current) saveAllSettings();
-  }, [tracked, favorites, timerFavorites, fissureWatches, fissureNotifications, arbFavorites, arbLeadMins, arbTierFilter, arbAlertTiers, arbScheduleDays, memoryScannerEnabled, blobLogEnabled, wfmWhisperLogEnabled, autoDiagEnabled, modularSectionOrder, modularPopout, filterPresets]); // eslint-disable-line
-
   const commitModularWidth = useCallback((width: number) => {
-    const patch: SettingsPatch = { modularWidth: width };
-    invoke(TAURI_COMMANDS.SAVE_SETTINGS, { json: JSON.stringify(patch) }).catch(() => {});
-  }, []);
+    void saveSettings({ modularWidth: width });
+  }, [saveSettings]);
 
   // ── Derived data ───────────────────────────────────────────────────────────
 
@@ -695,7 +690,7 @@ export default function App() {
         </div>
       </header>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} {...{ settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, settingsRef, saveAllSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange: setFissureNotifications, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, blobLogEnabled, setBlobLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled }} onUpdateFound={u => { setUpdateAvailable(u); setShowUpdateDialog(true); }} />}
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} {...{ settingsTab, setSettingsTab, settingsFilterModule, setSettingsFilterModule, filterPresets, setFilterPresets, inventoryFilters, setInventoryFilters, foundryFilters, setFoundryFilters, marketFilters, setMarketFilters, relicFilters, setRelicFilters, foundryPageSize, setFoundryPageSize, saveSettings, memoryScannerEnabled, setMemoryScannerEnabled, modularPopout, setModularPopout, overlayStatus, overlaysEnabled, setOverlaysEnabled, overlayEnabled, setOverlayEnabled, overlayPriority, setOverlayPriority, overlayOffsets, setOverlayOffsets, rivenEnabled, setRivenEnabled, relicPickEnabled, setRelicPickEnabled, relicPickPriority, setRelicPickPriority, relicPickLines, setRelicPickLines, masteryExclude, setMasteryExclude, wfmLoggedIn, wfmInvisibleOnStart, setWfmInvisibleOnStart, wfmInvisibleOnStartRef, wfmInvisibleOnClose, setWfmInvisibleOnClose, wfmInvisibleOnCloseRef, wfmAutoInvisible, setWfmAutoInvisible, wfmAutoInvisibleMins, setWfmAutoInvisibleMins, wfmRecordSales, setWfmRecordSales, colorblindMode, setColorblindMode, textScale, setTextScale, clockFormat, setClockFormat, itemCount, recipeCount, handleFetch, fetching, fetchMsg, fissureNotifications, onFissureNotificationsChange: setFissureNotifications, setQuantities, setScannerMods, setMasteryData, setArchonShards, setFormaData, setChangeLog, setLastChanged, setItemsRefreshKey, blobLogEnabled, setBlobLogEnabled, wfmWhisperLogEnabled, setWfmWhisperLogEnabled, setShowInventoryBatchPreview, autoDiagEnabled, setAutoDiagEnabled, appVersion, arbOverlayEnabled, setArbOverlayEnabled }} onUpdateFound={u => { setUpdateAvailable(u); setShowUpdateDialog(true); }} />}
       {showUpdateDialog && updateAvailable && (
         <UpdateDialog update={updateAvailable} onDismiss={() => setShowUpdateDialog(false)} />
       )}

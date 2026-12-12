@@ -246,10 +246,10 @@ mod tests {
         const VESPER: &str = "/Lotus/Weapons/Lasria/LasSilencedPistol/LasSilencedPistolWeapon";
         assert!(bundled.iter().any(|e| e.path == MARA_DETRON && e.route == Some(RouteKind::Baro)));
         assert!(bundled.iter().any(|e| e.path == VESPER && e.route == Some(RouteKind::Vendor { syndicate: Some("The Hex".into()), rank: Some(3) })));
-        // A vendor outside the syndicate table can never read Available.
+        // A vendor outside the syndicate table can never read Available, unless it sells for a currency.
         for entry in &bundled {
             if let Some(RouteKind::Vendor { syndicate: Some(name), .. }) = &entry.route {
-                assert!(crate::syndicates::syndicate(name).is_some(), "{}: {name} has no standing to read", entry.path);
+                assert!(crate::syndicates::syndicate(name).is_some() || crate::syndicates::is_currency_vendor(name), "{}: {name} has no standing to read", entry.path);
             }
         }
     }

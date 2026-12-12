@@ -4,6 +4,7 @@ version = "4.9.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
+publish = false
 
 [lib]
 name = "warframe_companion_lib"
@@ -55,8 +56,10 @@ opt-level = 2
 raw-window-handle = "0.6"
 # async-io rather than tokio: the blocking API is called from inside
 # spawn_blocking, and async-io drives its own executor instead of needing a
-# tokio reactor in scope. crypto-rust keeps libsecret and OpenSSL out of the
-# AppImage, which has already cost us one bundled-library bug.
+# tokio reactor in scope. crypto-rust encrypts the session in Rust, so this
+# crate links no OpenSSL or libsecret of its own. The AppImage bundles both
+# anyway: libtesseract links libcurl, which pulls in libssl and libcrypto, and
+# libwebkit2gtk-4.1 links libsecret-1.
 secret-service = { version = "5.1.0", default-features = false, features = ["rt-async-io-crypto-rust"] }
 tesseract = "0.15.2"
 xcb = "1.7"
