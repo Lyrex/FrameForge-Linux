@@ -1,21 +1,13 @@
 //! Screen capture + OCR for Warframe relic reward detection.
 //!
-//! This module separates platform-specific capture/OCR code (`windows.rs`, `linux.rs`)
-//! from platform-agnostic domain logic (preprocessing, BMP encoding, word matching,
+//! This module separates the capture/OCR code (`linux.rs`) from
+//! platform-agnostic domain logic (preprocessing, BMP encoding, word matching,
 //! catalog matching, and reward item extraction).
 
-#[cfg(target_os = "windows")]
-mod windows;
-
-#[cfg(target_os = "linux")]
 mod linux;
 
 // ─── Re-exports from platform modules ────────────────────────────────────────
 
-#[cfg(target_os = "windows")]
-pub use windows::*;
-
-#[cfg(target_os = "linux")]
 pub use linux::*;
 
 // ─── Domain logic (platform-agnostic) ────────────────────────────────────────
@@ -867,59 +859,12 @@ pub struct MatchParams<'a> {
     pub own_item: Option<&'a str>,
 }
 
-/// Relic reward detection — the main entry point for OCR-based reward extraction.
-#[cfg(target_os = "windows")]
-pub fn extract_reward_items_twophase(
-    params: super::OcrParams<'_>,
-) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
-
-    let (raw_full, ocr_lines) =
-        match windows::run_windows_ocr(to_bmp(pixels, pix_w, pix_h), pix_w, pix_h) {
-            Ok(r) => r,
-            Err(e) => return (false, false, vec![], vec![],
-                format!("├─ Capture  : {}\n└─ OCR error: {}", capture_info, e)),
-        };
-    if raw_full.len() < 4 {
-        let _ = std::fs::write(
-            std::env::temp_dir().join("frameforge_capture_debug.bmp"),
-            to_bmp(pixels, pix_w, pix_h),
-        );
-        let avg = windows::avg_brightness(pixels);
-        let kind = if avg < 30 { "dark-frame" } else { "ocr-empty" };
-        return (false, false, vec![], vec![], format!(
-            "├─ Capture  : {}\n└─ OCR      : returned no text ({}, avg={})\n   Saved: %TEMP%\\frameforge_capture_debug.bmp",
-            capture_info, kind, avg
-        ));
-    }
-
-    {
-        let lower = raw_full.to_lowercase();
-        const QUALITY: &[&str] = &["intact", "exceptional", "flawless", "radiant"];
-        let quality_hits: usize = QUALITY.iter()
-            .map(|q| lower.matches(q).count())
-            .sum();
-        if lower.contains(" relic") && quality_hits >= 2 {
-            return (false, true, vec![], vec![], format!(
-                "├─ Capture  : {}\n└─ OCR      : relic selection screen detected (skipped)",
-                capture_info
-            ));
-        }
-    }
-
-    match_reward_items(MatchParams {
-        pixels, pix_w, pix_h, raw_full: &raw_full, ocr_lines: &ocr_lines,
-        catalog, capture_info, hint_squad_size, player_names, own_item,
-    })
-}
-
 /// Relic reward detection.
 ///
 /// 1. Full-frame raw OCR → text with line X/Y positions.
 /// 2. Cluster title lines by X/Y proximity → one column per card.
 /// 3. Per-card word set → prefix + fuzzy match against relic catalog.
 /// 4. Full-frame fill for cards no column matched.
-#[cfg(target_os = "linux")]
 #[tracing::instrument(level = "info", skip_all)]
 pub fn extract_reward_items_twophase(
     params: super::OcrParams<'_>,
@@ -1627,25 +1572,20 @@ mod corpus_tests {
     ///
     /// The corpus is not vendored: it is megabytes of real reward screens that
     /// already live in the sibling `wfinfo-ng` checkout, so the test skips when
-    /// it is missing rather than failing. `WFINFO_TEST_IMAGES` overrides the
-    /// location. Expect roughly one OCR pass per image — this is the slow test.
+    /// it is missing unless `FRAMEFORGE_REQUIRE_CORPUS=1`. `WFINFO_TEST_IMAGES`
+    /// overrides the location. Expect roughly one OCR pass per image — this is
+    /// the slow test.
     #[test]
     fn reward_extraction_matches_the_labelled_corpus() {
-        let dir = std::path::PathBuf::from(
-            std::env::var("WFINFO_TEST_IMAGES").unwrap_or_else(|_| {
-                format!("{}/../../wfinfo-ng/test-images", env!("CARGO_MANIFEST_DIR"))
-            }),
-        );
-        let manifest = match std::fs::read_to_string(dir.join("manifest.json")) {
-            Ok(m) => m,
-            Err(_) => {
-                eprintln!(
-                    "skipping: no reward corpus at {} (set WFINFO_TEST_IMAGES)",
-                    dir.display()
-                );
-                return;
-            }
+        let Some(dir) = crate::test_corpus::find(
+            "WFINFO_TEST_IMAGES",
+            "wfinfo-ng/test-images",
+            "manifest.json",
+        ) else {
+            return;
         };
+        let manifest = std::fs::read_to_string(dir.join("manifest.json"))
+            .expect("corpus manifest is readable");
         let manifest: serde_json::Value =
             serde_json::from_str(&manifest).expect("corpus manifest is JSON we generated");
         let images = manifest["images"]
