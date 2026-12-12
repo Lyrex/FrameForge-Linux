@@ -635,7 +635,7 @@ const CATALOGUE_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3
 /// reapplied on every load and a new build never needs the cache cleared.
 #[tracing::instrument(level = "info", skip_all)]
 pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
-    with_table_only(dedup_known_aliases(
+    with_uncatalogued_masterables(dedup_known_aliases(
         items
             .into_iter()
             .map(|mut i| {
@@ -650,7 +650,7 @@ pub(crate) fn patch_catalogue_items(items: Vec<WfcdItem>, corrections: &HashMap<
 /// The Plexus has no WFCD entry. A masterable, named corrections row the
 /// catalogue lacks joins the item list as a stand-in carrying the row's
 /// name and category.
-pub(crate) fn with_table_only(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
+pub(crate) fn with_uncatalogued_masterables(mut items: Vec<WfcdItem>, corrections: &HashMap<String, CorrectionEntry>) -> Vec<WfcdItem> {
     let catalogued: std::collections::HashSet<&str> = items.iter().map(|i| i.unique_name.as_str()).collect();
     let mut table_only: Vec<WfcdItem> = corrections.values()
         .filter(|c| !catalogued.contains(c.path.as_str())
@@ -1017,7 +1017,7 @@ mod catalogue_cap_tests {
             path: path.into(), name: Some(name.into()), category: Some("Railjack".into()), masterable, ..Default::default()
         });
         let corrections = [row(PLEXUS, "Plexus", Some(true)), row(NEGATOR, "Ascaris Negator", None), row(VOIDRIG, "Voidrig", Some(true))].into();
-        let items = with_table_only(vec![wfcd(VOIDRIG, Some(true))], &corrections);
+        let items = with_uncatalogued_masterables(vec![wfcd(VOIDRIG, Some(true))], &corrections);
         let listed: Vec<_> = items.iter().map(|i| (i.unique_name.as_str(), i.name.as_str(), i.category.as_str(), i.masterable)).collect();
         assert_eq!(listed, [(VOIDRIG, "", "", Some(true)), (PLEXUS, "Plexus", "Railjack", Some(true))]);
     }

@@ -1860,7 +1860,7 @@ mod tests {
             path: PLEXUS.into(), name: Some("Plexus".into()), category: Some("Railjack".into()),
             masterable: Some(true), ..Default::default()
         });
-        let catalog = crate::catalogue::with_table_only(catalog(), &corrections);
+        let catalog = crate::catalogue::with_uncatalogued_masterables(catalog(), &corrections);
         let progress = observed(ProvenanceState::Confirmed, Some(1_000), &[(PLEXUS, 640_341)]);
         let overview = build_mastery_overview(&catalog, &corrections, &progress, &HashSet::new());
         assert_eq!(names(&overview, "Vehicles"), ["Bad Baby", "Plexus", "Voidrig"]);
