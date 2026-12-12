@@ -401,6 +401,6 @@ export function acquisitionLines(o: Opportunity, uniqueName: string, now: number
 /** A category the overview no longer lists counts as none, so a stale saved control does not filter everything out. */
 export function activeFilters(overview: MasteryOverview, controls: MasteryControls, search: string): { category: string | null; isFiltered: boolean } {
   const category = overview.categories.some(c => c.category === controls.category) ? controls.category : null;
-  const isFiltered = search !== "" || (!controls.easy && (category != null || controls.progress !== "all" || controls.availability !== "all"));
+  const isFiltered = search !== "" || (!controls.easy && (category != null || controls.progress !== "all" || controls.availability !== "all" || controls.sort !== DEFAULT_CONTROLS.sort || controls.hideRelics !== DEFAULT_CONTROLS.hideRelics));
   return { category, isFiltered };
 }

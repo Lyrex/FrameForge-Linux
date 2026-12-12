@@ -18,7 +18,7 @@ import { Row, RowList } from "../shared/RowList";
 import type { Listing, MasteryOverview, Opportunity } from "../types/mastery";
 import type { WfmItem } from "../types/market";
 import type { WfmSession } from "../types/tauri";
-import { MST_TABS, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, mstTabClass, pillClass, MST_PILL_KIND, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_BLOCKERS, MST_OPP_ACTION, MST_OPP_LISTINGS, quoteClass } from "./masteryStyles";
+import { MST_TABS, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, mstTabClass, pillClass, MST_PILL_KIND, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_ACTION, MST_OPP_LISTINGS, quoteClass } from "./masteryStyles";
 
 /** A click on a button inside the row belongs to the button. Enter and Space open only from the row itself, because a focused button's keys bubble up too. */
 const rowOpeners = (open: () => void) => ({
@@ -57,13 +57,12 @@ function Remaining({ opportunity: { remaining_mastery, spend, forma } }: { oppor
 interface RowProps {
   opportunity: Opportunity;
   clockFormat: ClockFormat;
-  notes?: string[];
   levelFirst?: boolean;
   onOpen: () => void;
   children?: ReactNode;
 }
 
-export function OpportunityRow({ opportunity, clockFormat, notes = [], levelFirst = false, onOpen, children }: RowProps) {
+export function OpportunityRow({ opportunity, clockFormat, levelFirst = false, onOpen, children }: RowProps) {
   const { access, craft, image_name, name, relic } = opportunity;
   return (
     <Row className={oppClass(access === "blocked")} notes={rowNotes(opportunity)} {...rowOpeners(onOpen)}>
@@ -71,7 +70,6 @@ export function OpportunityRow({ opportunity, clockFormat, notes = [], levelFirs
       <div className={MST_OPP_MAIN}>
         <Title opportunity={opportunity} />
         {craft && <IngredientIcons plan={craft} />}
-        {notes.length > 0 && <div className={MST_OPP_BLOCKERS}>{notes.join(" · ")}</div>}
       </div>
       <span className={MST_OPP_ACTION}>{levelFirst ? `Level ${name} first` : actionText(opportunity, ms => dayAndClock(ms, clockFormat))}</span>
       {relic && (
