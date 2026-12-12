@@ -51,8 +51,6 @@ pub struct CorrectionEntry {
     /// Explicit WFM tradeability flag. `false` means skip all WFM price lookups.
     /// When absent the app auto-detects from ducat_price / category.
     pub tradeable_wfm: Option<bool>,
-    /// True when this item is stackable (quantity shown rather than binary owned).
-    pub is_stackable:  Option<bool>,
     pub masterable:    Option<bool>,
     pub rank_cap:      Option<u32>,
     pub unobtainable:  Option<Unobtainable>,
@@ -66,7 +64,6 @@ impl CorrectionEntry {
         self.name          = other.name.or(self.name.take());
         self.category      = other.category.or(self.category.take());
         self.tradeable_wfm = other.tradeable_wfm.or(self.tradeable_wfm);
-        self.is_stackable  = other.is_stackable.or(self.is_stackable);
         self.masterable    = other.masterable.or(self.masterable);
         self.rank_cap      = other.rank_cap.or(self.rank_cap);
         self.unobtainable  = other.unobtainable.or(self.unobtainable);
@@ -249,10 +246,10 @@ mod tests {
         const VESPER: &str = "/Lotus/Weapons/Lasria/LasSilencedPistol/LasSilencedPistolWeapon";
         assert!(bundled.iter().any(|e| e.path == MARA_DETRON && e.route == Some(RouteKind::Baro)));
         assert!(bundled.iter().any(|e| e.path == VESPER && e.route == Some(RouteKind::Vendor { syndicate: Some("The Hex".into()), rank: Some(3) })));
-        // A vendor outside the syndicate table can never read Available.
+        // A vendor outside the syndicate table can never read Available, unless it sells for a currency.
         for entry in &bundled {
             if let Some(RouteKind::Vendor { syndicate: Some(name), .. }) = &entry.route {
-                assert!(crate::syndicates::syndicate(name).is_some(), "{}: {name} has no standing to read", entry.path);
+                assert!(crate::syndicates::syndicate(name).is_some() || crate::syndicates::is_currency_vendor(name), "{}: {name} has no standing to read", entry.path);
             }
         }
     }

@@ -13,15 +13,19 @@ import {
   type Comparison, type MasteryControls, type Priced,
 } from "./suggestions";
 import { OpportunityModal } from "./OpportunityModal";
+import { mrRequired, REMAINING_UNKNOWN, rowNotes } from "./masteryGroups";
+import { Row, RowList } from "../shared/RowList";
 import type { Listing, MasteryOverview, Opportunity } from "../types/mastery";
 import type { WfmItem } from "../types/market";
 import type { WfmSession } from "../types/tauri";
-import { MST_TABS, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, mstTabClass, pillClass, MST_PILL_KIND, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_BLOCKERS, MST_OPP_ACTION, MST_OPP_LISTINGS, quoteClass } from "./masteryStyles";
+import { MST_TABS, MST_BODY, MST_EMPTY, MST_GROUP, MST_GROUP_HEADER, MST_COUNT, MST_MR, MST_OPP_NAME, mstTabClass, pillClass, MST_PILL_KIND, oppClass, MST_OPP_LIST, MST_OPP_MAIN, MST_OPP_TITLE, MST_OPP_ACTION, MST_OPP_LISTINGS, quoteClass } from "./masteryStyles";
 
-/** A click on a button inside the row belongs to the button. Enter opens only from the row itself, because a focused button's Enter bubbles up too. */
+/** A click on a button inside the row belongs to the button. Enter and Space open only from the row itself, because a focused button's keys bubble up too. */
 const rowOpeners = (open: () => void) => ({
   onClick: (e: MouseEvent) => { if (!(e.target as HTMLElement).closest("button")) open(); },
-  onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); },
+  onKeyDown: (e: KeyboardEvent) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); open(); }
+  },
 });
 
 function Title({ opportunity: { category, mastery_req, name, action, needed_for } }: { opportunity: Opportunity }) {
@@ -31,7 +35,7 @@ function Title({ opportunity: { category, mastery_req, name, action, needed_for 
       {action === "level" && needed_for.length > 0 && <span className={MST_MR}>Needed for {needed_for.join(", ")}</span>}
       <span className={MST_MR}>{category}</span>
       {mastery_req != null && mastery_req > 0 && (
-        <span className={MST_MR} title={`Mastery Rank ${mastery_req} required`}>MR{mastery_req}</span>
+        <span className={MST_MR} title={mrRequired(mastery_req) ?? undefined}>MR{mastery_req}</span>
       )}
     </div>
   );
@@ -44,7 +48,7 @@ function Status({ opportunity }: { opportunity: Opportunity }) {
 
 function Remaining({ opportunity: { remaining_mastery, spend, forma } }: { opportunity: Opportunity }) {
   return (
-    <span className={MST_MR} title={remaining_mastery == null ? "Remaining mastery unknown: no scan yet" : "Remaining mastery"}>
+    <span className={MST_MR} title={remaining_mastery == null ? REMAINING_UNKNOWN : "Remaining mastery"}>
       {remainingText(spend?.mastery ?? remaining_mastery, forma)}
     </span>
   );
@@ -53,21 +57,19 @@ function Remaining({ opportunity: { remaining_mastery, spend, forma } }: { oppor
 interface RowProps {
   opportunity: Opportunity;
   clockFormat: ClockFormat;
-  notes?: string[];
   levelFirst?: boolean;
   onOpen: () => void;
   children?: ReactNode;
 }
 
-export function OpportunityRow({ opportunity, clockFormat, notes = [], levelFirst = false, onOpen, children }: RowProps) {
+export function OpportunityRow({ opportunity, clockFormat, levelFirst = false, onOpen, children }: RowProps) {
   const { access, craft, image_name, name, relic } = opportunity;
   return (
-    <div className={oppClass(access === "blocked")} tabIndex={0} {...rowOpeners(onOpen)}>
+    <Row className={oppClass(access === "blocked")} notes={rowNotes(opportunity)} {...rowOpeners(onOpen)}>
       <ItemImg imageName={image_name ?? undefined} fallbackText={name[0]?.toUpperCase() ?? "?"} />
       <div className={MST_OPP_MAIN}>
         <Title opportunity={opportunity} />
         {craft && <IngredientIcons plan={craft} />}
-        {notes.length > 0 && <div className={MST_OPP_BLOCKERS}>{notes.join(" · ")}</div>}
       </div>
       <span className={MST_OPP_ACTION}>{levelFirst ? `Level ${name} first` : actionText(opportunity, ms => dayAndClock(ms, clockFormat))}</span>
       {relic && (
@@ -78,7 +80,7 @@ export function OpportunityRow({ opportunity, clockFormat, notes = [], levelFirs
       <Status opportunity={opportunity} />
       <Remaining opportunity={opportunity} />
       {children}
-    </div>
+    </Row>
   );
 }
 
@@ -97,7 +99,7 @@ function PurchaseRow({ opportunity, comparison, now, onQuote, onOpen }: Purchase
   const count = (part: { needed: number; short: number }) => comparison === "full" ? part.needed : part.short;
   const parts = purchase.parts.filter(p => count(p) > 0);
   return (
-    <div className={oppClass(access === "blocked")} tabIndex={0} {...rowOpeners(onOpen)}>
+    <Row className={oppClass(access === "blocked")} notes={rowNotes(opportunity)} {...rowOpeners(onOpen)}>
       <ItemImg imageName={image_name ?? undefined} fallbackText={name[0]?.toUpperCase() ?? "?"} />
       <div className={MST_OPP_MAIN}>
         <Title opportunity={opportunity} />
@@ -117,7 +119,7 @@ function PurchaseRow({ opportunity, comparison, now, onQuote, onOpen }: Purchase
       <span className={MST_OPP_ACTION}>{costText(opportunity, comparison)}</span>
       <Status opportunity={opportunity} />
       <Remaining opportunity={opportunity} />
-    </div>
+    </Row>
   );
 }
 
@@ -198,9 +200,9 @@ export default function WhatNext({ overview, controls, onChange, now, clockForma
         {listed && groups.filter(g => g.items.length > 0).map(({ key, label, items }) => (
           <section key={key} className={MST_GROUP} aria-label={label}>
             <div className={MST_GROUP_HEADER}>{label} <span className={MST_COUNT}>{items.length}</span></div>
-            <div className={MST_OPP_LIST}>
+            <RowList className={MST_OPP_LIST}>
               {items.map(o => <OpportunityRow key={o.unique_name} opportunity={o} clockFormat={clockFormat} onOpen={() => setOpened(o)} />)}
-            </div>
+            </RowList>
           </section>
         ))}
         {platinum && purchases.length === 0 && (
@@ -213,11 +215,11 @@ export default function WhatNext({ overview, controls, onChange, now, clockForma
             <div className={MST_GROUP_HEADER}>
               Cached estimates, ranked by {COMPARISON_OPTIONS.find(c => c.key === controls.comparison)?.label.toLowerCase()} <span className={MST_COUNT}>{purchases.length}</span>
             </div>
-            <div className={MST_OPP_LIST}>
+            <RowList className={MST_OPP_LIST}>
               {purchases.map(o => (
                 <PurchaseRow key={o.unique_name} opportunity={o} comparison={controls.comparison} now={now} onQuote={setPopup} onOpen={() => setOpened(o)} />
               ))}
-            </div>
+            </RowList>
           </section>
         )}
       </div>

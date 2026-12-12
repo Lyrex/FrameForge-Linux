@@ -33,6 +33,8 @@ impl Provenance {
     }
 }
 
+pub(crate) const PLAN_FILE: &str = "mastery-plan.json";
+
 /// An empty selection list is a plan the player cleared, kept until they
 /// regenerate.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -74,7 +76,8 @@ pub(crate) struct PlayerProgress {
     pub(crate) affiliations: HashMap<String, BlobAffiliation>,
     #[serde(default)]
     pub(crate) standing: Provenance,
-    /// Observations never touch it.
+    /// Only files written before the plan had its own file carry one; it
+    /// moves out on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan: Option<MasteryPlan>,
 }
@@ -89,6 +92,9 @@ struct ConfirmedKinds {
 
 pub(crate) struct MasteryProgress {
     path: PathBuf,
+    /// Lives outside the cache because nothing can rebuild it.
+    plan_path: PathBuf,
+    plan: Option<MasteryPlan>,
     record: PlayerProgress,
     /// What the last applied blob confirmed, or `None` when it confirmed
     /// nothing. An unchanged scan re-observes only those kinds.
@@ -103,25 +109,48 @@ pub(crate) struct MasteryProgress {
 }
 
 impl MasteryProgress {
-    pub(crate) fn load(path: PathBuf, pre_provenance: &InventoryStateCache) -> Self {
-        match std::fs::read_to_string(&path) {
+    pub(crate) fn load(path: PathBuf, plan_path: PathBuf, pre_provenance: &InventoryStateCache) -> Self {
+        let mut progress = match std::fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str(&text) {
-                Ok(record) => Self { path, record, last_confirmed: None, last_reobserve_saved: None, write_blocked: false },
-                Err(e) => Self::unreadable(path, &e),
+                Ok(record) => Self::with(path, plan_path, record, false),
+                Err(e) => Self::unreadable(path, plan_path, &e),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let record = import_pre_provenance(pre_provenance);
-                let progress = Self { path, record, last_confirmed: None, last_reobserve_saved: None, write_blocked: false };
+                let progress = Self::with(path, plan_path, import_pre_provenance(pre_provenance), false);
                 progress.save();
                 progress
             }
-            Err(e) => Self::unreadable(path, &e),
-        }
+            Err(e) => Self::unreadable(path, plan_path, &e),
+        };
+        progress.load_plan();
+        progress
     }
 
-    fn unreadable(path: PathBuf, error: &dyn std::fmt::Display) -> Self {
+    fn with(path: PathBuf, plan_path: PathBuf, record: PlayerProgress, write_blocked: bool) -> Self {
+        Self { path, plan_path, plan: None, record, last_confirmed: None, last_reobserve_saved: None, write_blocked }
+    }
+
+    fn unreadable(path: PathBuf, plan_path: PathBuf, error: &dyn std::fmt::Display) -> Self {
         error!(path = %path.display(), %error, "mastery progress unreadable; keeping the file, running in memory");
-        Self { path, record: PlayerProgress::default(), last_confirmed: None, last_reobserve_saved: None, write_blocked: true }
+        Self::with(path, plan_path, PlayerProgress::default(), true)
+    }
+
+    /// The plan file wins. Without one, a plan in the progress record moves
+    /// over, and leaves the record only once the new file reads back equal.
+    fn load_plan(&mut self) {
+        match std::fs::read_to_string(&self.plan_path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(plan) => self.plan = Some(plan),
+                // Left on disk for the player to recover; a later save replaces it.
+                Err(e) => error!(path = %self.plan_path.display(), error = %e, "mastery plan unreadable"),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(legacy) = self.record.plan.clone() {
+                    if let Err(e) = self.set_plan(legacy) { error!(error = %e, "mastery plan not moved out of the cache"); }
+                }
+            }
+            Err(e) => error!(path = %self.plan_path.display(), error = %e, "mastery plan unreadable"),
+        }
     }
 
     /// `affinity` is `XPInfo`, `skills` is `PlayerSkills`, `missions` is
@@ -189,16 +218,27 @@ impl MasteryProgress {
 
     pub(crate) fn record(&self) -> &PlayerProgress { &self.record }
 
+    pub(crate) fn plan(&self) -> Option<&MasteryPlan> { self.plan.as_ref() }
+
     /// The plan is kept in memory either way; the error only reports that it
-    /// could not be persisted, so the caller can surface it.
+    /// could not be persisted, so the caller can surface it. A plan still in
+    /// the progress record stays there until the new file has read back equal.
     pub(crate) fn set_plan(&mut self, plan: MasteryPlan) -> Result<(), String> {
-        self.record.plan = Some(plan);
-        self.try_save()
+        let json = serde_json::to_string(&plan).map_err(|e| format!("mastery plan not serialized: {e}"))?;
+        self.plan = Some(plan);
+        atomic_write(&self.plan_path, json.as_bytes())
+            .map_err(|e| format!("mastery plan not written to {}: {e}", self.plan_path.display()))?;
+        let written = std::fs::read_to_string(&self.plan_path).ok().and_then(|t| serde_json::from_str(&t).ok());
+        if written != self.plan { return Err(format!("mastery plan not verified in {}", self.plan_path.display())); }
+        if self.record.plan.take().is_some() { self.save(); }
+        Ok(())
     }
 
     pub(crate) fn clear(&mut self) {
         let _ = std::fs::remove_file(&self.path);
-        self.record = PlayerProgress::default();
+        // A plan that never reached its own file must not go with this one.
+        self.record = PlayerProgress { plan: self.record.plan.take(), ..Default::default() };
+        if self.record.plan.is_some() { self.save(); }
         self.last_confirmed = None;
         self.write_blocked = false;
     }
@@ -242,6 +282,8 @@ mod tests {
     const KUVA: &str = "/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Karak/KuvaKarak";
     const MAG: &str = "/Lotus/Powersuits/Mag/Mag";
 
+    fn plan_of(path: &std::path::Path) -> PathBuf { path.with_file_name(PLAN_FILE) }
+
     fn scratch(label: &str) -> (tempfile::TempDir, PathBuf) { crate::cache::test_scratch(label) }
 
     fn pre_provenance_cache(ranks: &[(&str, u32)], observed: bool) -> InventoryStateCache {
@@ -265,14 +307,14 @@ mod tests {
 
     fn fresh(label: &str) -> (tempfile::TempDir, PathBuf, MasteryProgress) {
         let (dir, path) = scratch(label);
-        let progress = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
+        let progress = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
         (dir, path, progress)
     }
 
     #[test]
     fn pre_provenance_cache_with_account_observation_imports_as_unconfirmed() {
         let (_dir, path) = scratch("import");
-        let progress = MasteryProgress::load(path.clone(), &pre_provenance_cache(&[(BRATON, 30), (KUVA, 40), (MAG, 12)], true));
+        let progress = MasteryProgress::load(path.clone(), plan_of(&path), &pre_provenance_cache(&[(BRATON, 30), (KUVA, 40), (MAG, 12)], true));
         let record = progress.record();
         assert_eq!(record.equipment, Provenance { state: ProvenanceState::Unconfirmed, observed_at: None });
         assert_eq!(xp_to_rank(record.affinity[BRATON], BRATON), 30);
@@ -284,7 +326,7 @@ mod tests {
     #[test]
     fn catalogue_only_cache_imports_nothing() {
         let (_dir, path) = scratch("catalogue");
-        let progress = MasteryProgress::load(path.clone(), &pre_provenance_cache(&[(BRATON, 0)], false));
+        let progress = MasteryProgress::load(path.clone(), plan_of(&path), &pre_provenance_cache(&[(BRATON, 0)], false));
         assert_eq!(progress.record().equipment, Provenance::default());
         assert!(progress.record().affinity.is_empty());
     }
@@ -330,7 +372,7 @@ mod tests {
     fn unreadable_file_is_kept_and_never_overwritten() {
         let (_dir, path) = scratch("corrupt");
         std::fs::write(&path, b"{ not json").expect("scratch writable");
-        let mut progress = MasteryProgress::load(path.clone(), &pre_provenance_cache(&[(BRATON, 30)], true));
+        let mut progress = MasteryProgress::load(path.clone(), plan_of(&path), &pre_provenance_cache(&[(BRATON, 30)], true));
         assert_eq!(progress.record().equipment, Provenance::default(), "no import over an existing file");
         progress.apply_blob(Some(&affinity(&[(BRATON, 450_000)])), None, None, None, 1_000);
         assert_eq!(progress.record().equipment.observed_at, Some(1_000), "in-memory progress works");
@@ -369,38 +411,78 @@ mod tests {
         std::fs::write(&path, format!(
             r#"{{"affinity":{{"{BRATON}":450000}},"equipment":{{"state":"confirmed","observed_at":1000}}}}"#
         )).expect("scratch writable");
-        let progress = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
+        let progress = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
         let record = progress.record();
         assert_eq!(record.equipment.state, ProvenanceState::Confirmed);
         assert_eq!(record.nodes, Provenance::default());
         assert!(record.missions.is_empty());
     }
 
-    #[test]
-    fn a_plan_outlives_observations_and_restarts() {
-        let (_dir, path, mut progress) = fresh("plan");
-        let plan = |target: u32, selections: &[&str]| MasteryPlan {
+    fn plan(target: u32, selections: &[&str]) -> MasteryPlan {
+        MasteryPlan {
             target, view: "suggestions".into(), selections: selections.iter().map(|s| (*s).to_string()).collect(), allowances: HashMap::new(), intrinsic_targets: HashMap::new(), purchase_comparison: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_plan_outlives_observations_clearing_and_restarts() {
+        let (_dir, path, mut progress) = fresh("plan");
         progress.apply_blob(Some(&affinity(&[(BRATON, 450_000)])), None, None, None, 1_000);
-        assert_eq!(progress.record().plan, None, "no plan until one is saved");
+        assert_eq!(progress.plan(), None, "no plan until one is saved");
         progress.set_plan(plan(12, &[KUVA, MAG])).expect("plan saved");
         progress.apply_blob(Some(&affinity(&[(BRATON, 450_000), (KUVA, 800_000)])), None, None, None, 2_000);
-        assert_eq!(progress.record().plan, Some(plan(12, &[KUVA, MAG])), "a new observation leaves the plan alone");
+        assert_eq!(progress.plan(), Some(&plan(12, &[KUVA, MAG])), "a new observation leaves the plan alone");
 
-        let reloaded = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
-        assert_eq!(reloaded.record().plan, Some(plan(12, &[KUVA, MAG])));
+        progress.clear();
+        assert!(!path.exists());
+        assert_eq!(progress.plan(), Some(&plan(12, &[KUVA, MAG])), "clearing the cache keeps the plan");
+        let reloaded = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
+        assert_eq!(reloaded.plan(), Some(&plan(12, &[KUVA, MAG])));
 
         progress.set_plan(plan(5, &[])).expect("plan saved");
-        let reloaded = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
-        assert_eq!(reloaded.record().plan, Some(plan(5, &[])), "a cleared plan is still a plan");
+        let reloaded = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
+        assert_eq!(reloaded.plan(), Some(&plan(5, &[])), "a cleared plan is still a plan");
+    }
+
+    #[test]
+    fn a_plan_in_the_progress_file_moves_to_its_own_file() {
+        let (_dir, path) = scratch("plan-migrate");
+        let legacy = serde_json::json!({
+            "affinity": {BRATON: 450_000}, "equipment": {"state": "confirmed", "observed_at": 1000},
+            "plan": plan(12, &[KUVA]),
+        });
+        std::fs::write(&path, legacy.to_string()).expect("scratch writable");
+
+        let progress = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
+        assert_eq!(progress.plan(), Some(&plan(12, &[KUVA])));
+        let moved: MasteryPlan = serde_json::from_str(&std::fs::read_to_string(plan_of(&path)).unwrap()).unwrap();
+        assert_eq!(moved, plan(12, &[KUVA]));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("\"plan\""), "the record no longer holds it");
+        assert_eq!(progress.record().affinity.len(), 1, "the rest of the record is kept");
+    }
+
+    #[test]
+    fn a_failed_migration_leaves_the_old_plan_readable() {
+        let (_dir, path) = scratch("plan-migrate-fail");
+        let legacy = serde_json::json!({"affinity": {}, "equipment": {"state": "unknown"}, "plan": plan(12, &[KUVA])});
+        std::fs::write(&path, legacy.to_string()).expect("scratch writable");
+        // A directory where the plan file belongs: unreadable as a file, and the write cannot replace it.
+        let plan_path = path.with_file_name("blocked").join(PLAN_FILE);
+        std::fs::create_dir_all(&plan_path).expect("scratch writable");
+
+        let mut progress = MasteryProgress::load(path.clone(), plan_path.clone(), &InventoryStateCache::default());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"plan\""), "the old plan stays in the record");
+        assert_eq!(progress.plan(), None);
+        assert!(progress.record().plan.is_some());
+        progress.clear();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"plan\""), "clearing the cache does not drop it either");
     }
 
     #[test]
     fn clear_forgets_progress_and_unblocks_writes() {
         let (_dir, path) = scratch("clear");
         std::fs::write(&path, b"{ not json").expect("scratch writable");
-        let mut progress = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
+        let mut progress = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
         progress.apply_blob(Some(&affinity(&[(BRATON, 450_000)])), None, None, None, 1_000);
         progress.clear();
         assert_eq!(progress.record().equipment, Provenance::default());
@@ -414,7 +496,7 @@ mod tests {
         let (_dir, path) = scratch("intrinsics");
         std::fs::write(&path, r#"{"affinity":{},"equipment":{"state":"confirmed","observed_at":900}}"#)
             .expect("scratch writable");
-        let mut progress = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
+        let mut progress = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
         let a = progress.record();
         assert_eq!((a.equipment.state, a.intrinsics), (ProvenanceState::Confirmed, Provenance::default()));
 
@@ -435,7 +517,7 @@ mod tests {
         let a = progress.record();
         assert_eq!((a.equipment.observed_at, a.intrinsics.observed_at), (Some(2_060), Some(1_060)));
 
-        let reloaded = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
+        let reloaded = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
         let a = reloaded.record();
         assert_eq!((a.skills.clone(), a.intrinsics.observed_at), (skills, Some(1_060)));
     }
@@ -454,7 +536,7 @@ mod tests {
         let a = progress.record();
         assert_eq!((a.equipment.observed_at, a.standing.observed_at), (Some(2_060), Some(1_000)), "Affiliations not an array: standing kept as it was");
 
-        let reloaded = MasteryProgress::load(path.clone(), &InventoryStateCache::default());
+        let reloaded = MasteryProgress::load(path.clone(), plan_of(&path), &InventoryStateCache::default());
         let a = reloaded.record();
         assert_eq!((a.affiliations.clone(), a.standing.observed_at), (hex, Some(1_000)));
     }

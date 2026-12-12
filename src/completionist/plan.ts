@@ -1,6 +1,6 @@
 import { formatCount as n } from "../lib/formatters.ts";
 import { pick, RESULT_OPTIONS, shownControls, visibleOpportunities, visiblePurchases, type MasteryControls, type ResultView } from "./suggestions.ts";
-import type { MasteryPlan, MasteryTotal, Opportunity, PlanEvaluation } from "../types/mastery";
+import type { MasteryPlan, MasteryTotal, Opportunity, PlanEntry, PlanEvaluation } from "../types/mastery";
 
 /** Legendary 5 is MR 35 today. The rest is headroom for ranks the game adds later. */
 export const TARGET_RANK_MAX = 40;
@@ -10,7 +10,9 @@ export function planView(raw: string): ResultView {
 }
 
 export function gainOf(o: Opportunity): number | null {
-  return o.spend?.mastery ?? o.remaining_mastery;
+  if (o.spend) return o.spend.mastery;
+  // The ranks behind missing Forma are not earnable yet.
+  return o.remaining_mastery == null ? null : Math.max(0, o.remaining_mastery - (o.forma?.mastery ?? 0));
 }
 
 export function candidates(list: Opportunity[], controls: MasteryControls, view: ResultView, search: string): Opportunity[] {
@@ -62,6 +64,28 @@ export function moved(selections: string[], index: number, by: -1 | 1): string[]
   const next = [...selections];
   [next[index], next[to]] = [next[to], next[index]];
   return next;
+}
+
+/** A selection's name and the selections it needs levelled before it. A row the evaluation cannot show needs nothing. */
+export type Needs = Map<string, { name: string; first: { unique_name: string; name: string }[] }>;
+
+export function needsOf(entries: PlanEntry[] | null): Needs {
+  return new Map((entries ?? []).flatMap(e => e.opportunity
+    ? [[e.unique_name, { name: e.opportunity.name, first: e.opportunity.craft?.level_first ?? [] }] as const] : []));
+}
+
+/** Why a move would put a selection before an ingredient it levels first, or null when the move is allowed. */
+export function moveBlock(selections: string[], index: number, by: -1 | 1, needs: Needs): string | null {
+  const other = selections[index + by];
+  if (other === undefined) return null;
+  const [before, after] = by < 0 ? [selections[index], other] : [other, selections[index]];
+  const step = needs.get(before)?.first.find(s => s.unique_name === after);
+  return step ? `${needs.get(before)!.name} levels ${step.name} first` : null;
+}
+
+/** The other selections that level this one first, which removing it would strand. */
+export function strandedBy(selections: string[], index: number, needs: Needs): string[] {
+  return selections.filter((path, j) => j !== index && needs.get(path)?.first.some(s => s.unique_name === selections[index]));
 }
 
 export function totalText(total: MasteryTotal): string {

@@ -1484,8 +1484,10 @@ pub enum ScanOutcome {
     Unchanged,
     /// Blob parsed and sent through `blob_tx`.
     Updated,
-    /// Cached address absent, stale, or unparseable.
-    CacheMiss,
+    /// Cached address absent, stale, or unparseable. `blob_known` is false when
+    /// no blob has been found yet (login screen), true when an address is
+    /// remembered but no longer holds one.
+    CacheMiss { blob_known: bool },
 }
 
 /// Map a cached-region scan onto a probe outcome, sending any fresh inventory.
@@ -1505,7 +1507,7 @@ pub(crate) fn probe_outcome(
             ScanOutcome::Updated
         }
         Some(CachedBlobScan::Unchanged) => ScanOutcome::Unchanged,
-        None => ScanOutcome::CacheMiss,
+        None => ScanOutcome::CacheMiss { blob_known: has_cached_blob() },
     }
 }
 

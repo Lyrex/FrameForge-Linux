@@ -2,15 +2,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addable, addToPlan, candidates, moved, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, summaryText } from "./plan.ts";
+import { addable, addToPlan, candidates, moveBlock, moved, needsOf, planView, prefill, rangeText, ringFractions, ringTitle, snapshotIntrinsicTargets, strandedBy, summaryText } from "./plan.ts";
 import { DEFAULT_CONTROLS } from "./suggestions.ts";
-import type { MasteryPlan, MasteryTotal, Opportunity, PlanEvaluation } from "../types/mastery.ts";
+import type { MasteryPlan, MasteryTotal, Opportunity, PlanEntry, PlanEvaluation } from "../types/mastery.ts";
 
 const opportunity = (name: string, remaining_mastery: number | null, over: Partial<Opportunity> = {}): Opportunity => ({
   unique_name: `/Lotus/Weapons/Tenno/${name}`, name, category: "Primary", image_name: null, mastery_req: null,
   cap: 30, earned_rank: 0, remaining_mastery, state: "missing", unobtainable: null, excluded: false,
   stage: "acquire", action: "farm", owned: false, owned_level: null, build_completion_ms: null,
-  vendors: [], spend: null, baro: null, craft: null, relic: null, drop: null, purchase: null, access: "available", blockers: [], route: null, ...over,
+  vendors: [], spend: null, baro: null, invasion: null, craft: null, relic: null, drop: null, purchase: null, access: "available", blockers: [], route: null, ...over,
 });
 
 const paths = (list: Opportunity[]) => list.map(o => o.unique_name);
@@ -75,6 +75,38 @@ test("reordering swaps neighbours and stops at the ends", () => {
   assert.deepEqual(moved(["a", "b", "c"], 2, 1), ["a", "b", "c"]);
 });
 
+const entry = (o: Opportunity): PlanEntry => ({ unique_name: o.unique_name, source: null, opportunity: o, completed: false, gain: null, notes: [], allowable: [] });
+
+test("a manual edit may not put a craft before an ingredient it levels first", () => {
+  const bolto = opportunity("Bolto", 1800, { owned: true, action: "level" });
+  const akbolto = opportunity("Akbolto", 3000, { craft: {
+    requirements: [], builds: [], credits: 0, credits_short: 0,
+    level_first: [{ unique_name: bolto.unique_name, name: "Bolto", gain: 1800 }],
+  } });
+  const hek = opportunity("Hek", 3000);
+  const selections = paths([bolto, akbolto, hek]);
+  const needs = needsOf([bolto, akbolto, hek].map(entry));
+
+  assert.equal(moveBlock(selections, 0, 1, needs), "Akbolto levels Bolto first", "ingredient down past its consumer");
+  assert.equal(moveBlock(selections, 1, -1, needs), "Akbolto levels Bolto first", "consumer up past its ingredient");
+  assert.equal(moveBlock(selections, 2, -1, needs), null, "an unrelated row moves freely");
+  assert.equal(moveBlock(selections, 0, -1, needs), null, "the top has nowhere to go");
+  assert.equal(moveBlock(selections, 1, 1, needs), null);
+  assert.equal(moveBlock(selections, 1, -1, needsOf(null)), null, "no evaluation, no constraint");
+});
+
+test("removing an ingredient reports the consumers it would strand", () => {
+  const bolto = opportunity("Bolto", 1800, { owned: true, action: "level" });
+  const akbolto = opportunity("Akbolto", 3000, { craft: {
+    requirements: [], builds: [], credits: 0, credits_short: 0,
+    level_first: [{ unique_name: bolto.unique_name, name: "Bolto", gain: 1800 }],
+  } });
+  const selections = paths([bolto, akbolto]);
+  const needs = needsOf([bolto, akbolto].map(entry));
+  assert.deepEqual(strandedBy(selections, 0, needs), [akbolto.unique_name]);
+  assert.deepEqual(strandedBy(selections, 1, needs), [], "a consumer can leave on its own");
+});
+
 test("Intrinsic targets stay fixed until a selection is removed or regenerated", () => {
   const railjack = opportunity("Railjack", 3000, { action: "spend", spend: {
     ranks: 2, points: 3, mastery: 3000, tracks: [{ track: "Piloting", from: 0, to: 2 }],
@@ -135,4 +167,13 @@ test("the ring tooltip carries the four numbers and says when the band is unknow
   const exact = evaluation({ total: { ...total, exact: 147_200 }, projected: { lower: 131_500, upper: 168_999, exact: 156_200, rank: 7, rank_upper: 8 } });
   assert.equal(ringTitle(exact, 8), "Earned 147,200\nProjected 156,200\nMR 8 needs 160,000\n24,700 of 37,500 into MR 7");
   assert.equal(ringTitle(evaluation({ total: null, projected: null }), 8), "Mastery Rank unknown: no scan yet");
+});
+
+test("prefill counts only the Forma-free part of a gated level row", () => {
+  const gated = opportunity("Karak", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 1000 } });
+  const half = opportunity("Tenet", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 400 } });
+  const hek = opportunity("Hek", 3000);
+  assert.deepEqual(prefill([gated, hek], 3000), paths([gated, hek]), "a fully gated row counts zero");
+  assert.deepEqual(prefill([half, hek], 600), paths([half]), "the free part covers the gap");
+  assert.deepEqual(prefill([half, hek], 601), paths([half, hek]));
 });

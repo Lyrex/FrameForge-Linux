@@ -171,7 +171,8 @@ fn stock_state(from_stock: u32, needed: u32, unmet: IngredientState) -> Ingredie
 #[derive(Clone)]
 pub(crate) struct Ledger<'a> {
     stock: HashMap<&'a str, i64>,
-    unmastered: HashSet<&'a str>,
+    /// Owned copies of equipment not yet mastered.
+    unmastered: HashMap<&'a str, u32>,
 }
 
 impl<'a> Ledger<'a> {
@@ -202,7 +203,7 @@ impl<'a> Ledger<'a> {
         rejected.sort();
         let unmastered = equipment.iter()
             .filter(|(path, &n)| n > 0 && !mastered.contains(path.as_str()))
-            .map(|(path, _)| path.as_str())
+            .map(|(path, &n)| (path.as_str(), u32::try_from(n).unwrap_or(u32::MAX)))
             .collect();
         (Self { stock, unmastered }, rejected)
     }
@@ -262,13 +263,13 @@ impl<'a> Ledger<'a> {
             let missing = needed - from_stock;
             let has_recipe = !component.components.is_empty();
             let expands = missing > 0 && has_recipe && self.can_expand(component);
-            let unmet = if self.unmastered.contains(path) { IngredientState::MasterFirst }
+            let unmet = if self.unmastered.contains_key(path) { IngredientState::MasterFirst }
                 else if missing > 0 && has_recipe && !expands { IngredientState::BlueprintMissing }
                 else { IngredientState::Missing };
             let state = stock_state(from_stock, needed, unmet);
             plan.require(Requirement {
                 unique_name: component.unique_name.clone(), name: component.name.clone(), image_name: None, category: None,
-                needed, owned: have, from_stock, short: if expands { 0 } else { missing }, state, reusable: keep, part_blueprint: false,
+                needed, owned: have.saturating_add(self.unmastered.get(path).copied().unwrap_or(0)), from_stock, short: if expands { 0 } else { missing }, state, reusable: keep, part_blueprint: false,
             });
             if expands {
                 let per_craft = component.result_count.max(1);
@@ -791,6 +792,8 @@ mod tests {
         let plan = ledger.plan(AKBOLTO, &recipe);
         assert_eq!(line(&plan, BOLTO).state, IngredientState::MasterFirst);
         assert_eq!(line(&plan, LATO).state, IngredientState::Missing);
+        assert_eq!(line(&plan, BOLTO).owned, 1);
+        assert_eq!(line(&plan, LATO).owned, 0);
     }
 
     /// Akbolto lists its cell twice, once under the built Boltos and once on
