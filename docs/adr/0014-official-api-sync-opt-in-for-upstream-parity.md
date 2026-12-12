@@ -27,8 +27,10 @@ Only the PC path returns: the session credentials are read from the running
 game's memory, the same way upstream does it. The console email/password
 login stays out, so the app never handles a password.
 
-API data fills gaps only. A value the memory scanner reported always wins,
-in the displayed inventory and in the cache written to disk.
+API data fills gaps only: a value the memory scanner reported always wins.
+The last API response is stored in its own file, never in the scanner's
+cache, because that cache seeds the scanner's state at startup and API
+values would then pass for scanned ones.
 
 The setting is stored under a new key, so a value left in settings.json by
 a version from before ADR-11 cannot switch it on.

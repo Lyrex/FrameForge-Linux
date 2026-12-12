@@ -1,26 +1,28 @@
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 
 use crate::app_state::AppState;
 use crate::mastery_rules::earned_rank;
-use crate::inventory_state::{load_inventory_state_cache, persist_inventory_state_cache, CachedItem};
+use crate::cache::atomic_write;
+use crate::inventory_state::load_inventory_state_cache;
 use crate::{memory_scanner, memory_scanner_linux};
 
-const DISABLED: &str = "Warframe API is disabled in Settings";
+fn require_enabled(state: &AppState) -> Result<(), String> {
+    if state.companion_api_enabled.load(Ordering::SeqCst) { Ok(()) }
+    else { Err("Warframe API is disabled in Settings".to_string()) }
+}
 
 fn truncate(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// Reads the session accountId, nonce and steamId the game holds after login.
-/// No password is ever handled.
+/// Reads the session the game holds after login; no password is ever handled.
 #[tauri::command]
 pub(crate) async fn scan_warframe_credentials(state: State<'_, AppState>) -> Result<(String, String, String), String> {
-    if !state.companion_api_enabled.load(Ordering::SeqCst) {
-        return Err(DISABLED.to_string());
-    }
+    require_enabled(&state)?;
     tauri::async_runtime::spawn_blocking(memory_scanner_linux::scan_warframe_credentials_process)
         .await
         .map_err(|e| e.to_string())?
@@ -40,9 +42,7 @@ pub(crate) async fn fetch_warframe_inventory(
     steam_id: String,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    if !state.companion_api_enabled.load(Ordering::SeqCst) {
-        return Err(DISABLED.to_string());
-    }
+    require_enabled(&state)?;
     let log_dir = state.api_log_enabled.load(Ordering::SeqCst).then(|| state.api_log_dir.clone());
     tauri::async_runtime::spawn_blocking(move || fetch_inventory_sync(&account_id, &nonce, &steam_id, log_dir))
         .await
@@ -99,33 +99,22 @@ fn fetch_inventory_sync(
     Err(last_err)
 }
 
-/// Turns per-item affinity into ranks and raises them in the inventory cache
-/// and the Mastery tab's progress record; a higher rank always wins. Returns
-/// the ranks so the frontend applies the same numbers.
+/// Raises mastery ranks from API affinity in the Mastery tab's record; a
+/// higher rank always wins. Returns the ranks so the UI shows the same numbers.
 #[tauri::command]
 pub(crate) fn save_mastery_data(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     xp: HashMap<String, i64>,
-) -> Result<HashMap<String, u32>, String> {
-    let data: HashMap<String, u32> = xp.into_iter()
+) -> HashMap<String, u32> {
+    let ranks: HashMap<String, u32> = xp.into_iter()
         .map(|(path, xp)| { let rank = earned_rank(xp, &path, None); (path, rank) })
         .collect();
-    if data.is_empty() { return Ok(data); }
     let now = chrono::Utc::now().timestamp();
-    let changed = state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).apply_api_ranks(&data, now);
-    if changed {
+    if state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).apply_api_ranks(&ranks, now) {
         let _ = app.emit(crate::events::MASTERY_UPDATE, ());
     }
-    persist_inventory_state_cache(&state.inventory_state_cache_path, |cache| {
-        for (k, v) in &data {
-            let entry = cache.items.entry(k.clone()).or_insert_with(|| CachedItem {
-                unique_name: k.clone(), ..Default::default()
-            });
-            if *v > entry.mastery_rank { entry.mastery_rank = *v; }
-        }
-    })?;
-    Ok(data)
+    ranks
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -136,81 +125,58 @@ pub(crate) struct ApiModCopy {
     pub(crate) count: i64,
 }
 
-/// Returns all owned riven mods (veiled and revealed) from the persisted inventory cache.
-/// Runs in a blocking thread so the large inventory JSON deserialization doesn't stall the UI.
+/// The last Warframe API poll. Kept out of the inventory cache because that
+/// file seeds the scanner's own state at startup, where API values would pass
+/// for scanned ones.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct ApiInventory {
+    quantities: HashMap<String, i64>,
+    mod_copies: Vec<ApiModCopy>,
+    consumed_suits: Vec<String>,
+    rivens: Vec<memory_scanner::BlobRivenEntry>,
+}
+
+pub(crate) fn api_inventory_path(state: &AppState) -> PathBuf {
+    state.inventory_state_cache_path.with_file_name("api_inventory.json")
+}
+
+fn load_api_inventory(path: &Path) -> ApiInventory {
+    std::fs::read(path).ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub(crate) async fn get_api_inventory(state: State<'_, AppState>) -> Result<ApiInventory, String> {
+    let path = api_inventory_path(&state);
+    tauri::async_runtime::spawn_blocking(move || load_api_inventory(&path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn save_api_inventory(state: State<'_, AppState>, inventory: ApiInventory) -> Result<(), String> {
+    require_enabled(&state)?;
+    let json = serde_json::to_vec(&inventory).map_err(|e| e.to_string())?;
+    atomic_write(&api_inventory_path(&state), &json).map_err(|e| e.to_string())
+}
+
+/// Owned rivens from the last scan. The scanner reads every riven from one
+/// blob, so the API list stands in only when the scanner has none.
 #[tauri::command]
 pub(crate) async fn get_rivens(state: State<'_, AppState>) -> Result<Vec<memory_scanner::BlobRivenEntry>, String> {
     let path = state.inventory_state_cache_path.clone();
+    let api_path = state.companion_api_enabled.load(Ordering::SeqCst).then(|| api_inventory_path(&state));
     tauri::async_runtime::spawn_blocking(move || {
-        load_inventory_state_cache(&path).rivens
+        let scanned = load_inventory_state_cache(&path).rivens;
+        match api_path {
+            Some(api_path) if scanned.is_empty() => load_api_inventory(&api_path).rivens,
+            _ => scanned,
+        }
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-/// Writes API quantities, mod copies and subsumed warframes into the inventory
-/// cache, only for items the scanner has not reported. The scanner rebuilds
-/// the cache from scratch on every pass, so a stale `amount == 0` on disk
-/// cannot be told from a real zero; the live scanner maps can.
-#[tauri::command]
-pub(crate) fn save_api_inventory(
-    state: State<'_, AppState>,
-    api_quantities: HashMap<String, i64>,
-    api_mod_copies: Vec<ApiModCopy>,
-    consumed_suits: Vec<String>,
-) -> Result<(), String> {
-    persist_inventory_state_cache(&state.inventory_state_cache_path, |cache| {
-        {
-            let scanned = state.current_quantities.lock().unwrap_or_else(|e| e.into_inner());
-            for (k, qty) in &api_quantities {
-                if scanned.contains_key(k) { continue; }
-                let entry = cache.items.entry(k.clone()).or_insert_with(|| CachedItem {
-                    unique_name: k.clone(), ..Default::default()
-                });
-                entry.amount = *qty;
-            }
-        }
-        {
-            let scanned_mods = state.current_mods.lock().unwrap_or_else(|e| e.into_inner());
-            let mut by_mod: HashMap<&str, HashMap<String, i64>> = HashMap::new();
-            for mc in &api_mod_copies {
-                if scanned_mods.contains_key(&mc.unique_name) { continue; }
-                *by_mod.entry(&mc.unique_name).or_default().entry(mc.rank.to_string()).or_insert(0) += mc.count;
-            }
-            for (name, ranks) in by_mod {
-                let entry = cache.items.entry(name.to_string()).or_insert_with(|| CachedItem {
-                    unique_name: name.to_string(), ..Default::default()
-                });
-                if entry.mod_ranks.is_none() {
-                    entry.amount = ranks.values().sum();
-                    entry.mod_ranks = Some(ranks);
-                }
-            }
-        }
-        for suit in &consumed_suits {
-            cache.items.entry(suit.clone()).or_insert_with(|| CachedItem {
-                unique_name: suit.clone(), ..Default::default()
-            }).subsumed = true;
-        }
-    })
-}
-
-/// Same gap-fill as `save_api_inventory`, for riven detail. Rivens the scanner
-/// has not confirmed are re-derived from each payload, so repeated polls do not
-/// pile up duplicates.
-#[tauri::command]
-pub(crate) fn save_api_rivens(
-    state: State<'_, AppState>,
-    rivens: Vec<memory_scanner::BlobRivenEntry>,
-) -> Result<(), String> {
-    persist_inventory_state_cache(&state.inventory_state_cache_path, |cache| {
-        let scanned_mods = state.current_mods.lock().unwrap_or_else(|e| e.into_inner());
-        cache.rivens.retain(|r| scanned_mods.contains_key(&r.item_type));
-        for riven in rivens {
-            if scanned_mods.contains_key(&riven.item_type) { continue; }
-            cache.rivens.push(riven);
-        }
-    })
 }
 
 #[derive(serde::Deserialize)]

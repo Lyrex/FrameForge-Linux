@@ -320,10 +320,6 @@ fn walk_regions(
     Ok(())
 }
 
-// ==============================================================================
-// Credentials
-// ==============================================================================
-
 pub fn scan_warframe_credentials_process() -> Result<(String, String, String), String> {
     let pid = Platform::find_warframe_pid().ok_or("Warframe is not running")?;
     let process = Platform::open_process(pid)?;

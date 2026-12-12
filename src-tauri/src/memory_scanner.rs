@@ -245,8 +245,6 @@ pub struct BlobCompanionEntry {
     pub details:   serde_json::Value,
 }
 
-// ─── Auth credentials scan ───────────────────────────────────────────────────
-
 fn digits_end(data: &[u8], start: usize) -> usize {
     let mut i = start;
     while i < data.len() && data[i].is_ascii_digit() { i += 1; }
@@ -301,7 +299,6 @@ pub fn scan_auth_credentials(data: &[u8]) -> Option<(String, String)> {
     None
 }
 
-/// The `steamId=` request parameter, kept near the credentials.
 pub fn scan_steam_id(data: &[u8]) -> Option<String> {
     let key = b"steamId=";
     for next in memmem::find_iter(data, key) {

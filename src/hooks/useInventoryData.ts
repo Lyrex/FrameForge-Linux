@@ -6,7 +6,7 @@ import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
 import type { ChangeLogEntry, InventoryUpdate, ModCopy, RawArchonShard, ResolvedCompanion } from "../types/inventory";
-import type { ItemListStatus, WarframeCredentials } from "../types/tauri";
+import type { ApiInventory, ItemListStatus, WarframeCredentials } from "../types/tauri";
 import { parseCompanionInventory } from "../lib/companionInventory";
 
 type Shard = { type: string; tauforged: boolean; color: string; boost?: string };
@@ -41,7 +41,6 @@ function toShards(raw: Record<string, RawArchonShard[]>): Record<string, Shard[]
   return parsed;
 }
 
-/** Poll interval while the API has not answered yet, and once it has. */
 const API_RETRY_MS = 60_000;
 const API_REFRESH_MS = 300_000;
 
@@ -81,6 +80,7 @@ interface UseInventoryDataReturn {
 
   // Callbacks
   handleFetch: () => Promise<void>;
+  clearApiInventory: () => void;
 
   // Setters
   setCatalog: React.Dispatch<React.SetStateAction<CatalogItem[]>>;
@@ -290,6 +290,19 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
   // ── Warframe API ───────────────────────────────────────────────────────────
   // Everything here fills gaps only: a value the memory scanner reported wins.
   const prevApiQtyRef = useRef<QuantityMap>({});
+  const showApiInventory = (inv: ApiInventory) => {
+    prevApiQtyRef.current = inv.quantities;
+    setApiQuantities(inv.quantities);
+    setApiModCopies(inv.modCopies);
+    if (inv.consumedSuits.length > 0) {
+      setSubsummedWarframes(prev => new Set([...prev, ...inv.consumedSuits]));
+    }
+  };
+  const clearApiInventory = () => {
+    prevApiQtyRef.current = {};
+    setApiQuantities({});
+    setApiModCopies([]);
+  };
   const applyApiInventory = (raw: unknown) => {
     const inv = parseCompanionInventory(raw);
 
@@ -300,16 +313,18 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
         .map(k => ({ item_name: k, old_qty: prev[k] ?? 0, new_qty: inv.quantities[k] ?? 0 }));
       if (changes.length > 0) invoke(TAURI_COMMANDS.LOG_API_CHANGES, { changes }).catch(() => {});
     }
-    prevApiQtyRef.current = inv.quantities;
-    setApiQuantities(inv.quantities);
-    setApiModCopies(inv.modCopies);
+    const stored: ApiInventory = {
+      quantities: inv.quantities,
+      modCopies: inv.modCopies,
+      consumedSuits: inv.consumedSuits ?? [],
+      rivens: inv.rivens,
+    };
+    showApiInventory(stored);
+    invoke(TAURI_COMMANDS.SAVE_API_INVENTORY, { inventory: stored }).catch(() => {});
 
     if (inv.playerLevel != null) setMasteryRank(prev => prev ?? inv.playerLevel);
     const shards = toShards(inv.shards);
     if (Object.keys(shards).length > 0) setArchonShards(prev => ({ ...shards, ...prev }));
-    if (inv.consumedSuits && inv.consumedSuits.length > 0) {
-      setSubsummedWarframes(prev => new Set([...prev, ...inv.consumedSuits!]));
-    }
     if (inv.pendingRecipes.length > 0) {
       setCrafting(prev => {
         const merged = [...prev];
@@ -327,15 +342,11 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
         .then(ranks => setMasteryData(prev => ({ ...ranks, ...prev })))
         .catch(() => {});
     }
-    invoke(TAURI_COMMANDS.SAVE_API_INVENTORY, {
-      apiQuantities: inv.quantities,
-      apiModCopies: inv.modCopies,
-      consumedSuits: inv.consumedSuits ?? [],
-    }).catch(() => {});
-    if (inv.rivens.length > 0) invoke(TAURI_COMMANDS.SAVE_API_RIVENS, { rivens: inv.rivens }).catch(() => {});
   };
   const applyApiInventoryRef = useRef(applyApiInventory);
   applyApiInventoryRef.current = applyApiInventory;
+  const showApiInventoryRef = useRef(showApiInventory);
+  showApiInventoryRef.current = showApiInventory;
 
   useEffect(() => {
     if (!warframeApiEnabled) {
@@ -346,6 +357,10 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
     let connected = false;
     let lastCreds: WarframeCredentials | null = null;
     let timeoutId: ReturnType<typeof setTimeout>;
+
+    invoke<ApiInventory>(TAURI_COMMANDS.GET_API_INVENTORY)
+      .then(saved => { if (!cancelled && !connected) showApiInventoryRef.current(saved); })
+      .catch(() => {});
 
     const poll = async () => {
       try {
@@ -408,6 +423,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
 
     // Callbacks
     handleFetch,
+    clearApiInventory,
 
     // Setters
     setCatalog,

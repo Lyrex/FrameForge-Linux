@@ -125,8 +125,7 @@ pub struct AppState {
     /// When true, save each raw Warframe API response to `api_log_dir`.
     pub api_log_enabled: Arc<AtomicBool>,
     pub api_log_dir: PathBuf,
-    /// Mirrors the frontend's "Warframe API" setting, off by default, so the
-    /// credential scan and the fetch refuse to run even if invoked directly.
+    /// Checked in the API commands too, so they refuse even when invoked directly.
     pub companion_api_enabled: Arc<AtomicBool>,
     /// When true, log every suspected WFM trade whisper (raw EE.log line +
     /// parsed result) to the whisper debug log. Off by default — high-volume

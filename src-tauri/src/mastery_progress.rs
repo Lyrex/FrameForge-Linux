@@ -171,13 +171,8 @@ impl MasteryProgress {
         self.last_confirmed = None;
     }
 
-    /// Gap-fills ranks from the Warframe API on every response. `apply_blob`
-    /// replaces `affinity` wholesale on each live scan, so this only raises a
-    /// rank, never lowers one, and a later scan still wins.
-    ///
-    /// A report confirms `equipment` like a live scan does. Otherwise an account
-    /// whose scan never catches the blob would keep every absent item at
-    /// Unknown instead of rank 0.
+    /// Raises ranks from a Warframe API response. `apply_blob` replaces
+    /// `affinity` wholesale on each live scan, so a later scan still wins.
     pub(crate) fn apply_api_ranks(&mut self, ranks: &HashMap<String, u32>, now: i64) -> bool {
         if ranks.is_empty() { return false; }
         let mut changed = false;
@@ -189,8 +184,9 @@ impl MasteryProgress {
                 changed = true;
             }
         }
-        // Items already at their cap raise nothing, but the first report must
-        // still confirm, or such an account could never leave Unknown.
+        // A report confirms `equipment` like a live scan, even when every item is
+        // already at its cap; otherwise an account whose scan never catches the
+        // blob would keep every absent item at Unknown instead of rank 0.
         if self.record.equipment.state != ProvenanceState::Confirmed { changed = true; }
         if !changed { return false; }
         self.record.equipment = Provenance { state: ProvenanceState::Confirmed, observed_at: Some(now) };
