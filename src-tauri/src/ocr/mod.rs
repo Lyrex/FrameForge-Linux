@@ -869,7 +869,7 @@ pub struct MatchParams<'a> {
 pub fn extract_reward_items_twophase(
     params: super::OcrParams<'_>,
 ) -> (bool, bool, Vec<String>, Vec<f32>, String) {
-    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item } = params;
+    let super::OcrParams { pixels, pix_w, pix_h, game_h: _game_h, catalog, capture_info, hint_squad_size, player_names, own_item, debug_dir } = params;
 
     // ── 1. Raw OCR ────────────────────────────────────────────────────────────
     let engine_output = run_ocr(pixels, pix_w, pix_h, OcrLayout::Scattered);
@@ -884,7 +884,7 @@ pub fn extract_reward_items_twophase(
         // Save the captured BMP — open in photo viewer to diagnose:
         //   Black image  → capture grabbed an unmapped or obscured window
         //   Game content → OCR engine issue (tessdata missing/language)
-        let debug_bmp = std::env::temp_dir().join("frameforge_capture_debug.bmp");
+        let debug_bmp = debug_dir.join("frameforge_capture_debug.bmp");
         let _ = std::fs::write(&debug_bmp, to_bmp(pixels, pix_w, pix_h));
         let avg = avg_brightness(pixels);
         let kind = if avg < 30 { "dark-frame" } else { "ocr-empty" };
@@ -1607,6 +1607,7 @@ mod corpus_tests {
         // for an answer that is more precise than the label.
         let fold = |n: &str| n.trim_start_matches("2X ").to_string();
 
+        let scratch = tempfile::tempdir().expect("system temp dir is writable");
         let mut misses: Vec<(String, String)> = Vec::new();
         for (file, spec) in images {
             let image = match tauri::image::Image::from_path(dir.join(file)) {
@@ -1631,7 +1632,7 @@ mod corpus_tests {
             let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
                 pixels: &bgra, pix_w: width, pix_h: cap_h, game_h: full_h,
                 catalog: &catalog, capture_info: file, hint_squad_size: hint_squad, player_names: &[],
-                own_item: None,
+                own_item: None, debug_dir: scratch.path(),
             });
 
             let mut got: Vec<String> = items.iter().map(|n| fold(n)).collect();
@@ -1674,6 +1675,22 @@ mod tests {
 
     fn ocr_words(words: &[&str]) -> std::collections::HashSet<String> {
         words.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_empty_read_saves_the_frame_to_the_debug_dir() {
+        let dir = tempfile::tempdir().expect("system temp dir is writable");
+        let (w, h) = (64, 32);
+        let black = vec![0u8; (w * h * 4) as usize];
+        let (_, _, items, _, diag) = extract_reward_items_twophase(crate::OcrParams {
+            pixels: &black, pix_w: w, pix_h: h, game_h: h,
+            catalog: &[], capture_info: "test", hint_squad_size: None, player_names: &[],
+            own_item: None, debug_dir: dir.path(),
+        });
+        let bmp = dir.path().join("frameforge_capture_debug.bmp");
+        assert!(items.is_empty());
+        assert!(bmp.is_file(), "no bitmap in {}", dir.path().display());
+        assert!(diag.contains(&format!("Saved: {}", bmp.display())), "{diag}");
     }
 
     #[test]

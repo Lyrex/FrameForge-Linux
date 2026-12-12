@@ -692,8 +692,8 @@ fn store_now_ms(cell: &std::sync::atomic::AtomicU64) {
     );
 }
 
-/// Build the OCR catalog from relic rewards.
-/// Two keys per relic (uniqueName + display name); dedup by unique_name.
+/// Build the OCR catalog from relic rewards, one pair per reward. A reward
+/// without a unique_name dedups by its display name.
 fn full_reward_catalog(
     relic_rewards: &HashMap<String, Vec<RelicReward>>,
 ) -> Vec<(String, String)> {
@@ -704,6 +704,26 @@ fn full_reward_catalog(
         .map(|r| (r.unique_name.clone(), r.name.clone()))
         .collect();
     catalog_pairs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    catalog_pairs.dedup_by(|a, b| !a.0.is_empty() && a.0 == b.0);
+    catalog_pairs.dedup_by(|a, b| a.0 == b.0 && (!a.0.is_empty() || a.1 == b.1));
     catalog_pairs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reward_catalogue_lists_each_reward_once() {
+        const BARREL: &str = "/Lotus/Types/Recipes/Weapons/WeaponParts/BratonPrimeBarrel";
+        let reward = |unique_name: &str, name: &str| RelicReward { unique_name: unique_name.into(), name: name.into(), rarity: String::new(), image_name: None, chance: None };
+        let table = vec![reward(BARREL, "Braton Prime Barrel"), reward("", "2X Forma Blueprint")];
+        let tables: HashMap<String, Vec<RelicReward>> = [
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeABronze".to_string(), table.clone()),
+            ("/Lotus/Types/Game/Projections/T1VoidProjectionVanguardPrimeAPlatinum".to_string(), table),
+        ].into();
+        assert_eq!(full_reward_catalog(&tables), [
+            (String::new(), "2X Forma Blueprint".to_string()),
+            (BARREL.to_string(), "Braton Prime Barrel".to_string()),
+        ]);
+    }
 }

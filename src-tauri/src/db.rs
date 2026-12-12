@@ -532,6 +532,7 @@ pub struct RunRecord {
     pub waves: u32,
     pub kills: u32,
     pub drone_kills: u32,
+    pub host_telemetry: bool,
     pub vitus_mean: f64,
     pub vitus_per_minute: f64,
 }
@@ -545,7 +546,7 @@ pub fn list_arbitration_runs(conn: &Connection) -> Result<Vec<RunRecord>> {
     let mut stmt = conn.prepare(
         "SELECT uid, started_at, node, mission_type, end_reason, duration_sec,
                 rotations, waves, kills, drone_kills, vitus_mean, vitus_per_minute,
-                sol_node
+                sol_node, host_telemetry
          FROM arbitration_runs
          WHERE deleted = 0
          ORDER BY started_at DESC, run_start_sec DESC",
@@ -566,6 +567,7 @@ pub fn list_arbitration_runs(conn: &Connection) -> Result<Vec<RunRecord>> {
                 waves: row.get(7)?,
                 kills: row.get(8)?,
                 drone_kills: row.get(9)?,
+                host_telemetry: row.get(13)?,
                 vitus_mean: row.get(10)?,
                 vitus_per_minute: row.get(11)?,
             })
@@ -1143,6 +1145,15 @@ mod arbitration_storage_tests {
         let run = listed.first().expect("the defense run is listed");
         assert_eq!(run.node, "Stöfler (Lua)");
         assert_eq!(run.tier, Some("D"));
+    }
+
+    #[test]
+    fn a_listed_run_says_whether_its_drone_count_came_from_the_host() {
+        let conn = db("run-telemetry");
+        watch(&conn, DEFENSE, 4096);
+        assert!(list_arbitration_runs(&conn).expect("read succeeds")[0].host_telemetry);
+        conn.execute("UPDATE arbitration_runs SET host_telemetry = 0", []).expect("update succeeds");
+        assert!(!list_arbitration_runs(&conn).expect("read succeeds")[0].host_telemetry);
     }
 
     #[test]

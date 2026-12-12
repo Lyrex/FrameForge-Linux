@@ -167,7 +167,8 @@ pub struct AppState {
     /// When true, unmatched inventory paths are written to the Unmatched Paths debug folder.
     pub debug_cat_enabled: Arc<AtomicBool>,
     pub auto_capture_enabled: Arc<AtomicBool>,
-    /// Subfolders of `Debugging/` in the state directory.
+    /// These point into `Debugging/` under the state directory.
+    pub debug_root: PathBuf,
     pub auto_capture_dir: PathBuf,
     pub manual_capture_dir: PathBuf,
     pub memory_probe_path: PathBuf,
