@@ -925,14 +925,21 @@ impl LogTail {
 
         let mut file = std::fs::File::open(&self.path).ok()?;
         file.seek(SeekFrom::Start(self.pos)).ok()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).ok()?;
+        // One buffer from the read to the returned text: the first read is the
+        // whole log, and every copy of it is hundreds of megabytes.
+        let mut bytes = std::mem::take(&mut self.partial_char);
+        let carried = bytes.len();
+        if file.read_to_end(&mut bytes).is_err() {
+            bytes.truncate(carried);
+            self.partial_char = bytes;
+            return None;
+        }
         // Advance by what was read, not by the length sampled before reading:
         // the game may have appended more in between, and those bytes are in
         // hand now. Trusting the earlier length would hand them out twice.
-        self.pos += bytes.len() as u64;
+        self.pos += (bytes.len() - carried) as u64;
 
-        let text = self.decode(&bytes);
+        let text = self.decode(bytes);
         if text.is_empty() {
             return None;
         }
@@ -943,9 +950,12 @@ impl LogTail {
     /// character at all. The first waits for the rest of its character; the
     /// second is dropped, because a cursor that refuses to pass one bad byte
     /// stops delivering the file for as long as the byte is in it.
-    fn decode(&mut self, bytes: &[u8]) -> String {
-        let mut buf = std::mem::take(&mut self.partial_char);
-        buf.extend_from_slice(bytes);
+    fn decode(&mut self, buf: Vec<u8>) -> String {
+        // The usual case is clean text, which becomes the String in place.
+        let buf = match String::from_utf8(buf) {
+            Ok(text) => return text,
+            Err(e) => e.into_bytes(),
+        };
 
         let mut text = String::new();
         let mut at = 0;

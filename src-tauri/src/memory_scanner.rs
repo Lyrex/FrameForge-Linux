@@ -563,9 +563,11 @@ fn extract_blob_json_at(raw: &[u8], end_pos: usize) -> Option<Cow<'_, [u8]>> {
         Some(Cow::Borrowed(&raw[..end_pos]))
     } else {
         let start_pos = memmem::find(raw, START_MARKER)?;
-        let mut v = Vec::with_capacity(end_pos - start_pos + 1);
+        // The first start marker can sit past the end in a stitched tail.
+        let body = raw.get(start_pos..end_pos)?;
+        let mut v = Vec::with_capacity(body.len() + 1);
         v.push(b'{');
-        v.extend_from_slice(&raw[start_pos..end_pos]);
+        v.extend_from_slice(body);
         Some(Cow::Owned(v))
     }
 }
@@ -1266,7 +1268,7 @@ pub(crate) fn stitch_blobs(
     save: bool,
 ) -> Option<usize> {
     const MAX_BLOBS: usize = 25;
-    // A walk opens at most MAX_CANDIDATE_SEEDS scans. Once the first candidate
+    // A walk keeps at most MAX_CANDIDATE_SEEDS scans open or parsed. Once the first candidate
     // parses, it keeps reading for another EXTRA_SEED_BUDGET bytes to find a
     // second copy. A stale copy left over from before a re-serialize sits in the
     // same heap area as the live one, so a short window catches the pair while
@@ -1310,7 +1312,9 @@ pub(crate) fn stitch_blobs(
     loop {
         if saved >= MAX_BLOBS { break; }
         let no_more_seeds = !save
-            && (starts_found >= MAX_CANDIDATE_SEEDS
+            // Seeds that were dropped or did not parse do not count: freed
+            // fragments below the live blob would otherwise use up the cap.
+            && (completed.len() + scans.len() >= MAX_CANDIDATE_SEEDS
                 || candidate_at_bytes.is_some_and(|b| bytes_read - b > EXTRA_SEED_BUDGET));
         if no_more_seeds && scans.is_empty() { break; }
 
