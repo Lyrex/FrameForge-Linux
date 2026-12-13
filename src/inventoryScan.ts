@@ -17,3 +17,13 @@ export function applyKeyed<T>(prev: Record<string, T>, next: Record<string, T>, 
   if (isFullPass) return next;
   return Object.keys(next).length > 0 ? { ...prev, ...next } : prev;
 }
+
+/**
+ * Keeps the previous object when the new one says the same. While the game is
+ * closed the backend repeats its payload every 30 s, and a new object each
+ * time re-renders everything built on the inventory.
+ */
+// shortcut: compares JSON text, so the same data in another key order counts as changed; upgrade if that shows up as extra renders.
+export function keepIfSame<T>(prev: T, next: T): T {
+  return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+}

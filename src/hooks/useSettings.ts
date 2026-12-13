@@ -171,7 +171,8 @@ export function useSettings(): UseSettingsReturn {
   // ── Load settings from file ─────────────────────────────────────────────────
   const loadSettings = useCallback(async (): Promise<SettingsFile | null> => {
     try {
-      const json = await invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS);
+      const load = () => invoke<string>(TAURI_COMMANDS.LOAD_SETTINGS);
+      const json = await load().catch(load);
       if (!json) {
         const overlaysEnabled = localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) !== "false";
         invoke(TAURI_COMMANDS.SET_OVERLAYS_ENABLED, { enabled: overlaysEnabled });
@@ -262,7 +263,9 @@ export function useSettings(): UseSettingsReturn {
         settingsLoadedRef.current = true;
         return null;
       }
-    } catch {
+    } catch (e) {
+      // Saving stays blocked: writing now would replace the unread file's values with defaults.
+      notifyFailure("Could not load settings, so changes made now will not be saved")(e);
       return null;
     }
   }, []);
