@@ -72,7 +72,7 @@ fn fetch_inventory_sync(
     }
     body.push_str("&SteamOnly=1");
 
-    let mut resp = ureq::post(URL)
+    let mut resp = crate::cache::http().post(URL)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .header("User-Agent", "Mozilla/5.0")
         .header("Accept", "application/json")
@@ -114,8 +114,13 @@ pub(crate) fn save_mastery_data(
     state: State<'_, AppState>,
     xp: HashMap<String, i64>,
 ) -> HashMap<String, u32> {
+    // Without the catalogue cap a Kuva or Tenet weapon stops at rank 30.
+    let caps: HashMap<String, u32> = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .filter_map(|i| crate::mastery_rules::known_cap(state.corrections.get(&i.unique_name), i.max_level_cap)
+            .map(|cap| (i.unique_name.clone(), cap)))
+        .collect();
     let ranks: HashMap<String, u32> = xp.into_iter()
-        .map(|(path, xp)| { let rank = earned_rank(xp, &path, None); (path, rank) })
+        .map(|(path, xp)| { let rank = earned_rank(xp, &path, caps.get(&path).copied()); (path, rank) })
         .collect();
     let now = chrono::Utc::now().timestamp();
     if state.mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).apply_api_ranks(&ranks, now) {

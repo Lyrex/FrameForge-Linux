@@ -11,8 +11,10 @@ export function planView(raw: string): ResultView {
 
 export function gainOf(o: Opportunity): number | null {
   if (o.spend) return o.spend.mastery;
-  // The ranks behind missing Forma are not earnable yet.
-  return o.remaining_mastery == null ? null : Math.max(0, o.remaining_mastery - (o.forma?.mastery ?? 0));
+  // The ranks behind missing Forma are not earnable yet. With the Forma in
+  // stock they are, and the backend's projection counts them.
+  const gated = o.blockers.some(b => b.kind === "forma_short") ? o.forma?.mastery ?? 0 : 0;
+  return o.remaining_mastery == null ? null : Math.max(0, o.remaining_mastery - gated);
 }
 
 export function candidates(list: Opportunity[], controls: MasteryControls, view: ResultView, search: string): Opportunity[] {

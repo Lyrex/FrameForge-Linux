@@ -594,6 +594,11 @@ fn fetch_items_with(
             }
             continue;
         };
+        // Same reason: a category that answers with `[]` or a non-list would
+        // be dropped below without a word and cached as a catalogue missing it.
+        if spec.required && json.as_array().is_none_or(Vec::is_empty) {
+            return Err(format!("{} holds no item list", spec.name));
+        }
         if let Some(tag) = resolved.etag {
             etags.insert(spec.name.clone(), tag);
         }
@@ -1428,6 +1433,14 @@ fn paths_by_name(items: &[WfcdItem], resolver: &NameResolver) -> HashMap<String,
     out
 }
 
+/// "2X Forma Blueprint" is two copies of the Forma Blueprint.
+pub(crate) fn split_count(name: &str) -> (u32, &str) {
+    match name.split_once("X ") {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => (n.parse().unwrap_or(1).max(1), rest),
+        _ => (1, name),
+    }
+}
+
 /// The count prefix is dropped for the lookup, so "2X Forma Blueprint" resolves
 /// to the Forma Blueprint. A reward no name table knows keeps its empty path
 /// and is returned with a relic that lists it.
@@ -1435,10 +1448,7 @@ fn resolve_reward_paths(tables: &mut HashMap<String, Vec<RelicReward>>, paths_by
     let mut unresolved: BTreeMap<String, String> = BTreeMap::new();
     for (relic, table) in tables.iter_mut() {
         for reward in table.iter_mut().filter(|r| r.unique_name.is_empty()) {
-            let name = match reward.name.split_once("X ") {
-                Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
-                _ => &reward.name,
-            };
+            let (_, name) = split_count(&reward.name);
             match paths_by_name.get(&name.to_lowercase()) {
                 Some(path) => reward.unique_name = path.clone(),
                 None => { unresolved.entry(reward.name.clone()).or_insert_with(|| relic.clone()); }
@@ -2612,7 +2622,8 @@ mod tests {
         let store = MemStore::default();
         let mut etags = BTreeMap::new();
         for spec in source_specs(&[]).iter().filter(|s| Some(s.name.as_str()) != missing) {
-            store.write(&spec.name, "[]");
+            // A required category must hold a non-empty list to be built from.
+            store.write(&spec.name, if spec.required { "[{}]" } else { "[]" });
             etags.insert(spec.name.clone(), "tag".to_string());
         }
         (store, serde_json::to_string(&etags).expect("serializes"))
@@ -2663,6 +2674,19 @@ mod tests {
         let (store, etags) = last_build(None);
         let out = fetch_items_with(Some(&etags), false, &outage(Some("Mods")), &|| Ok(Vec::new()), &store).expect("builds");
         assert!(matches!(out, Fetched::New(..)));
+    }
+
+    #[test]
+    fn a_required_category_that_arrives_empty_fails_the_build() {
+        for hollow in ["[]", "{}"] {
+            let (store, etags) = last_build(None);
+            let fetch = |url: &str, _: Option<&str>| {
+                if url.ends_with("/Mods.json") { Ok(Fetched::New(hollow.to_string(), Some("new".into()))) } else { Ok(Fetched::NotModified) }
+            };
+            let out = fetch_items_with(Some(&etags), false, &fetch, &|| Ok(Vec::new()), &store);
+            let Err(e) = out else { panic!("{hollow} must not be cached over the last good catalogue") };
+            assert_eq!(e, "Mods holds no item list");
+        }
     }
 
     // ── NameResolver: components are named by uniqueName lookup, never by path ─
