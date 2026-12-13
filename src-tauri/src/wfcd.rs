@@ -772,10 +772,24 @@ fn parse_de_names(exports: &[&serde_json::Value]) -> HashMap<String, String> {
         ) else { continue };
         let name = strip_tags(name);
         if !name.is_empty() {
-            out.entry(unique.to_string()).or_insert_with(|| name.to_string());
+            out.entry(unique.to_string()).or_insert_with(|| relic_refinement_name(unique, name));
         }
     }
     out
+}
+
+/// DE names all four refinements of a relic "Axi C14 Relic"; the path's suffix
+/// tells them apart, and the rest of FrameForge names them as WFCD does.
+fn relic_refinement_name(unique: &str, name: &str) -> String {
+    const REFINEMENTS: [(&str, &str); 4] =
+        [("Bronze", "Intact"), ("Silver", "Exceptional"), ("Gold", "Flawless"), ("Platinum", "Radiant")];
+    let (Some(base), true) = (name.strip_suffix(" Relic"), unique.contains("/Projections/")) else {
+        return name.to_string();
+    };
+    REFINEMENTS
+        .iter()
+        .find(|(suffix, _)| unique.ends_with(suffix))
+        .map_or_else(|| name.to_string(), |(_, refinement)| format!("{base} {refinement}"))
 }
 
 fn parse_de_blueprint_results(exports: &[&serde_json::Value]) -> HashMap<String, String> {
@@ -2466,9 +2480,16 @@ mod tests {
     const KULLERVO_PRIME: &str = "/Lotus/Powersuits/PaxDuviricus/KullervoPrime";
     const KULLERVO_PRIME_BP: &str = "/Lotus/Types/Recipes/WarframeRecipes/KullervoPrimeBlueprint";
     const SHARD: &str = "/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystalAmar";
+    const AXI_C14_INTACT: &str = "/Lotus/Types/Game/Projections/T4VoidProjectionKullervoPrimeBBronze";
+    const AXI_C14_RADIANT: &str = "/Lotus/Types/Game/Projections/T4VoidProjectionKullervoPrimeBPlatinum";
 
     fn de_index() -> Vec<String> {
-        ["ExportResources_en.json!00_res", "ExportWarframes_en.json!00_wf", "ExportRecipes_en.json!00_rec"]
+        [
+            "ExportResources_en.json!00_res",
+            "ExportWarframes_en.json!00_wf",
+            "ExportRecipes_en.json!00_rec",
+            "ExportRelicArcane_en.json!00_rel",
+        ]
             .map(String::from)
             .to_vec()
     }
@@ -2486,6 +2507,12 @@ mod tests {
         } else if url.ends_with("ExportRecipes_en.json!00_rec") {
             // DE's recipes carry only what they craft.
             serde_json::json!({ "ExportRecipes": [{ "uniqueName": KULLERVO_PRIME_BP, "resultType": KULLERVO_PRIME }] })
+        } else if url.ends_with("ExportRelicArcane_en.json!00_rel") {
+            // DE gives every refinement of a relic the same name.
+            serde_json::json!({ "ExportRelicArcane": [
+                { "uniqueName": AXI_C14_INTACT, "name": "Axi C14 Relic" },
+                { "uniqueName": AXI_C14_RADIANT, "name": "Axi C14 Relic" },
+            ] })
         } else if url.contains("/warframe-items/") {
             serde_json::json!([{ "name": "Frost", "uniqueName": "/Lotus/Powersuits/Frost/Frost", "category": "Warframes" }])
         } else {
@@ -2506,6 +2533,8 @@ mod tests {
         assert_eq!(out.extra_names.get(MEDALLION).map(String::as_str), Some("Coleoptera Lashalus"));
         assert_eq!(out.extra_names.get(KULLERVO_PRIME_BP).map(String::as_str), Some("Kullervo Prime Blueprint"));
         assert_eq!(out.extra_names.get(SHARD).map(String::as_str), Some("Crimson Archon Shard"));
+        assert_eq!(out.extra_names.get(AXI_C14_INTACT).map(String::as_str), Some("Axi C14 Intact"));
+        assert_eq!(out.extra_names.get(AXI_C14_RADIANT).map(String::as_str), Some("Axi C14 Radiant"));
     }
 
     #[test]

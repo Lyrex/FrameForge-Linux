@@ -625,7 +625,7 @@ pub(crate) fn get_item_list_status(state: State<AppState>) -> serde_json::Value 
     })
 }
 
-pub(crate) const CATALOGUE_CACHE: &str = "catalogue-v8.json";
+pub(crate) const CATALOGUE_CACHE: &str = "catalogue-v9.json";
 
 /// Game updates land far more slowly than once a day, and a conditional GET
 /// makes an unchanged catalogue nearly free anyway.
@@ -703,9 +703,14 @@ pub(crate) fn refresh_catalogue(app: &tauri::AppHandle, force: bool) -> Result<(
             let state = app.state::<AppState>();
             let running = state.monitor_active.load(std::sync::atomic::Ordering::SeqCst);
             let before = if running { state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Vec::new() };
+            let extra_before = state.extra_names.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let count = apply_catalogue(&state, result);
             tracing::info!(items = count, "catalogue refreshed in background");
-            let restart = monitor_needs_restart(running, &before, &state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()));
+            let restart = monitor_needs_restart(
+                running,
+                (&before, &extra_before),
+                (&state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()), &state.extra_names.lock().unwrap_or_else(|e| e.into_inner())),
+            );
             // Leave the monitor stopped if the user stopped it while the catalogue was applied.
             if restart && state.monitor_active.load(std::sync::atomic::Ordering::SeqCst) {
                 crate::monitor::end_monitor_run(&state.monitor_active, &state.monitor_generation);
@@ -721,11 +726,16 @@ pub(crate) fn refresh_catalogue(app: &tauri::AppHandle, force: bool) -> Result<(
     }
 }
 
-/// A running monitor matches against the item list it started with, so it
-/// needs a restart to see items a refresh added or renamed.
-fn monitor_needs_restart(running: bool, before: &[WfcdItem], after: &[WfcdItem]) -> bool {
-    let names = |items: &[WfcdItem]| -> std::collections::BTreeSet<(String, String)> {
-        items.iter().map(|i| (i.unique_name.clone(), i.name.clone())).collect()
+/// A running monitor matches against the names it started with, from the item
+/// list and from DE's export, so it needs a restart to see a name a refresh
+/// added or changed.
+fn monitor_needs_restart(
+    running: bool,
+    before: (&[WfcdItem], &HashMap<String, String>),
+    after: (&[WfcdItem], &HashMap<String, String>),
+) -> bool {
+    let names = |(items, extra): (&[WfcdItem], &HashMap<String, String>)| -> std::collections::BTreeSet<(String, String)> {
+        items.iter().map(|i| (i.unique_name.clone(), i.name.clone())).chain(extra.iter().map(|(p, n)| (p.clone(), n.clone()))).collect()
     };
     running && names(before) != names(after)
 }
@@ -1051,13 +1061,24 @@ mod monitor_restart_tests {
         let added = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta"), item("/Lotus/C", "Gamma")];
         let renamed = vec![item("/Lotus/A", "Alpha"), item("/Lotus/B", "Beta Prime")];
         let reordered = vec![item("/Lotus/B", "Beta"), item("/Lotus/A", "Alpha")];
+        let none = HashMap::new();
 
-        assert!(monitor_needs_restart(true, &before, &added));
-        assert!(monitor_needs_restart(true, &before, &renamed));
-        assert!(!monitor_needs_restart(false, &before, &added));
-        assert!(!monitor_needs_restart(false, &before, &renamed));
-        assert!(!monitor_needs_restart(true, &before, &before));
-        assert!(!monitor_needs_restart(true, &before, &reordered));
+        assert!(monitor_needs_restart(true, (&before, &none), (&added, &none)));
+        assert!(monitor_needs_restart(true, (&before, &none), (&renamed, &none)));
+        assert!(!monitor_needs_restart(false, (&before, &none), (&added, &none)));
+        assert!(!monitor_needs_restart(false, (&before, &none), (&renamed, &none)));
+        assert!(!monitor_needs_restart(true, (&before, &none), (&before, &none)));
+        assert!(!monitor_needs_restart(true, (&before, &none), (&reordered, &none)));
+    }
+
+    #[test]
+    fn names_learned_only_from_des_export_restart_a_running_monitor() {
+        let items = vec![item("/Lotus/A", "Alpha")];
+        let none = HashMap::new();
+        let learned = HashMap::from([("/Lotus/Upgrades/Mods/Pistol/WeaponTauDamageMod".to_string(), "Sensate Shot".to_string())]);
+
+        assert!(monitor_needs_restart(true, (&items, &none), (&items, &learned)));
+        assert!(!monitor_needs_restart(true, (&items, &learned), (&items, &learned)));
     }
 }
 
