@@ -5,27 +5,52 @@ use crate::cache;
 
 // ─── Localisation lookup ──────────────────────────────────────────────────────
 
-static LANG: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+type Table<T> = std::collections::HashMap<String, T>;
 
-fn get_lang() -> &'static std::collections::HashMap<String, String> {
-    LANG.get_or_init(|| {
-        ureq::get("https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/languages.json")
-            .call()
-            .ok()
-            .and_then(|mut r| r.body_mut().read_json::<serde_json::Value>().ok())
-            .and_then(|v| v.as_object().map(|obj| {
-                obj.iter().filter_map(|(k, val)| {
-                    let text = val.get("value")?.as_str()?;
-                    Some((k.clone(), text.to_string()))
-                }).collect()
-            }))
-            .unwrap_or_default()
-    })
+/// A table fetched on first use. A failed or empty fetch is not kept: it is
+/// retried, at most once a minute, so a start without network heals itself.
+struct RemoteTable<T> {
+    table: std::sync::OnceLock<Table<T>>,
+    last_failure: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl<T> RemoteTable<T> {
+    const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+    const fn new() -> Self {
+        Self { table: std::sync::OnceLock::new(), last_failure: std::sync::Mutex::new(None) }
+    }
+
+    fn get(&self, fetch: impl FnOnce() -> Option<Table<T>>) -> Option<&Table<T>> {
+        if let Some(t) = self.table.get() { return Some(t); }
+        // Held across the fetch so concurrent callers wait for one request.
+        let mut last_failure = self.last_failure.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = self.table.get() { return Some(t); }
+        if last_failure.is_some_and(|at| at.elapsed() < Self::RETRY_AFTER) { return None; }
+        match fetch().filter(|t| !t.is_empty()) {
+            Some(t) => Some(self.table.get_or_init(|| t)),
+            None => { *last_failure = Some(std::time::Instant::now()); None }
+        }
+    }
+}
+
+fn fetch_table<T>(url: &str, entry: impl Fn(&serde_json::Value) -> Option<T>) -> Option<Table<T>> {
+    let json = crate::cache::http().get(url).call().ok()?.body_mut().read_json::<serde_json::Value>().ok()?;
+    Some(json.as_object()?.iter().filter_map(|(k, val)| Some((k.clone(), entry(val)?))).collect())
+}
+
+static LANG: RemoteTable<String> = RemoteTable::new();
+
+fn get_lang() -> Option<&'static Table<String>> {
+    LANG.get(|| fetch_table(
+        "https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/languages.json",
+        |val| Some(val.get("value")?.as_str()?.to_string()),
+    ))
 }
 
 /// Resolve a /Lotus/Language/... path to its English display name.
 fn loc(path: &str) -> String {
-    if let Some(name) = get_lang().get(path) {
+    if let Some(name) = get_lang().and_then(|t| t.get(path)) {
         return name.clone();
     }
     // Fallback: strip the path prefix and convert the last component from PascalCase
@@ -41,39 +66,33 @@ struct SolNode {
     mission_type: String,
 }
 
-static SOL_NODES: std::sync::OnceLock<std::collections::HashMap<String, SolNode>> = std::sync::OnceLock::new();
+static SOL_NODES: RemoteTable<SolNode> = RemoteTable::new();
 
-fn get_sol_nodes() -> &'static std::collections::HashMap<String, SolNode> {
-    SOL_NODES.get_or_init(|| {
-        ureq::get("https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/solNodes.json")
-            .call()
-            .ok()
-            .and_then(|mut r| r.body_mut().read_json::<serde_json::Value>().ok())
-            .and_then(|v| v.as_object().map(|obj| {
-                obj.iter().filter_map(|(k, val)| {
-                    let display = val.get("value")?.as_str()?.to_string();
-                    let enemy = val.get("enemy").and_then(|e| e.as_str()).unwrap_or("").to_string();
-                    let mission_type = val.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string();
-                    Some((k.clone(), SolNode { display, enemy, mission_type }))
-                }).collect()
-            }))
-            .unwrap_or_default()
-    })
+fn get_sol_nodes() -> Option<&'static Table<SolNode>> {
+    SOL_NODES.get(|| fetch_table(
+        "https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/solNodes.json",
+        |val| {
+            let display = val.get("value")?.as_str()?.to_string();
+            let enemy = val.get("enemy").and_then(|e| e.as_str()).unwrap_or("").to_string();
+            let mission_type = val.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            Some(SolNode { display, enemy, mission_type })
+        },
+    ))
 }
 
 pub(crate) fn resolve_node(id: &str) -> String {
-    if let Some(n) = get_sol_nodes().get(id) { return n.display.clone(); }
+    if let Some(n) = get_sol_nodes().and_then(|t| t.get(id)) { return n.display.clone(); }
     if let Some(stripped) = id.strip_suffix("HUB") { return format!("{} Relay", stripped); }
     if let Some(stripped) = id.strip_prefix("CrewBattleNode") { return format!("Railjack {}", stripped); }
     id.to_string()
 }
 
 pub(crate) fn node_enemy(id: &str) -> String {
-    get_sol_nodes().get(id).map(|n| n.enemy.clone()).unwrap_or_default()
+    get_sol_nodes().and_then(|t| t.get(id)).map(|n| n.enemy.clone()).unwrap_or_default()
 }
 
 pub(crate) fn node_mission_type(id: &str) -> String {
-    get_sol_nodes().get(id).map(|n| n.mission_type.clone()).unwrap_or_default()
+    get_sol_nodes().and_then(|t| t.get(id)).map(|n| n.mission_type.clone()).unwrap_or_default()
 }
 
 /// Convert a Unix millisecond timestamp to an ISO-8601 string without external crates.
@@ -837,7 +856,7 @@ pub(crate) async fn fetch_worldstate(state: State<'_, AppState>) -> Result<serde
 
 /// Pull the raw worldstate and the Steam news that goes with it.
 fn fetch_worldstate_upstream() -> Result<(serde_json::Value, serde_json::Value), String> {
-    let raw = ureq::get("https://api.warframe.com/cdn/worldState.php")
+    let raw = crate::cache::http().get("https://api.warframe.com/cdn/worldState.php")
         .header("User-Agent", "FrameForge/3.2.0")
         .config()
         .timeout_global(Some(std::time::Duration::from_secs(20)))
@@ -850,7 +869,7 @@ fn fetch_worldstate_upstream() -> Result<(serde_json::Value, serde_json::Value),
 
     // Official Warframe community announcements only — warframestat.us/pc/news
     // was removed from that API entirely.
-    let news: Vec<serde_json::Value> = ureq::get(
+    let news: Vec<serde_json::Value> = crate::cache::http().get(
         "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=230410&count=10&maxlength=500&format=json"
     )
         .header("User-Agent", "FrameForge/3.2.0")
@@ -1184,5 +1203,23 @@ mod void_trader_tests {
         assert_eq!(trader.manifest["/Lotus/Weapons/VoidTrader/VTDetron"], BaroPrice { ducats: 500, credits: 200_000 });
         assert_eq!(trader.manifest["/Lotus/Types/Recipes/Weapons/WeaponParts/DeraVandalBarrel"], BaroPrice { ducats: 50, credits: 25_000 });
         assert!(void_trader(&serde_json::json!({ "VoidTraders": [] })).is_none());
+    }
+}
+
+#[cfg(test)]
+mod remote_table_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_fetch_is_not_kept_and_is_not_retried_at_once() {
+        let table: RemoteTable<String> = RemoteTable::new();
+        assert!(table.get(|| None).is_none());
+        assert!(table.get(|| Some(Table::new())).is_none(), "an empty table counts as a failure");
+        assert!(table.get(|| panic!("retried inside the back-off window")).is_none());
+
+        *table.last_failure.lock().unwrap() = None;
+        let full = Table::from([("a".to_string(), "b".to_string())]);
+        assert_eq!(table.get(|| Some(full.clone())), Some(&full));
+        assert_eq!(table.get(|| panic!("fetched again after success")), Some(&full));
     }
 }

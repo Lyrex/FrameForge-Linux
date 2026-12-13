@@ -404,7 +404,7 @@ fn load_riven_csv_from_url() -> Result<HashMap<String, RivenEntry>, String> {
             "https://docs.google.com/spreadsheets/d/{}/export?format=csv&gid={}",
             RIVEN_SHEET_ID, gid
         );
-        match ureq::get(&url)
+        match crate::cache::http().get(&url)
             .header("User-Agent", "FrameForge/3.2.0")
             .call().map_err(|e| e.to_string())
             .and_then(|mut r| r.body_mut().read_to_string().map_err(|e| e.to_string()))
