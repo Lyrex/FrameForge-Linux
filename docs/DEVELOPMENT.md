@@ -42,10 +42,10 @@ NO_STRIP=true pnpm tauri build   # deb, rpm and AppImage in src-tauri/target/rel
 
 `NO_STRIP=true` is only needed for the AppImage: linuxdeploy ships an old
 `strip` that cannot read the `.relr.dyn` sections modern distributions use, and
-it aborts the bundle rather than skipping the library. Building only `deb` and
+it aborts the bundle when it meets one. Building only `deb` and
 `rpm` (`--bundles deb,rpm`) does not need it.
 
-Warframe must be running through Steam Proton — `EE.log` is read from the
+Warframe must be running through Steam Proton. `EE.log` is read from the
 Proton prefix, and memory scanning reads the game process with
 `process_vm_readv`, which requires `kernel.yama.ptrace_scope` to permit
 same-user process access. Staying logged in to warframe.market needs a Secret
@@ -56,7 +56,7 @@ Release builds need glibc 2.39 or newer at runtime, which is why the packages do
 
 Upstream releases are merged in tag by tag, see [UPSTREAM-SYNC.md](UPSTREAM-SYNC.md); `main` is not rewritten.
 
-## Tech Stack
+## Tech stack
 
 | Layer | Technology |
 |---|---|
@@ -68,9 +68,13 @@ Upstream releases are merged in tag by tag, see [UPSTREAM-SYNC.md](UPSTREAM-SYNC
 
 ## Where data is stored
 
-- All data stored locally, in the XDG directories (defaults shown):
-  - `~/.config/frameforge/` — settings
-  - `~/.local/share/frameforge/` — database and warframe.market auction IDs
-  - `~/.cache/frameforge/` — downloaded catalogues, prices, images and OCR models
-  - `~/.local/state/frameforge/` — logs and debug output (`Debugging/`)
-- WFM session token saved in the desktop's Secret Service keyring if **Remember credentials** is on
+All data is stored locally, in the XDG directories (defaults shown):
+
+| Directory | Contents |
+|---|---|
+| `~/.config/frameforge/` | Settings |
+| `~/.local/share/frameforge/` | Database and warframe.market auction IDs |
+| `~/.cache/frameforge/` | Downloaded catalogues, prices, images and OCR models |
+| `~/.local/state/frameforge/` | Logs and debug output (`Debugging/`) |
+
+The WFM session token is saved in the desktop's Secret Service keyring if **Remember credentials** is on.
