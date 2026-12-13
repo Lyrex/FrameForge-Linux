@@ -24,7 +24,7 @@ Your companions, with their appearance and bred traits.
 
 ## Market Helper
 
-Platinum prices for Prime sets and mods from [warframe.market](https://warframe.market), with live orders and a 3-week price chart per item. Shows which **duplicates you can sell**.
+Platinum prices for Prime sets and mods from [warframe.market](https://warframe.market), with live orders and a 3-week price chart per item. Shows which duplicates you can sell.
 
 ## Trading
 
@@ -32,7 +32,7 @@ Requires a warframe.market login.
 
 - Manage your listings and riven auctions.
 - Copy the trade whisper for an order with one click.
-- **Listings update themselves** when a trade completes in game.
+- Listings update themselves when a trade completes in game.
 - Go Invisible on startup, on close or after a timer.
 
 ## Relic Helper
@@ -53,7 +53,7 @@ Rates each stat of a riven against the community [44bananas spreadsheet](https:/
 
 ## Timers
 
-World cycles, resets, Sortie, Archon Hunt, Baro Ki'Teer, Nightwave, alerts, invasions and void fissures. **Desktop notifications** for the fissures you are waiting on.
+World cycles, resets, Sortie, Archon Hunt, Baro Ki'Teer, Nightwave, alerts, invasions and void fissures. Desktop notifications for the fissures you are waiting on.
 
 ## Arbitrations
 
