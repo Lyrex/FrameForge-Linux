@@ -327,10 +327,12 @@ fn walk_regions(
     Ok(())
 }
 
+#[tracing::instrument(level = "debug", skip_all)]
 pub fn scan_warframe_credentials_process() -> Result<(String, String, String), String> {
     let pid = Platform::find_warframe_pid().ok_or("Warframe is not running")?;
     let process = Platform::open_process(pid)?;
     let regions: Vec<MemoryRegionInfo> = process.regions_from(0).collect();
+    debug!(pid, regions = regions.len(), "scanning game memory for the API session");
     scan_credential_regions(process.as_ref(), regions).ok_or_else(|| {
         "Credentials not found in memory. Make sure you are in the orbiter (not loading screen) \
          and Warframe has been running for a few minutes."
@@ -342,28 +344,52 @@ fn scan_credential_regions(
     process: &dyn ProcessHandle,
     regions: impl IntoIterator<Item = MemoryRegionInfo>,
 ) -> Option<(String, String, String)> {
-    // A mapping this large holds textures or a heap arena. Reading it would
-    // copy hundreds of megabytes per scan to find a small login JSON.
-    const MAX_REGION: usize = 128 * 1024 * 1024;
+    // The login JSON has been seen in a 149 MiB heap mapping, so no mapping is
+    // too large to hold it. Chunking keeps the copy bounded instead.
+    const CHUNK: usize = 64 * 1024 * 1024;
+    // `scan_auth_credentials` pairs an id with a nonce up to 2 KiB away, so
+    // this much overlap keeps a login that straddles two chunks whole in one.
+    const OVERLAP: usize = 8 * 1024;
 
-    // This reads each mapping whole. `walk_regions` reads in 64 MiB chunks,
-    // which would split the larger mappings accepted here and could lose a
-    // match across the boundary.
+    let (mut scanned, mut unreadable, mut bytes) = (0usize, 0usize, 0usize);
     let mut buffer = Vec::new();
     for region in regions {
-        if region.is_executable || region.region_size > MAX_REGION {
+        if region.is_executable {
             continue;
         }
-        buffer.resize(region.region_size, 0);
-        let read = process.read_into(region.base_address, &mut buffer);
-        if read == 0 {
-            continue;
-        }
-        let data = &buffer[..read];
-        if let Some((id, nonce)) = scan_auth_credentials(data) {
-            return Some((id, nonce, scan_steam_id(data).unwrap_or_default()));
+        scanned += 1;
+        let mut offset = 0;
+        while offset < region.region_size {
+            let len = (region.region_size - offset).min(CHUNK);
+            buffer.resize(len, 0);
+            let read = process.read_into(region.base_address + offset, &mut buffer);
+            if read == 0 {
+                unreadable += 1;
+            }
+            bytes += read;
+            let data = &buffer[..read];
+            if let Some((id, nonce)) = scan_auth_credentials(data) {
+                let steam_id = scan_steam_id(data).unwrap_or_default();
+                info!(
+                    region_mb = region.region_size >> 20,
+                    scanned_mb = bytes >> 20,
+                    has_steam_id = !steam_id.is_empty(),
+                    "API session found in game memory"
+                );
+                return Some((id, nonce, steam_id));
+            }
+            if offset + len == region.region_size {
+                break;
+            }
+            offset += len - OVERLAP;
         }
     }
+    info!(
+        regions = scanned,
+        unreadable_chunks = unreadable,
+        scanned_mb = bytes >> 20,
+        "no API session in game memory"
+    );
     None
 }
 
@@ -670,6 +696,22 @@ mod tests {
         let unmapped = FakeProcess::handle(Vec::new());
         assert_eq!(linux_newest_sync_timestamp(unmapped.as_ref(), &[]), None);
         assert_eq!(LAST_LOG_REGION.load(Ordering::Relaxed), 0, "a vanished mapping is dropped");
+    }
+
+    #[test]
+    fn credential_scan_finds_login_across_a_chunk_boundary_of_a_large_region() {
+        let login = br#"{"Nonce":123456789,"id":"594144e63ade7f2f2091c48e"}"#;
+        let mut heap = vec![0u8; 150 * 1024 * 1024];
+        let at = 64 * 1024 * 1024 - login.len() / 2;
+        heap[at..at + login.len()].copy_from_slice(login);
+        let process = Platform::open_process(std::process::id()).expect("current process is readable");
+
+        let found = scan_credential_regions(process.as_ref(), vec![region(&heap)]);
+
+        assert_eq!(
+            found,
+            Some(("594144e63ade7f2f2091c48e".to_string(), "123456789".to_string(), String::new()))
+        );
     }
 
     #[test]

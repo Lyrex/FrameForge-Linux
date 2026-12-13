@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
+use tracing::{info, warn};
 
 use crate::app_state::AppState;
 use crate::mastery_rules::earned_rank;
@@ -12,7 +13,10 @@ use crate::{memory_scanner, memory_scanner_linux};
 
 fn require_enabled(state: &AppState) -> Result<(), String> {
     if state.companion_api_enabled.load(Ordering::SeqCst) { Ok(()) }
-    else { Err("Warframe API is disabled in Settings".to_string()) }
+    else {
+        warn!("Warframe API command refused: the setting is off in the backend");
+        Err("Warframe API is disabled in Settings".to_string())
+    }
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -26,6 +30,7 @@ pub(crate) async fn scan_warframe_credentials(state: State<'_, AppState>) -> Res
     tauri::async_runtime::spawn_blocking(memory_scanner_linux::scan_warframe_credentials_process)
         .await
         .map_err(|e| e.to_string())?
+        .inspect_err(|error| warn!(%error, "API session scan failed"))
 }
 
 #[tauri::command]
@@ -48,6 +53,7 @@ pub(crate) async fn fetch_warframe_inventory(
     tauri::async_runtime::spawn_blocking(move || fetch_inventory_sync(&account_id, &nonce, &steam_id, log_dir))
         .await
         .map_err(|e| e.to_string())?
+        .inspect_err(|error| warn!(%error, "API inventory fetch failed"))
 }
 
 fn fetch_inventory_sync(
@@ -82,6 +88,7 @@ fn fetch_inventory_sync(
         let ts = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S");
         let _ = std::fs::write(dir.join(format!("{ts}_inventory.php.json")), &text);
     }
+    info!(%status, bytes = text.len(), has_steam_id = !steam_id.is_empty(), "API inventory response");
     if status != 200 {
         return Err(format!("HTTP {status} from {URL}: {}", truncate(&text, 100)));
     }
