@@ -3,10 +3,9 @@ use tracing::warn;
 use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 use crate::app_state::AppState;
-use crate::cache::atomic_write;
 use crate::catalogue::fix_category;
 use crate::events;
-use crate::inventory_state::{load_inventory_state_cache, CachedItem};
+use crate::inventory_state::{load_inventory_state_cache, persist_inventory_state_cache, CachedItem};
 use crate::resolver::ItemResolver;
 use crate::resolver;
 use crate::wfm::{to_wfm_slug, PriceQuote};
@@ -91,16 +90,14 @@ pub(crate) fn start_wfm_queue(app: tauri::AppHandle, state: State<'_, AppState>)
         let flush = |pending: &mut HashMap<String, (Option<u32>, bool)>, last_flush: &mut std::time::Instant| {
             wfm.flush_quotes(&quotes_path);
             if !pending.is_empty() {
-                let mut inv = load_inventory_state_cache(&cache_path);
-                for (unique_name, (price, tradeable)) in pending.drain() {
-                    let entry = inv.items.entry(unique_name.clone())
-                        .or_insert_with(|| CachedItem { unique_name, ..Default::default() });
-                    entry.wfm_price     = price;
-                    entry.tradeable_wfm = tradeable;
-                }
-                if let Ok(json) = serde_json::to_string(&inv) {
-                    let _ = atomic_write(&cache_path, json.as_bytes());
-                }
+                let _ = persist_inventory_state_cache(&cache_path, |inv| {
+                    for (unique_name, (price, tradeable)) in pending.drain() {
+                        let entry = inv.items.entry(unique_name.clone())
+                            .or_insert_with(|| CachedItem { unique_name, ..Default::default() });
+                        entry.wfm_price     = price;
+                        entry.tradeable_wfm = tradeable;
+                    }
+                });
             }
             *last_flush = std::time::Instant::now();
         };

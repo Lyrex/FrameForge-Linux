@@ -736,7 +736,7 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
     let recipes = mastery_recipe::with_correction_names(mastery_recipe::normalize_recipes(result.recipes), &state.corrections);
     let deduped = patch_catalogue_items(result.items, &state.corrections);
 
-    // Write mod_max_rank into inventory_state_cache.json for every mod/arcane so it is
+    // Write names and level caps into inventory_state_cache.json so they are
     // available at startup without requiring wfcd_items to be loaded first.
     let _ = persist_inventory_state_cache(&state.inventory_state_cache_path, |inv| {
         for item in deduped.iter().filter(|i| i.fusion_limit.is_some() || i.max_level_cap.is_some() || {
@@ -747,7 +747,6 @@ fn apply_catalogue(state: &AppState, result: wfcd::FetchResult) -> usize {
             let entry = inv.items.entry(item.unique_name.clone())
                 .or_insert_with(|| CachedItem { unique_name: item.unique_name.clone(), ..Default::default() });
             if entry.name.is_empty() { entry.name = item.name.clone(); }
-            if item.fusion_limit.is_some() { entry.mod_max_rank = item.fusion_limit; }
             let cat = fix_category(&item.name, &item.item_type, &item.product_category, &item.category, &item.unique_name);
             let levelable = item.max_level_cap.is_some() || matches!(cat.as_str(),
                 "Warframes" | "Primary" | "Secondary" | "Melee"

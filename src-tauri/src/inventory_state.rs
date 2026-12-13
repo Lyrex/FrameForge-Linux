@@ -63,9 +63,6 @@ pub(crate) struct CachedItem {
     /// Populated from the blob's ModularParts array with names looked up from WFCD + corrections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) modular_parts: Vec<ModularPart>,
-    /// Maximum rank this mod/arcane can reach (from WFCD fusionLimit). Absent for non-mod items.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) mod_max_rank: Option<u32>,
     /// WFCD maxLevelCap, recorded only above 30; readers fall back to 30 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_level_cap: Option<u32>,
@@ -427,6 +424,14 @@ pub(crate) fn load_inventory_state_cache(path: &PathBuf) -> InventoryStateCache 
         .unwrap_or_default()
 }
 
+/// Every writer of inventory_state_cache.json loads, changes and rewrites the
+/// whole file. Held from the load to the write, so one writer cannot put back
+/// a copy that another has since replaced.
+pub(crate) fn inventory_cache_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Shared read-modify-write for inventory_state_cache.json: loads via
 /// `load_inventory_state_cache` (so every writer sees the same read-or-default
 /// behavior), applies `mutate`, then serializes and atomically writes back.
@@ -437,6 +442,7 @@ pub(crate) fn persist_inventory_state_cache(
     path: &PathBuf,
     mutate: impl FnOnce(&mut InventoryStateCache),
 ) -> Result<(), String> {
+    let _guard = inventory_cache_lock();
     let mut cache = load_inventory_state_cache(path);
     mutate(&mut cache);
     serde_json::to_string(&cache)

@@ -203,6 +203,7 @@ impl Default for Wfm {
             prime_sets_cache: Mutex::new(None),
             agent: ureq::Agent::config_builder()
                 .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(60)))
                 .build()
                 .new_agent(),
         }
@@ -291,10 +292,10 @@ impl Wfm {
             return Ok(v);
         }
         let v = fetch()?;
-        self.memo
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key.to_string(), (Instant::now(), v.clone()));
+        let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
+        // Expired entries are otherwise kept for the whole session.
+        memo.retain(|_, (at, _)| at.elapsed() < MEMO_TTL);
+        memo.insert(key.to_string(), (Instant::now(), v.clone()));
         Ok(v)
     }
 
@@ -486,7 +487,7 @@ impl Wfm {
     /// this instead. `err_ctx` prefixes the failure string each caller wants.
     fn me(&self, access_token: &str, err_ctx: &str) -> Result<serde_json::Value, String> {
         self.wait();
-        ureq::get(&format!("{}/v2/me", API_BASE))
+        crate::cache::http().get(&format!("{}/v2/me", API_BASE))
             .header("Authorization", &format!("Bearer {}", access_token))
             .header("language", "en")
             .header("platform", "pc")
@@ -558,7 +559,7 @@ impl Wfm {
     pub fn login(&self, email: &str, password: &str) -> Result<String, String> {
         let body = serde_json::json!({ "email": email, "password": password });
         self.wait();
-        let mut resp = ureq::post(&format!("{}/v1/auth/signin", API_BASE))
+        let mut resp = crate::cache::http().post(&format!("{}/v1/auth/signin", API_BASE))
             .header("Content-Type", "application/json")
             .header("Authorization", "JWT")
             .header("User-Agent", USER_AGENT)
@@ -608,7 +609,7 @@ impl Wfm {
             "refreshToken": refresh_token,
         });
         self.wait();
-        let json: serde_json::Value = ureq::post(&format!("{}/auth/refresh", API_BASE))
+        let json: serde_json::Value = crate::cache::http().post(&format!("{}/auth/refresh", API_BASE))
             .header("Content-Type", "application/json")
             .header("User-Agent", USER_AGENT)
             .send(&body.to_string())
@@ -635,7 +636,7 @@ impl Wfm {
         if jwt.is_empty() {
             return None;
         }
-        let resp = ureq::get("https://warframe.market/")
+        let resp = crate::cache::http().get("https://warframe.market/")
             .header("Cookie", &format!("JWT={}", jwt))
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -764,7 +765,7 @@ impl Wfm {
         let json = self.memoized(&format!("orders:{url_name}"), || {
             let auth = self.auth_opt();
             self.wait();
-            let mut req = ureq::get(&format!("{}/v2/orders/item/{}", API_BASE, url_name))
+            let mut req = crate::cache::http().get(&format!("{}/v2/orders/item/{}", API_BASE, url_name))
                 .header("language", "en")
                 .header("platform", "pc")
                 .header("User-Agent", USER_AGENT);
@@ -820,7 +821,7 @@ impl Wfm {
         self.memoized(&format!("stats:{url_name}"), || {
             let auth = self.auth_opt();
             self.wait();
-            let mut req = ureq::get(&format!("{}/v1/items/{}/statistics", API_BASE, url_name))
+            let mut req = crate::cache::http().get(&format!("{}/v1/items/{}/statistics", API_BASE, url_name))
                 .header("language", "en")
                 .header("platform", "pc")
                 .header("User-Agent", USER_AGENT);
@@ -954,7 +955,7 @@ impl Wfm {
     /// (/v1/riven/attributes was removed by WFM).
     pub fn riven_attributes(&self) -> Result<Vec<String>, String> {
         self.auction_wait();
-        let json: serde_json::Value = ureq::get(&format!("{}/v1/auctions/search", API_BASE))
+        let json: serde_json::Value = crate::cache::http().get(&format!("{}/v1/auctions/search", API_BASE))
             .query("type", "riven")
             .header("language", "en")
             .header("platform", "pc")
@@ -995,7 +996,7 @@ impl Wfm {
             .join("&");
         self.memoized(&format!("auctions/search?{key}"), || {
             self.auction_wait();
-            let mut req = ureq::get(&format!("{}/v1/auctions/search", API_BASE))
+            let mut req = crate::cache::http().get(&format!("{}/v1/auctions/search", API_BASE))
                 .header("language", "en")
                 .header("platform", "pc")
                 .header("User-Agent", USER_AGENT);
@@ -1062,8 +1063,9 @@ impl Wfm {
 
     /// Switch an auction between Auction and Direct Sale by close-and-recreate
     /// (WFM's update endpoint won't change is_direct_sell). Fetches the full
-    /// entry first so attributes and polarity carry over. Returns the new
-    /// auction JSON; the caller already holds the now-closed id it passed in.
+    /// entry first so attributes and polarity carry over. Returns the auction
+    /// that now stands in for `auction_id`. When WFM rejected the new type, that
+    /// is the original listing put back, together with the rejection.
     pub fn switch_riven_type(
         &self,
         auction_id: &str,
@@ -1071,7 +1073,7 @@ impl Wfm {
         starting_price: u32,
         buyout_price: Option<u32>,
         visible: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<(serde_json::Value, Option<String>), String> {
         let auth = self.v1_auth()?;
 
         // Fetch the full detail so every field (attributes, polarity, ...) carries over.
@@ -1103,22 +1105,35 @@ impl Wfm {
         self.call("PUT", &format!("/v1/auctions/entry/{}/close", auction_id), &auth)
             .map_err(auction_error("Delete auction"))?;
 
-        // Create the replacement with the chosen type.
-        let mut payload = serde_json::json!({
-            "item":               item_payload,
-            "starting_price":     starting_price,
-            "minimal_reputation": minimal_reputation,
-            "note":               note,
-            "visible":            visible,
-            "is_direct_sell":     new_is_direct_sell,
-        });
-        payload["buyout_price"] = serde_json::json!(buyout_price);
+        let create = |starting_price: serde_json::Value, buyout_price: serde_json::Value, visible: serde_json::Value, is_direct_sell: serde_json::Value| {
+            let payload = serde_json::json!({
+                "item":               item_payload,
+                "starting_price":     starting_price,
+                "buyout_price":       buyout_price,
+                "minimal_reputation": minimal_reputation,
+                "note":               note,
+                "visible":            visible,
+                "is_direct_sell":     is_direct_sell,
+            });
+            self.auction_wait();
+            self.send_json("POST", "/v1/auctions/create", &auth, payload)
+                .map_err(auction_error("Create riven auction"))?
+                .body_mut()
+                .read_json::<serde_json::Value>()
+                .map_err(|e| format!("Parse auction response: {}", e))
+        };
 
-        self.auction_wait();
-        let mut resp = self
-            .send_json("POST", "/v1/auctions/create", &auth, payload)
-            .map_err(auction_error("Create riven auction"))?;
-        resp.body_mut().read_json().map_err(|e| format!("Parse auction response: {}", e))
+        // Create the replacement with the chosen type.
+        let rejected = match create(starting_price.into(), serde_json::json!(buyout_price), visible.into(), new_is_direct_sell.into()) {
+            Ok(json) => return Ok((json, None)),
+            Err(e) => e,
+        };
+        // The old listing is already closed. Put it back as it was, so a
+        // rejected switch does not leave the riven unlisted.
+        match create(auction["starting_price"].clone(), auction["buyout_price"].clone(), auction["visible"].clone(), auction["is_direct_sell"].clone()) {
+            Ok(json) => Ok((json, Some(format!("{rejected}. The listing was put back unchanged.")))),
+            Err(e) => Err(format!("{rejected}. The old listing is closed and could not be put back: {e}")),
+        }
     }
 
     /// Close (delete) a riven auction.
@@ -1211,15 +1226,18 @@ impl Wfm {
 
     /// The full warframe.market item list (v2; v1 /items 404s).
     pub fn items(&self) -> Result<Vec<WfmItem>, String> {
-        self.wait();
-        let json: serde_json::Value = ureq::get(&format!("{}/v2/items", API_BASE))
-            .call()
-            .map_err(|e| format!("wfm items: {}", e))?
-            .body_mut()
-            .with_config()
-            .limit(crate::cache::BULK_JSON_BYTES)
-            .read_json()
-            .map_err(|e| format!("wfm items parse: {}", e))?;
+        // Three views ask for this multi-megabyte list as the app starts.
+        let json = self.memoized("items", || {
+            self.wait();
+            crate::cache::http().get(&format!("{}/v2/items", API_BASE))
+                .call()
+                .map_err(|e| format!("wfm items: {}", e))?
+                .body_mut()
+                .with_config()
+                .limit(crate::cache::BULK_JSON_BYTES)
+                .read_json()
+                .map_err(|e| format!("wfm items parse: {}", e))
+        })?;
         let items = json["data"]
             .as_array()
             .ok_or("no data array in v2 response")?
@@ -1244,7 +1262,7 @@ impl Wfm {
     pub fn price_for_slug(&self, slug: &str) -> Result<Option<u32>, String> {
         self.wait();
         let url = format!("{}/v1/items/{}/statistics", API_BASE, slug);
-        match ureq::get(&url).call() {
+        match crate::cache::http().get(&url).call() {
             Ok(mut resp) => {
                 let json: serde_json::Value = resp.body_mut().read_json().map_err(|e| format!("wfm price parse: {}", e))?;
                 let h48 = json["payload"]["statistics_closed"]["48hours"].as_array();
@@ -1283,7 +1301,7 @@ impl Wfm {
     pub fn stats_7day(&self, slug: &str) -> Option<(u32, f64)> {
         self.wait();
         let url = format!("{}/v1/items/{}/statistics", API_BASE, slug);
-        let json: serde_json::Value = ureq::get(&url)
+        let json: serde_json::Value = crate::cache::http().get(&url)
             .config()
             .timeout_global(Some(Duration::from_secs(10)))
             .build()
@@ -1321,7 +1339,7 @@ impl Wfm {
 
     fn fetch_prime_sets(&self) -> Vec<(String, String)> {
         self.wait();
-        let resp = ureq::get(&format!("{}/v2/items", API_BASE))
+        let resp = crate::cache::http().get(&format!("{}/v2/items", API_BASE))
             .header("User-Agent", USER_AGENT)
             .config()
             .timeout_global(Some(Duration::from_secs(15)))
