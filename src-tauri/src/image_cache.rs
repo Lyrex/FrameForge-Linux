@@ -47,6 +47,11 @@ pub(crate) async fn prewarm_image_cache(state: tauri::State<'_, AppState>) -> Re
             .collect::<HashSet<_>>()
             .into_iter()
             .filter(|n| {
+                // The name comes from a downloaded catalogue; one with a
+                // separator, `..` or a root would leave the cache directory.
+                if std::path::Path::new(n).file_name() != Some(std::ffi::OsStr::new(n)) {
+                    return false;
+                }
                 let path = cache_dir.join(n);
                 if cached_image_ok(&path) {
                     return false;

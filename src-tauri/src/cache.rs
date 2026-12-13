@@ -347,6 +347,18 @@ pub fn get_conditional(url: &str, etag: Option<&str>) -> Result<Fetched<String>,
     }
 }
 
+/// ureq has no default timeout. Plain requests go through this agent so a
+/// dead connection cannot hang the thread that made them.
+pub(crate) fn http() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(60)))
+            .build()
+            .into()
+    });
+    &AGENT
+}
+
 pub fn get_conditional_bytes(url: &str, etag: Option<&str>) -> Result<Fetched<Vec<u8>>, String> {
     let mut req = ureq::get(url)
         .header(

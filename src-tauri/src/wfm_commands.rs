@@ -1,9 +1,9 @@
-use tauri::State;
+use tauri::{Manager, State};
 use crate::app_state::AppState;
 use crate::cache::atomic_write;
 use crate::catalogue::fix_category;
 use crate::credentials::wfm_delete_credentials;
-use crate::inventory_state::{load_inventory_state_cache, CachedItem};
+use crate::inventory_state::{persist_inventory_state_cache, CachedItem};
 use crate::resolver::ItemResolver;
 use crate::wfm::{to_wfm_slug, Wfm, WfmItem, WfmRivenAttribute};
 
@@ -180,17 +180,17 @@ pub(crate) async fn wfm_get_item_info(state: State<'_, AppState>, url_name: Stri
         .await
         .map_err(|e| e.to_string())??;
 
-    // Enrich with modMaxRank from inventory_state_cache.json — the canonical source.
+    // Enrich with modMaxRank from the catalogue. The inventory cache is
+    // rewritten without it on every scan.
     // Match by display name since url_name ↔ unique_name conversion isn't 1:1.
     if let Some(wfm_name) = data["i18n"]["en"]["name"].as_str()
         .or_else(|| data["name"].as_str())
     {
         let wfm_name_lc = wfm_name.to_lowercase();
-        let inv = load_inventory_state_cache(&state.inventory_state_cache_path);
-        if let Some(max_rank) = inv.items.values()
-            .find(|item| item.name.to_lowercase() == wfm_name_lc)
-            .and_then(|item| item.mod_max_rank)
-        {
+        let max_rank = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .find(|item| item.fusion_limit.is_some() && item.name.to_lowercase() == wfm_name_lc)
+            .and_then(|item| item.fusion_limit);
+        if let Some(max_rank) = max_rank {
             data["modMaxRank"] = serde_json::json!(max_rank);
         }
     }
@@ -289,7 +289,7 @@ pub(crate) async fn wfm_switch_riven_type(
     buyout_price: Option<u32>,
     visible: bool,
 ) -> Result<serde_json::Value, String> {
-    let json = {
+    let (json, rejected) = {
         let auction_id = auction_id.clone();
         off_main(&state, move |wfm| wfm.switch_riven_type(&auction_id, new_is_direct_sell, starting_price, buyout_price, visible)).await?
     };
@@ -297,7 +297,7 @@ pub(crate) async fn wfm_switch_riven_type(
     state.auction_ids.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| id != &auction_id);
     save_auction_ids(&state);
     record_new_auction_id(&state, &json);
-    Ok(json)
+    rejected.map_or(Ok(json), Err)
 }
 
 /// Delete a riven auction via the /close endpoint.
@@ -340,7 +340,7 @@ pub(crate) async fn fetch_wfm_items(state: State<'_, AppState>) -> Result<Vec<Wf
 /// Returns None when the item is not listed on warframe.market.
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
-pub(crate) async fn get_item_price(item_name: String, state: State<'_, AppState>) -> Result<Option<u32>, String> {
+pub(crate) async fn get_item_price(app: tauri::AppHandle, item_name: String, state: State<'_, AppState>) -> Result<Option<u32>, String> {
     // 1. Check relics.run bulk price cache (no network call needed)
     {
         let prices = state.relics_run_prices.lock().map_err(|e| e.to_string())?;
@@ -370,32 +370,37 @@ pub(crate) async fn get_item_price(item_name: String, state: State<'_, AppState>
             },
         }).await?
     };
+    // The overlay asks for a couple of dozen prices at once; the catalogue
+    // lookup and the two file writes below would stall the async workers.
+    tauri::async_runtime::spawn_blocking(move || persist_price(&app.state::<AppState>(), slug, &item_name, price))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(price)
+}
+
+fn persist_price(state: &AppState, slug: String, item_name: &str, price: Option<u32>) -> Result<(), String> {
     state.wfm.cache_price(slug, price);
     state.wfm.save_quotes(&state.wfm_quotes_path);
 
     // Persist WFM price into the inventory cache file so it survives restarts.
     // Only write for tradeable items: prime parts/blueprints (have ducats) and mods/arcanes.
     if let Some(plat) = price {
-        let cache_path = &state.inventory_state_cache_path;
-        let mut inv = load_inventory_state_cache(cache_path);
         let items = state.wfcd_items.lock().map_err(|e| e.to_string())?;
         // Key the cache entry on the canonical unique_name, not the display string.
         let unique = ItemResolver::from_items(&items)
-            .by_display(&item_name)
+            .by_display(item_name)
             .map(|r| r.unique_name.clone());
         if let Some(item) = unique.and_then(|u| items.iter().find(|i| i.unique_name == u)) {
             let cat = fix_category(&item.name, &item.item_type, &item.product_category, &item.category, &item.unique_name);
             let tradeable = item.ducats.is_some() || matches!(cat.as_str(), "Mods" | "Arcanes");
             if tradeable {
-                inv.items.entry(item.unique_name.clone())
-                    .or_insert_with(|| CachedItem { unique_name: item.unique_name.clone(), ..Default::default() })
-                    .wfm_price = Some(plat);
-                if let Ok(json) = serde_json::to_string(&inv) {
-                    let _ = atomic_write(cache_path, json.as_bytes());
-                }
+                let _ = persist_inventory_state_cache(&state.inventory_state_cache_path, |inv| {
+                    inv.items.entry(item.unique_name.clone())
+                        .or_insert_with(|| CachedItem { unique_name: item.unique_name.clone(), ..Default::default() })
+                        .wfm_price = Some(plat);
+                });
             }
         }
     }
-
-    Ok(price)
+    Ok(())
 }

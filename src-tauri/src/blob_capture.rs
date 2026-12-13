@@ -191,6 +191,9 @@ pub(crate) fn spawn_blob_capture_thread(
                     inv.known_mods.clear();
                     last_applied_hash = None;
                     section_baseline = memory_scanner::SectionBaseline::default();
+                    // The game still holds the same bytes; without this the scanner
+                    // reports them unchanged and the cleared inventory stays empty.
+                    memory_scanner::forget_blob_digest();
                 }
             }
 
@@ -413,6 +416,8 @@ fn process_blob(
         relic_drops_snapshot, ..
     } = catalog;
 
+    // The rewrite below replaces the file with what this load saw.
+    let cache_guard = crate::inventory_state::inventory_cache_lock();
     let existing_wfm: HashMap<String, u32> =
         load_inventory_state_cache(inventory_state_cache_path)
             .items.into_iter()
@@ -427,7 +432,9 @@ fn process_blob(
         relic_drops: relic_drops_snapshot, existing_wfm_prices: &existing_wfm,
         excluded_paths: alias_excluded,
     });
-    if !persist_complete_inventory(blob, &inv.unique_quantities, &sc, inventory_state_cache_path) {
+    let persisted = persist_complete_inventory(blob, &inv.unique_quantities, &sc, inventory_state_cache_path);
+    drop(cache_guard);
+    if !persisted {
         mastery_progress.lock().unwrap_or_else(|e| e.into_inner()).discard_blob();
         return false;
     }

@@ -6,6 +6,8 @@ import { usePlatformCapabilities } from "../lib/platform";
 import { MODAL_OVERLAY, useModal } from "../shared/useModal";
 import { fmt } from "../utils";
 import { notifyFailure } from "../lib/notices";
+import { matchOrder } from "../lib/tradeMatch";
+import { invokeWfm } from "../lib/wfm";
 import { useClickOutside } from "../shared/useClickOutside";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import type { WfmAuction, WfmItem, WfmManagedOrder, WfmWhisper } from "../types/market";
@@ -57,17 +59,6 @@ if (typeof window !== "undefined") {
   };
 }
 
-/** Invoke a WFM command. On 401, the v1 token has expired — surface SESSION_EXPIRED. */
-async function invokeWfm<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  try {
-    return await invoke<T>(command, args);
-  } catch (e) {
-    if (String(e).includes("401")) {
-      throw new Error("SESSION_EXPIRED");
-    }
-    throw e;
-  }
-}
 
 // ─── WFM classes (Tailwind) ──────────────────────────────────────────────────
 const WFM_LOGIN_WRAP  = "flex-1 flex items-center justify-center p-6";
@@ -162,8 +153,6 @@ const WFM_W_PRICE     = "text-ducat";
 const WFM_W_DIR       = "text-10 text-muted";
 const WFM_W_GHOST_BADGE = "text-11 text-success font-semibold";
 const WFM_W_ACTIONS   = "flex gap-1.25 flex-wrap";
-const WFM_W_REVERT    = "flex items-center gap-2 mt-1";
-const WFM_REVERT_HINT = "text-11 text-muted flex-1";
 
 // ── Login panel ───────────────────────────────────────────────────────────────
 
@@ -556,7 +545,8 @@ function ListingsPanel({ username: _username, itemIdMap, wfmItems, imageMap, auc
     setLoading(false);
   }, []);
 
-  useEffect(() => { loadOrders(); }, [loadOrders]);
+  // An automatic change or an Undo moved a quantity on WFM; stale rows would be written back by the buttons below.
+  useEffect(() => { loadOrders(); }, [loadOrders, changelog]);
 
   const deleteOrder = async (id: string) => {
     await invokeWfm("wfm_delete_order", { orderId: id }).catch(notifyFailure("Could not delete the listing"));
@@ -716,7 +706,6 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
 }) {
   const [whispers, setWhispers] = useState<WfmWhisper[]>([]);
   const [copied, setCopied]     = useState<string | null>(null);
-  const [reverting, setReverting] = useState<number | null>(null);
   const bottomRef               = useRef<HTMLDivElement>(null);
   const ghostTimers             = useRef<ReturnType<typeof setTimeout>[]>([]);
   const whispersRef             = useRef<WfmWhisper[]>([]);
@@ -787,7 +776,6 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
       );
 
       // Phase 1: immediately mark the ghost (synchronous state update)
-      let matchedFrom: string | null = null;
       setWhispers(prev => {
         const idx = prev.findIndex(
           w => !w.completedAt && w.from.toLowerCase() === withPlayer.toLowerCase()
@@ -797,7 +785,6 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
         const updated = [...prev];
         const now = Date.now();
         updated[idx] = { ...updated[idx], completedAt: now };
-        matchedFrom = updated[idx].from;
 
         // Copy a reply to clipboard automatically, worded for which side we were
         const w = updated[idx];
@@ -871,16 +858,6 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
                 revertInfo: recordSale ? undefined : revertInfo,
               });
 
-              if (!recordSale) setWhispers(prev => {
-                const idx = prev.findIndex(
-                  w => w.completedAt && w.from === (matchedFrom ?? withPlayer) && !w.revertInfo
-                );
-                if (idx === -1) return prev;
-                const updated = [...prev];
-                updated[idx] = { ...updated[idx], revertInfo };
-                return updated;
-              });
-
               match.quantity = newQty;
             };
 
@@ -888,8 +865,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
             // whisper retains the actual listing name, e.g. "Burston Prime Set".
             const requestedItem = matchedWhisper?.item?.trim();
             if (requestedItem) {
-              const requestedLower = requestedItem.toLowerCase();
-              const match = sellOrders.find(o => orderName(o, idMap).toLowerCase() === requestedLower);
+              const match = matchOrder(sellOrders, requestedItem, o => orderName(o, idMap));
               if (match) {
                 await completeOrder(match, 1, requestedItem);
                 return;
@@ -898,15 +874,7 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
 
             // No matching whisper listing: fall back to individual EE.log items.
             for (const soldItem of offeredItems) {
-              const tradeLower = soldItem.name.toLowerCase();
-
-              // Match by display name — exact first, then substring
-              const match = sellOrders.find(o => orderName(o, idMap).toLowerCase() === tradeLower)
-                ?? sellOrders.find(o => {
-                  const n = orderName(o, idMap).toLowerCase();
-                  return n.includes(tradeLower) || tradeLower.includes(n);
-                });
-
+              const match = matchOrder(sellOrders, soldItem.name, o => orderName(o, idMap));
               if (!match) continue;
               await completeOrder(match, soldItem.qty, soldItem.name);
             }
@@ -965,30 +933,6 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
     };
     invoke(TAURI_COMMANDS.ADD_TRADE, { params: args })
       .catch(notifyFailure("Could not record the trade"));
-  };
-
-  const revertOrder = async (w: WfmWhisper, idx: number) => {
-    if (!w.revertInfo) return;
-    const { orderId, itemId, platinum, originalQty, newQty, visible, modRank } = w.revertInfo;
-    setReverting(idx);
-    try {
-      if (newQty > 0) {
-        // We reduced qty → restore to original
-        await invokeWfm("wfm_update_order", { orderId, platinum, quantity: originalQty, visible } satisfies WfmUpdateOrderArgs);
-      } else {
-        // We deleted the listing → re-create it
-        await invokeWfm(TAURI_COMMANDS.WFM_CREATE_ORDER, { itemId, orderType: "sell", platinum, quantity: originalQty, visible, modRank } satisfies WfmCreateOrderArgs);
-      }
-      // Clear revertInfo after a successful revert so the button disappears
-      setWhispers(prev => {
-        const updated = [...prev];
-        if (updated[idx]) updated[idx] = { ...updated[idx], revertInfo: undefined };
-        return updated;
-      });
-    } catch (err) {
-      notifyFailure("Could not revert the listing")(err);
-    }
-    setReverting(null);
   };
 
   return (
@@ -1068,22 +1012,6 @@ function MessagesPanel({ username: _username, wfmItems, recordSales, onListingCh
                   </button>
                 </div>
               )}
-              {w.completedAt && w.revertInfo && (
-                <div className={WFM_W_REVERT}>
-                  <span className={WFM_REVERT_HINT}>
-                    {w.revertInfo.newQty > 0
-                      ? `WFM qty: ${w.revertInfo.originalQty} → ${w.revertInfo.newQty}`
-                      : `WFM listing sold (was ×${w.revertInfo.originalQty})`}
-                  </span>
-                  <button
-                    className={WFM_SM_REVERT}
-                    disabled={reverting === i}
-                    onClick={() => revertOrder(w, i)}
-                  >
-                    {reverting === i ? "Reverting…" : "↺ Revert"}
-                  </button>
-                </div>
-              )}
             </div>
           ))}
           <div ref={bottomRef} />
@@ -1126,10 +1054,14 @@ export default function WfmTrading({ wfmLookup: _wfmLookup, wfmItems, imageMap, 
     setListingChangelog(prev => prev.map(e => e.id === entry.id ? { ...e, reverting: true } : e));
     try {
       const { orderId, itemId, platinum, originalQty, newQty, visible, modRank } = entry.revertInfo;
-      if (newQty > 0) {
-        await invokeWfm("wfm_update_order", { orderId, platinum, quantity: originalQty, visible } satisfies WfmUpdateOrderArgs);
+      // Add the sold copies back to the listing as it is now: later sales and
+      // price edits since the trade must survive the undo.
+      const sold = originalQty - newQty;
+      const current = (await invokeWfm<WfmManagedOrder[]>("wfm_get_orders") ?? []).find(o => o.id === orderId);
+      if (current) {
+        await invokeWfm("wfm_update_order", { orderId, platinum: current.platinum, quantity: current.quantity + sold, visible: current.visible } satisfies WfmUpdateOrderArgs);
       } else {
-        await invokeWfm(TAURI_COMMANDS.WFM_CREATE_ORDER, { itemId, orderType: "sell", platinum, quantity: originalQty, visible, modRank } satisfies WfmCreateOrderArgs);
+        await invokeWfm(TAURI_COMMANDS.WFM_CREATE_ORDER, { itemId, orderType: "sell", platinum, quantity: sold, visible, modRank } satisfies WfmCreateOrderArgs);
       }
       setListingChangelog(prev => prev.map(e => e.id === entry.id ? { ...e, reverted: true, reverting: false } : e));
     } catch (err) {

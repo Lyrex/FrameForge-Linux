@@ -10,6 +10,7 @@ import { EmptyMessage, FilterBar, FilterChip, FilterLabel, FilterSeparator, Foun
 import WfmTrading from "./WfmTrading";
 import ItemMarketPopup from "./ItemMarketPopup";
 import { matchesSearchTerms, splitSearchTerms } from "../lib/search";
+import { invokeWfm } from "../lib/wfm";
 import { fmt, toggle, normalizeForWfm, wfmSlugLookup } from "../utils";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { useCatalog } from "../hooks/useCatalog";
@@ -1435,11 +1436,11 @@ function VeiledSellModal({ category, count, onClose, onSuccess }: VeiledSellModa
     setBusy(true);
     setError(null);
     try {
-      const info = await invoke<WfmItemInfo>(TAURI_COMMANDS.WFM_GET_ITEM_INFO, { urlName: slug });
+      const info = await invokeWfm<WfmItemInfo>(TAURI_COMMANDS.WFM_GET_ITEM_INFO, { urlName: slug });
       const itemId = info?.id;
       if (!itemId) throw new Error("Could not find WFM item ID for this riven type.");
       const args: WfmCreateOrderArgs = { itemId, orderType: "sell", platinum: plat, quantity: qty, visible };
-      await invoke(TAURI_COMMANDS.WFM_CREATE_ORDER, args);
+      await invokeWfm(TAURI_COMMANDS.WFM_CREATE_ORDER, args);
       onSuccess();
       onClose();
     } catch (e: unknown) {

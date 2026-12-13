@@ -171,9 +171,12 @@ test("the ring tooltip carries the four numbers and says when the band is unknow
 });
 
 test("prefill counts only the Forma-free part of a gated level row", () => {
-  const gated = opportunity("Karak", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 1000 } });
-  const half = opportunity("Tenet", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 400 } });
+  const short = { access: "blocked", blockers: [{ kind: "forma_short", short: 5 }] } satisfies Partial<Opportunity>;
+  const gated = opportunity("Karak", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 1000 }, ...short });
+  const half = opportunity("Tenet", 1000, { action: "level", stage: "level_claim", forma: { level_cap: 30, forma: 5, mastery: 400 }, ...short });
+  const stocked = { ...gated, access: "available", blockers: [] } satisfies Opportunity;
   const hek = opportunity("Hek", 3000);
+  assert.deepEqual(prefill([stocked, hek], 1000), paths([stocked]), "Forma in stock makes the gated ranks count");
   assert.deepEqual(prefill([gated, hek], 3000), paths([gated, hek]), "a fully gated row counts zero");
   assert.deepEqual(prefill([half, hek], 600), paths([half]), "the free part covers the gap");
   assert.deepEqual(prefill([half, hek], 601), paths([half, hek]));

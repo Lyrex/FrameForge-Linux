@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mark } from "../startupMark";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
-import { applyKeyed, nextLastScanAt } from "../inventoryScan";
+import { applyKeyed, keepIfSame, nextLastScanAt } from "../inventoryScan";
 import { loadCatalog, refreshCatalog } from "./useCatalog";
 import type { CatalogItem, CraftingJob, QuantityMap } from "../types/items";
 import type { ChangeLogEntry, InventoryUpdate, ModCopy, RawArchonShard, ResolvedCompanion } from "../types/inventory";
@@ -239,7 +239,7 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
         for (const k of nextKeys) { if (next[k] !== prev[k]) return next; }
         return prev;
       });
-      if (p.crafting) setCrafting(p.crafting);
+      if (p.crafting) setCrafting(prev => keepIfSame(prev, p.crafting!));
       if (p.mastery_rank != null) setMasteryRank(p.mastery_rank);
       if (p.player_name) setPlayerName(p.player_name);
       if (p.mastery_data && (p.is_full_pass || Object.keys(p.mastery_data).length > 0))
@@ -255,15 +255,15 @@ export function useInventoryData(warframeApiEnabled: boolean): UseInventoryDataR
         });
       }
       if (p.mods && Object.keys(p.mods).length > 0) {
-        setScannerMods(p.mods);
+        setScannerMods(prev => keepIfSame(prev, p.mods!));
       }
       if (p.socketed_shards) {
         const parsed = toShards(p.socketed_shards);
-        setArchonShards(prev => applyKeyed(prev, parsed, p.is_full_pass));
+        setArchonShards(prev => keepIfSame(prev, applyKeyed(prev, parsed, p.is_full_pass)));
       }
-      if (p.companions) setCompanions(p.companions);
+      if (p.companions) setCompanions(prev => keepIfSame(prev, p.companions!));
       if (p.forma_counts) {
-        setFormaData(prev => applyKeyed(prev, p.forma_counts!, p.is_full_pass));
+        setFormaData(prev => keepIfSame(prev, applyKeyed(prev, p.forma_counts!, p.is_full_pass)));
       }
       if (p.changes.length > 0) {
         setChangeLog(prev => [...p.changes, ...prev].slice(0, 200));

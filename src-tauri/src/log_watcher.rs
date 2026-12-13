@@ -74,7 +74,8 @@ fn clean_trade_item(raw: &str) -> String {
     }
     if let Some(p) = raw.find(" (") {
         let inside = &raw[p + 2..];
-        if let Some(r) = inside.to_lowercase().find("rank ") {
+        // ASCII-only, so the offset is still valid in `inside`.
+        if let Some(r) = inside.to_ascii_lowercase().find("rank ") {
             let rank_n = inside[r + 5..].trim_end_matches(')').trim();
             return format!("{} (R{})", &raw[..p], rank_n);
         }

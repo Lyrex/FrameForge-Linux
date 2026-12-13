@@ -78,7 +78,7 @@ pub(crate) struct BulkPrices {
 #[tracing::instrument(level = "debug", skip_all)]
 fn fetch_relics_run_data(_etag: Option<&str>) -> Result<cache::Fetched<BulkPrices>, String> {
     // items.json gives the authoritative name → WFM slug mapping for every tradeable item.
-    let items: Vec<serde_json::Value> = ureq::get(&format!("{}/items.json", PRICING_BASE))
+    let items: Vec<serde_json::Value> = crate::cache::http().get(&format!("{}/items.json", PRICING_BASE))
         .call()
         .map_err(|e| format!("items.json: {e}"))?
         .body_mut()
@@ -96,7 +96,7 @@ fn fetch_relics_run_data(_etag: Option<&str>) -> Result<cache::Fetched<BulkPrice
         .collect();
 
     let price_json: serde_json::Value =
-        ureq::get(&format!("{}/price_history_latest.json", PRICING_BASE))
+        crate::cache::http().get(&format!("{}/price_history_latest.json", PRICING_BASE))
             .call()
             .map_err(|e| format!("price_history_latest.json: {e}"))?
             .body_mut()
