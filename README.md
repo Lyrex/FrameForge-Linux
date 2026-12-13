@@ -1,27 +1,14 @@
 # FrameForge `v4.9.0`
 
-A desktop companion for Warframe on Linux. It shows your inventory, what you can build, what your items sell for and what is worth cracking next, and it puts prices on the relic reward screen while you play.
+A desktop companion for Warframe on Linux: inventory, crafting, market prices and relic overlays in one app.
 
 **FrameForge only reads.** It does not modify the game or automate anything in it. It is built for Warframe running through Steam (Proton); on Windows, use [the original FrameForge](https://github.com/WyrmStudios/FrameForge/releases).
 
 ## What it does
 
-| Tab | What you get |
-|---|---|
-| Inventory | Everything you own, read from the running game, with a log of what changed |
-| Foundry | Every craftable item with its ingredients, what you are missing and which relics drop it |
-| Mastery | What you have mastered, what is left, and the quickest way to a target Mastery Rank |
-| Companions | Your Sentinels, MOAs, Hounds, Kubrows, Kavats and the rest, with their looks and traits |
-| Market | Platinum prices for Prime parts and mods from [warframe.market](https://warframe.market), and which duplicates you can sell |
-| Trading | Manage your warframe.market listings, copy trade whispers, and have listings updated when a trade goes through in game |
-| Relics | Drop tables with prices and ownership, plus a planner that tells you which relics are worth opening or refining |
-| Relic overlays (in game) | On the relic selection screen, the best relics to bring; on the reward screen, the platinum and ducat value of each reward |
-| Rivens | Rates a riven's stats against the community riven spreadsheet while you roll |
-| Timers | World cycles, resets, Baro, fissures and more, with desktop notifications for fissures you are waiting on |
-| Arbitrations | The upcoming schedule, alerts for nodes you like and a history of your runs |
-| Statistics | Your trades and platinum income over time |
+FrameForge tracks what you own and what you can build from it (**Inventory**, **Foundry**, **Mastery**, **Companions**). It prices your items and manages your [warframe.market](https://warframe.market) listings (**Market**, **Trading**). For **Relics** it shows which are worth opening, and in-game overlays show the best relics to bring and what each reward is worth. It also has **Timers** with fissure notifications, the **Arbitrations** schedule, a **Riven** rater and trade **Statistics**.
 
-[docs/FEATURES.md](docs/FEATURES.md) describes each of these in detail.
+[docs/FEATURES.md](docs/FEATURES.md) describes each feature.
 
 ## Install
 
