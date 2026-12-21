@@ -119,17 +119,19 @@ pub(super) fn list() -> Result<Listing, String> {
     let (globals, mut queue) = registry_queue_init::<State>(&conn)
         .map_err(|e| format!("Cannot read the Wayland globals: {e}"))?;
     let qh = queue.handle();
-    let ext: Option<ExtForeignToplevelListV1> = globals.bind(&qh, 1..=1, ()).ok();
-    let wlr: Option<ZwlrForeignToplevelManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
-    if ext.is_none() && wlr.is_none() {
-        return Err("The compositor lists no toplevels".into());
-    }
     let mut state = State::default();
+    // Outputs first: `output_enter` is only sent for outputs the client has
+    // already bound, and not every compositor resends it on a later bind.
     for g in globals.contents().clone_list() {
         if g.interface == WlOutput::interface().name {
             let output: WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, ());
             state.outputs.push((output, String::new()));
         }
+    }
+    let ext: Option<ExtForeignToplevelListV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let wlr: Option<ZwlrForeignToplevelManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
+    if ext.is_none() && wlr.is_none() {
+        return Err("The compositor lists no toplevels".into());
     }
     // Each handle's initial events arrive in one burst, so one roundtrip
     // normally ends with every `done`; the bound covers a slow compositor.
