@@ -3,6 +3,8 @@
 //! COSMIC). Each call opens its own Wayland connection: captures run at most a
 //! couple of times a second, and nothing outlives a compositor restart.
 
+mod copy;
+mod pixels;
 mod toplevels;
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -59,8 +61,11 @@ pub(super) fn interfaces_present() -> bool {
 }
 
 pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    toplevels::list()?.game_or_err()?;
-    Err("Capturing a native Wayland game on this compositor is not available yet".into())
+    let listing = toplevels::list()?;
+    let handle = listing.game_or_err()?.ext.ok_or(
+        "Copying a single window needs ext_foreign_toplevel_list_v1, which this compositor lacks",
+    )?;
+    copy::grab(&listing, &handle)
 }
 
 /// The game's rect in XWayland pixels.
