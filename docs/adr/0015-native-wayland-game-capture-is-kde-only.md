@@ -4,7 +4,7 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted.
+Accepted. Amended by 16, which adds wlroots-family compositors.
 
 ## Context
 
