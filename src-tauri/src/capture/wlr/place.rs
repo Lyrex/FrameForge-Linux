@@ -135,17 +135,22 @@ fn parse_hyprland(clients: &Value, monitors: &Value, running: bool) -> Result<Ip
         .flatten()
         .find(|m| m["id"] == game["monitor"])
         .ok_or("Hyprland lists no monitor for the game")?;
-    // A workspace its monitor is not showing is not on screen.
-    let shown = [
+    // A workspace its monitor is not showing is not on screen; with no known
+    // shown workspace there is nothing to reject on.
+    let shown: Vec<&Value> = [
         &monitor["activeWorkspace"]["id"],
         &monitor["specialWorkspace"]["id"],
-    ];
+    ]
+    .into_iter()
+    .filter(|id| id.as_i64().is_some_and(|id| id != 0))
+    .collect();
     let workspace = &game["workspace"]["id"];
-    if workspace.is_i64() && !shown.iter().any(|id| *id == workspace && **id != 0) {
+    if workspace.is_i64() && !shown.is_empty() && !shown.contains(&workspace) {
         return Err("Hyprland has the game on a workspace no monitor shows".into());
     }
     let (at, size) = pair_of(&game["at"])
         .zip(pair_of(&game["size"]))
+        .filter(|(_, size)| size[0] > 0 && size[1] > 0)
         .ok_or("Hyprland sent no rect for the game")?;
     Ok(IpcGame {
         output: str_of(monitor, "name").into(),
@@ -328,32 +333,53 @@ fn niri_reply(socket: &str, request: &str) -> Result<Value, String> {
     }
 }
 
+/// What asking the compositor's IPC came to.
+enum Ipc {
+    Placed(IpcGame),
+    /// The compositor answered and the game cannot be placed (hidden, no
+    /// position): that is the answer, and the fullscreen path would be wrong.
+    Answered(String),
+    /// No answer, or the game is not among its windows.
+    Unavailable(String),
+}
+
+fn classify(parsed: Result<IpcGame, String>) -> Ipc {
+    match parsed {
+        Ok(game) => Ipc::Placed(game),
+        Err(e) if e == NOT_IN_IPC => Ipc::Unavailable(e),
+        Err(e) => Ipc::Answered(e),
+    }
+}
+
 /// The compositor is told by its IPC environment variable, not by
 /// `XDG_CURRENT_DESKTOP`, which a compositor started from a tty never sees.
-fn ipc_game(running: bool) -> Option<Result<IpcGame, String>> {
+fn ipc_game(running: bool) -> Option<Ipc> {
+    let ask = |f: &dyn Fn() -> Result<Result<IpcGame, String>, String>| {
+        f().map_or_else(Ipc::Unavailable, classify)
+    };
     let env = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
     if let Some(socket) = env("NIRI_SOCKET") {
-        return Some((|| {
-            parse_niri(
+        return Some(ask(&|| {
+            Ok(parse_niri(
                 &niri_reply(&socket, "Windows")?,
                 &niri_reply(&socket, "Workspaces")?,
                 &niri_reply(&socket, "Outputs")?,
                 running,
-            )
-        })());
+            ))
+        }));
     }
     if let Some(socket) = env("SWAYSOCK") {
-        return Some(sway_tree(&socket).and_then(|tree| parse_sway(&tree, running)));
+        return Some(ask(&|| Ok(parse_sway(&sway_tree(&socket)?, running))));
     }
     let (signature, runtime) = (env("HYPRLAND_INSTANCE_SIGNATURE")?, env("XDG_RUNTIME_DIR")?);
     let socket = format!("{runtime}/hypr/{signature}/.socket.sock");
-    Some((|| {
-        parse_hyprland(
+    Some(ask(&|| {
+        Ok(parse_hyprland(
             &hyprland_json(&socket, "j/clients")?,
             &hyprland_json(&socket, "j/monitors")?,
             running,
-        )
-    })())
+        ))
+    }))
 }
 
 #[derive(Default)]
@@ -450,34 +476,52 @@ impl Dispatch<ZxdgOutputV1, ()> for Layout {
 }
 
 /// The game's logical rect, its output and that output's logical rect.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the output crop does not use the logical rect yet"
+    )
+)]
 pub(super) fn locate() -> Result<Placement, String> {
+    locate_counted().map(|(placed, _)| placed)
+}
+
+/// `locate` and how many outputs the compositor has.
+fn locate_counted() -> Result<(Placement, usize), String> {
     let running = Platform::find_warframe_pid().is_some();
     let ipc = ipc_game(running);
-    if let Some(Ok(game)) = &ipc {
-        let (_, output_rect) = output_layout()?
-            .into_iter()
-            .find(|(name, _)| *name == game.output)
-            .ok_or_else(|| {
-                format!(
-                    "The compositor reports no layout for output {}",
-                    game.output
-                )
-            })?;
-        return Ok(Placement {
-            output: game.output.clone(),
-            rect: game.rect,
-            output_rect,
-        });
+    match &ipc {
+        Some(Ipc::Placed(game)) => {
+            let layout = output_layout()?;
+            let (_, output_rect) = layout
+                .iter()
+                .find(|(name, _)| *name == game.output)
+                .ok_or_else(|| {
+                    format!(
+                        "The compositor reports no layout for output {}",
+                        game.output
+                    )
+                })?;
+            let placed = Placement {
+                output: game.output.clone(),
+                rect: game.rect,
+                output_rect: *output_rect,
+            };
+            return Ok((placed, layout.len()));
+        }
+        Some(Ipc::Answered(e)) => return Err(e.clone()),
+        _ => {}
     }
     let fullscreen = || {
         let layout = output_layout()?;
         let wlr = toplevels::list()?.game_or_err()?.wlr.ok_or(
             "The compositor has no zwlr_foreign_toplevel_manager_v1 and no IPC to place the game",
         )?;
-        fullscreen_placement(&wlr, &layout)
+        Ok((fullscreen_placement(&wlr, &layout)?, layout.len()))
     };
-    fullscreen().map_err(|e| match ipc {
-        Some(Err(ipc_error)) => format!("{ipc_error}; {e}"),
+    fullscreen().map_err(|e: String| match ipc {
+        Some(Ipc::Unavailable(ipc_error)) => format!("{ipc_error}; {e}"),
         _ => e,
     })
 }
@@ -516,15 +560,21 @@ fn randr_monitors() -> Result<Vec<(String, Rect)>, String> {
         .collect()
 }
 
+/// The monitor named like the output; a lone monitor of another name still
+/// pairs with a lone output, as xwayland-satellite names its own.
+fn monitor_for(output: &str, monitors: &[(String, Rect)], outputs: usize) -> Option<Rect> {
+    match monitors {
+        [(_, rect)] if outputs == 1 => Some(*rect),
+        _ => monitors.iter().find(|(n, _)| n == output).map(|(_, r)| *r),
+    }
+}
+
 /// The game's rect in XWayland pixels, the space the X11 backend reports in.
 pub(super) fn xwayland_rect() -> Result<[i32; 4], String> {
-    let placed = locate()?;
-    let monitors = randr_monitors()?;
-    let (_, monitor) = monitors
-        .iter()
-        .find(|(name, _)| *name == placed.output)
-        .ok_or_else(|| format!("The X server has no monitor named {}", placed.output))?;
-    to_xwayland(placed.rect, placed.output_rect, *monitor)
+    let (placed, outputs) = locate_counted()?;
+    let monitor = monitor_for(&placed.output, &randr_monitors()?, outputs)
+        .ok_or_else(|| format!("The X server has no monitor for output {}", placed.output))?;
+    to_xwayland(placed.rect, placed.output_rect, monitor)
         .ok_or_else(|| format!("Output {} has no size", placed.output))
 }
 
@@ -676,14 +726,88 @@ mod tests {
     }
 
     #[test]
-    fn xwayland_at_scale_1_5_follows_the_monitor_not_the_stale_root() {
-        // Nested sway at 1.5: output 853x480 logical, the RandR monitor the
-        // same, while the X root stayed at the unscaled 1280x720.
+    fn xwayland_scales_by_the_monitor_to_output_ratio() {
+        // An X monitor of 1920x1080 over a 1.5-scaled output of 1280x720
+        // logical, a second output right of it, and the game on the second.
+        let first = [0, 0, 1280, 720];
+        let second = [1280, 0, 1280, 720];
+        assert_eq!(
+            to_xwayland([100, 60, 640, 360], first, [0, 0, 1920, 1080]),
+            Some([150, 90, 960, 540])
+        );
+        assert_eq!(
+            to_xwayland([1380, 60, 640, 360], second, [1920, 0, 1920, 1080]),
+            Some([2070, 90, 960, 540])
+        );
+    }
+
+    #[test]
+    fn xwayland_at_a_scale_the_x_monitor_follows_is_the_logical_rect() {
+        // Nested sway at 1.5 resizes the RandR monitor to the logical output
+        // (the X root, still 1280x720, is not consulted).
         let out = [0, 0, 853, 480];
         assert_eq!(
-            to_xwayland([200, 100, 400, 300], out, [0, 0, 853, 480]),
+            to_xwayland([200, 100, 400, 300], out, out),
             Some([200, 100, 400, 300])
         );
+    }
+
+    fn monitors() -> Vec<(String, Rect)> {
+        vec![
+            ("DP-1".into(), [0, 0, 1920, 1080]),
+            ("DP-2".into(), [1920, 0, 1280, 720]),
+        ]
+    }
+
+    #[test]
+    fn a_monitor_is_found_by_the_outputs_name() {
+        assert_eq!(
+            monitor_for("DP-2", &monitors(), 2),
+            Some([1920, 0, 1280, 720])
+        );
+    }
+
+    #[test]
+    fn a_lone_output_pairs_with_a_lone_monitor_of_another_name() {
+        // xwayland-satellite names its monitor differently.
+        let one = [("XWAYLAND0".to_string(), [0, 0, 1920, 1080])];
+        assert_eq!(monitor_for("DP-1", &one, 1), Some([0, 0, 1920, 1080]));
+    }
+
+    #[test]
+    fn differing_names_among_several_monitors_do_not_pair() {
+        let one = [("XWAYLAND0".to_string(), [0, 0, 1920, 1080])];
+        assert_eq!(monitor_for("DP-1", &one, 2), None);
+        assert_eq!(monitor_for("DP-9", &monitors(), 1), None);
+    }
+
+    #[test]
+    fn a_hidden_game_the_compositor_reports_is_an_answer_not_a_fallback() {
+        let hidden = classify(Err("sway has the game on a hidden workspace".into()));
+        assert!(matches!(hidden, Ipc::Answered(_)));
+        assert!(matches!(
+            classify(Err(NOT_IN_IPC.into())),
+            Ipc::Unavailable(_)
+        ));
+        let game = IpcGame {
+            output: "DP-1".into(),
+            rect: [0, 0, 1, 1],
+        };
+        assert!(matches!(classify(Ok(game)), Ipc::Placed(_)));
+    }
+
+    #[test]
+    fn hyprland_without_a_known_shown_workspace_does_not_reject() {
+        let mut monitors = hypr_monitors();
+        monitors[1]["activeWorkspace"] = Value::Null;
+        let clients = hypr_clients(r#""at":[2760,100],"size":[400,300]"#);
+        assert!(parse_hyprland(&clients, &monitors, true).is_ok());
+    }
+
+    #[test]
+    fn hyprland_empty_size_is_rejected() {
+        let clients = hypr_clients(r#""at":[2760,100],"size":[0,300]"#);
+        assert!(parse_hyprland(&clients, &hypr_monitors(), true).is_err());
     }
 
     #[test]
