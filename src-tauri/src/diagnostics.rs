@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use tauri::State;
 use crate::app_state::AppState;
 use crate::monitor::append_to_file;
-use crate::{memory_scanner_linux, ocr};
+use crate::{capture, memory_scanner_linux};
 
 #[tauri::command]
 pub(crate) async fn dump_memory_probe(state: State<'_, AppState>) -> Result<String, String> {
@@ -322,7 +322,7 @@ pub(crate) async fn capture_diagnostics(state: State<'_, AppState>) -> Result<St
         if changes_path.exists() { let _ = std::fs::copy(&changes_path, folder.join("changes_log.txt")); }
 
         // Half resolution keeps the bundle small while UI text stays legible.
-        match ocr::capture_screen_for_diagnostics_half() {
+        match capture::capture_screen_for_diagnostics_half() {
             Ok((pixels_bgra, w, h)) => { let _ = write_bmp(&folder.join("screenshot.bmp"), &pixels_bgra, w, h); }
             Err(e) => { let _ = std::fs::write(folder.join("screenshot_error.txt"), &e); }
         }

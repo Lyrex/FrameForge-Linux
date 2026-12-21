@@ -198,7 +198,7 @@ pub fn get_system_locale() -> String {
 }
 
 pub fn get_warframe_window_rect() -> Result<[i32; 4], String> {
-    crate::ocr::warframe_window_rect()
+    crate::capture::warframe_window_rect()
 }
 
 #[cfg(test)]

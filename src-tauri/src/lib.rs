@@ -23,6 +23,7 @@ mod logging;
 mod mem_regions;
 mod memory_scanner;
 mod memory_scanner_linux;
+mod capture;
 mod ocr;
 mod overlay_linux;
 mod paths;
