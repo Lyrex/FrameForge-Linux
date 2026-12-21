@@ -72,17 +72,17 @@ pub(super) fn memfd(len: usize) -> Result<File, String> {
 }
 
 /// Dispatch until `done` holds, the connection fails or `TIMEOUT` passes.
-fn dispatch_until(
-    queue: &mut EventQueue<Copy>,
-    state: &mut Copy,
-    done: impl Fn(&Copy) -> bool,
+pub(super) fn dispatch_until<S>(
+    queue: &mut EventQueue<S>,
+    state: &mut S,
+    done: impl Fn(&S) -> bool,
 ) -> Result<(), String> {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         queue
             .dispatch_pending(state)
             .map_err(|e| format!("Wayland dispatch failed: {e}"))?;
-        if done(state) || state.stopped {
+        if done(state) {
             return Ok(());
         }
         // A full socket buffer drains while polling for the reply.
@@ -95,7 +95,7 @@ fn dispatch_until(
         };
         let left = deadline
             .checked_duration_since(Instant::now())
-            .ok_or("The compositor did not answer the window copy in time")?;
+            .ok_or("The compositor did not answer in time")?;
         let mut fds = [libc::pollfd {
             fd: std::os::fd::AsRawFd::as_raw_fd(&guard.connection_fd()),
             events: libc::POLLIN,
@@ -169,7 +169,7 @@ fn copy(
     // The window may resize between its constraints and our frame, which
     // fails with `buffer_constraints`: the compositor then sends the new ones.
     for attempt in 0..2 {
-        dispatch_until(queue, state, |s| s.constraints.done)?;
+        dispatch_until(queue, state, |s| s.constraints.done || s.stopped)?;
         if state.stopped {
             return Err(CLOSED.into());
         }
@@ -206,7 +206,7 @@ fn copy(
         frame.attach_buffer(&buffer);
         frame.damage_buffer(0, 0, width as i32, height as i32);
         frame.capture();
-        let waited = dispatch_until(queue, state, |s| s.outcome.is_some());
+        let waited = dispatch_until(queue, state, |s| s.outcome.is_some() || s.stopped);
         frame.destroy();
         buffer.destroy();
         pool.destroy();
