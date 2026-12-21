@@ -122,12 +122,15 @@ impl WindowManager for Platform {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PlatformCapabilities {
     persistent_credentials: bool,
+    /// Which capture path the running game takes; shown in Settings → Debugging.
+    capture: crate::capture::CaptureSituation,
 }
 
 #[tauri::command]
 pub(crate) async fn get_platform_capabilities() -> PlatformCapabilities {
     PlatformCapabilities {
         persistent_credentials: crate::credentials::credential_store_available().await,
+        capture: crate::capture::capture_situation(),
     }
 }
 
