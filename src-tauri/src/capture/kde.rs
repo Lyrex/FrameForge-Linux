@@ -146,6 +146,20 @@ fn to_xwayland(rect: [i32; 4], outputs: &[[i32; 4]], x_root: (u32, u32)) -> Opti
 const RGBA8888: u32 = 17;
 const RGBA8888_PREMULTIPLIED: u32 = 18;
 
+/// Checked before the pipe is read, so a frame KWin describes wrongly is
+/// refused by name instead of surfacing as a short read.
+fn check_layout(width: u32, height: u32, stride: u32, format: u32) -> Result<(), String> {
+    if format != RGBA8888 && format != RGBA8888_PREMULTIPLIED {
+        return Err(format!("KWin returned unsupported pixel format {format}"));
+    }
+    if width == 0 || height == 0 || u64::from(stride) < u64::from(width) * 4 {
+        return Err(format!(
+            "KWin described an unusable frame: {width}×{height} with stride {stride}"
+        ));
+    }
+    Ok(())
+}
+
 /// Packed BGRA with alpha 255, the shape the X11 grab returns. The stride may
 /// exceed `width × 4`; the padding is dropped.
 fn frame_to_bgra(
@@ -155,11 +169,9 @@ fn frame_to_bgra(
     stride: u32,
     format: u32,
 ) -> Result<Vec<u8>, String> {
-    if format != RGBA8888 && format != RGBA8888_PREMULTIPLIED {
-        return Err(format!("KWin returned unsupported pixel format {format}"));
-    }
+    check_layout(width, height, stride, format)?;
     let (row, stride) = (width as usize * 4, stride as usize);
-    if stride < row || raw.len() < stride * height as usize {
+    if raw.len() < stride * height as usize {
         return Err(format!(
             "KWin frame of {} bytes does not fit {width}×{height} with stride {stride}",
             raw.len()
@@ -217,6 +229,7 @@ fn grab_window(uuid: &str) -> Result<(Vec<u8>, u32, u32), String> {
         field("stride")?,
         field("format")?,
     );
+    check_layout(width, height, stride, format)?;
     let mut raw = vec![0u8; stride as usize * height as usize];
     reader
         .read_exact(&mut raw)
@@ -505,10 +518,25 @@ mod tests {
     fn frame_drops_stride_padding() {
         // Two rows of one pixel, each followed by four bytes of padding.
         let rgba = [1, 2, 3, 4, 9, 9, 9, 9, 5, 6, 7, 8, 9, 9, 9, 9];
-        assert_eq!(
-            frame_to_bgra(&rgba, 1, 2, 8, RGBA8888).unwrap(),
-            [3, 2, 1, 255, 7, 6, 5, 255]
-        );
+        for format in [RGBA8888, RGBA8888_PREMULTIPLIED] {
+            assert_eq!(
+                frame_to_bgra(&rgba, 1, 2, 8, format).unwrap(),
+                [3, 2, 1, 255, 7, 6, 5, 255]
+            );
+        }
+    }
+
+    #[test]
+    fn frame_refuses_an_empty_size() {
+        for (w, h, stride) in [(0, 1, 0), (0, 1, 8), (1, 0, 4)] {
+            assert!(frame_to_bgra(&[0; 8], w, h, stride, RGBA8888).is_err());
+        }
+    }
+
+    #[test]
+    fn layout_names_the_format_before_any_pixels_exist() {
+        let err = check_layout(1, 1, 4, 6).unwrap_err();
+        assert!(err.contains("format 6"), "{err}");
     }
 
     #[test]
