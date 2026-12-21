@@ -97,13 +97,6 @@ pub(super) struct WlrGame {
     pub outputs: Vec<String>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the grab does not use the ext handle yet"
-    )
-)]
 pub(super) struct Game {
     /// Absent when the compositor has no `ext_foreign_toplevel_list_v1`.
     pub ext: Option<ExtForeignToplevelHandleV1>,
