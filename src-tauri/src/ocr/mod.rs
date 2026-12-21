@@ -1,16 +1,51 @@
 //! Screen capture + OCR for Warframe relic reward detection.
 //!
-//! This module separates the capture/OCR code (`linux.rs`) from
+//! This module separates the Tesseract engine (`tesseract.rs`) from
 //! platform-agnostic domain logic (preprocessing, BMP encoding, word matching,
 //! catalog matching, and reward item extraction).
 
-mod linux;
+mod tesseract;
 
-// ─── Re-exports from platform modules ────────────────────────────────────────
-
-pub use linux::*;
+pub use tesseract::*;
 
 // ─── Domain logic (platform-agnostic) ────────────────────────────────────────
+
+/// Compute average pixel brightness from a BGRA buffer (sampled every 64 pixels).
+pub fn avg_brightness(pixels: &[u8]) -> u32 {
+    let sum: u32 = pixels.as_chunks::<4>().0.iter().step_by(64)
+        .map(|p| (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3)
+        .sum();
+    sum / (pixels.len() / 4 / 64).max(1) as u32
+}
+
+/// Crop a BGRA rectangle out of a full frame. All coordinates are 0.0–1.0
+/// fractions.
+///
+/// Returns `None` when the rectangle is under four pixels on a side.
+fn crop_bgra(
+    pixels: &[u8], full_w: u32, full_h: u32,
+    x_start: f32, x_end: f32, y_start: f32, y_end: f32,
+) -> Option<(Vec<u8>, u32, u32)> {
+    let col_s = (full_w as f32 * x_start.clamp(0.0, 1.0)) as usize;
+    let col_e = ((full_w as f32 * x_end.clamp(0.0, 1.0)) as usize).min(full_w as usize);
+    let row_s = (full_h as f32 * y_start.clamp(0.0, 1.0)) as usize;
+    let row_e = ((full_h as f32 * y_end.clamp(0.0, 1.0)) as usize).min(full_h as usize);
+    let rect_w = (col_e - col_s) as u32;
+    let rect_h = (row_e - row_s) as u32;
+    if rect_w < 4 || rect_h < 4 {
+        return None;
+    }
+    let src_stride = full_w as usize * 4;
+    let dst_stride = rect_w as usize * 4;
+    let mut cropped = vec![0u8; dst_stride * rect_h as usize];
+    for row in 0..rect_h as usize {
+        let src = (row_s + row) * src_stride + col_s * 4;
+        let dst = row * dst_stride;
+        cropped[dst..dst + dst_stride].copy_from_slice(&pixels[src..src + dst_stride]);
+    }
+    Some((cropped, rect_w, rect_h))
+}
+
 
 /// Grayscale + contrast stretch on BGRA pixels.
 /// Converting to grayscale is the key step: element icons (❄ Cold, 🔥 Heat, ☠ Toxin)

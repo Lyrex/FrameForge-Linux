@@ -1206,7 +1206,7 @@ pub(crate) async fn capture_reward_items(
     let debug_root = state.debug_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (pixels, width, capture_height, game_height, capture_info) =
-            crate::ocr::capture_warframe_reward_area()?;
+            crate::capture::capture_warframe_reward_area()?;
         // Keep the source frame for diagnostics without another GPU readback.
         if let Ok(mut cached) = frame.lock() {
             *cached = Some((pixels.clone(), width, capture_height));
@@ -1248,7 +1248,7 @@ pub(crate) fn schedule_trigger_moment_capture(
     let folder = diag_dir.lock().ok().and_then(|guard| guard.clone());
     if let Some(folder) = folder {
         tauri::async_runtime::spawn_blocking(move || {
-            if let Some((pixels, width, height)) = crate::ocr::capture_warframe_pixels().ok() {
+            if let Some((pixels, width, height)) = crate::capture::capture_warframe_pixels().ok() {
                 let _ = write_bmp(&folder.join("trigger_moment.bmp"), &pixels, width, height);
             }
         });

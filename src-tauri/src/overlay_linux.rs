@@ -29,7 +29,7 @@ use tauri::WebviewWindow;
 use tracing::{error, warn};
 use xcb::{x, Xid, XidNew};
 
-use crate::ocr::x11_connect;
+use crate::capture::x11::x11_connect;
 
 // ==============================================================================
 // The window type
