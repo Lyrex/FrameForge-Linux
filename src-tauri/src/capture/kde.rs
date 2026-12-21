@@ -20,9 +20,8 @@ use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
 };
 
+use super::WINDOW_NOT_FOUND;
 use crate::platform::{Platform, ProcessAccess};
-
-const NOT_FOUND: &str = "Warframe window not found";
 
 #[derive(Clone, Debug, Default)]
 struct Window {
@@ -93,11 +92,11 @@ pub(super) fn interfaces_present() -> bool {
 }
 
 pub(super) fn game_window() -> Result<GameWindow, String> {
-    let pid = Platform::find_warframe_pid().ok_or(NOT_FOUND)?;
+    let pid = Platform::find_warframe_pid().ok_or(WINDOW_NOT_FOUND)?;
     let shared = tracker()?;
     let shared = lock(&shared);
-    let uuid = pick(&shared.windows, pid).ok_or(NOT_FOUND)?;
-    let rect = shared.windows[uuid].rect.ok_or(NOT_FOUND)?;
+    let uuid = pick(&shared.windows, pid).ok_or(WINDOW_NOT_FOUND)?;
+    let rect = shared.windows[uuid].rect.ok_or(WINDOW_NOT_FOUND)?;
     Ok(GameWindow {
         uuid: uuid.to_owned(),
         rect,

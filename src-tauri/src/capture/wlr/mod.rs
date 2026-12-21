@@ -4,20 +4,22 @@
 //! couple of times a second, and nothing outlives a compositor restart.
 
 mod copy;
+mod ipc;
 mod pixels;
 mod place;
 mod screencopy;
 mod toplevels;
+mod wayland;
 
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
-use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::Proxy;
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1;
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
-/// Copying the game window needs all three ext globals.
+/// x, y, width, height.
+type Rect = [i32; 4];
+
 fn offers_window_copy<'a>(interfaces: impl Iterator<Item = &'a str> + Clone) -> bool {
     [
         ExtForeignToplevelListV1::interface().name,
@@ -37,29 +39,11 @@ fn can_capture<'a>(interfaces: impl Iterator<Item = &'a str> + Clone) -> bool {
             .any(|i| i == ZwlrScreencopyManagerV1::interface().name)
 }
 
-struct Registry;
-
-impl Dispatch<WlRegistry, GlobalListContents> for Registry {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-/// The interface names the compositor offers.
 fn offered_interfaces() -> Result<Vec<String>, String> {
-    let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
-    let (globals, _) = registry_queue_init::<Registry>(&conn).map_err(|e| e.to_string())?;
-    let list = globals.contents().clone_list();
-    Ok(list.into_iter().map(|g| g.interface).collect())
+    let (_, globals) = wayland::connect()?;
+    Ok(globals.interfaces().map(String::from).collect())
 }
 
-/// Whether the compositor offers a way to capture the game.
 pub(super) fn interfaces_present() -> bool {
     match offered_interfaces() {
         Ok(list) => can_capture(list.iter().map(String::as_str)),
@@ -90,8 +74,7 @@ pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
     screencopy::grab()
 }
 
-/// The game's rect in XWayland pixels.
-pub(super) fn window_rect() -> Result<[i32; 4], String> {
+pub(super) fn window_rect() -> Result<Rect, String> {
     place::xwayland_rect()
 }
 

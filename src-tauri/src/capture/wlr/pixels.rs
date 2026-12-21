@@ -6,7 +6,6 @@ use wayland_client::WEnum;
 /// One 4-byte pixel to B, G, R, 255. The X or A byte is dropped: compositors
 /// leave it undefined for X formats, and Wine windows come through as 0.
 fn converter(format: Format) -> Option<fn([u8; 4]) -> [u8; 4]> {
-    // The 10-bit channel at `shift`, scaled down to 8 bits.
     fn ten(word: u32, shift: u32) -> u8 {
         ((word >> shift & 0x3ff) >> 2) as u8
     }
@@ -26,32 +25,44 @@ fn converter(format: Format) -> Option<fn([u8; 4]) -> [u8; 4]> {
     })
 }
 
-/// Whether [`to_bgra`] converts this format.
-pub(super) fn accepts(format: Format) -> bool {
+fn accepts(format: Format) -> bool {
     converter(format).is_some()
 }
 
-fn name(format: WEnum<Format>) -> String {
+fn format_name(format: WEnum<Format>) -> String {
     match format {
         WEnum::Value(f) => format!("{f:?}"),
         WEnum::Unknown(raw) => format!("{raw:#x}"),
     }
 }
 
+pub(super) fn first_accepted(offered: &[WEnum<Format>]) -> Result<Format, String> {
+    offered
+        .iter()
+        .find_map(|f| match *f {
+            WEnum::Value(f) if accepts(f) => Some(f),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            let names: Vec<_> = offered.iter().copied().map(format_name).collect();
+            format!(
+                "The compositor offers no usable pixel format: {}",
+                names.join(", ")
+            )
+        })
+}
+
 /// Packed BGRA with alpha 255. The stride may exceed `width × 4`; the padding
-/// is dropped. A format outside [`accepts`] is refused by name.
+/// is dropped.
 pub(super) fn to_bgra(
     raw: &[u8],
     width: u32,
     height: u32,
     stride: u32,
-    format: WEnum<Format>,
+    format: Format,
 ) -> Result<Vec<u8>, String> {
-    let convert = match format {
-        WEnum::Value(f) => converter(f),
-        WEnum::Unknown(_) => None,
-    }
-    .ok_or_else(|| format!("Unsupported pixel format {}", name(format)))?;
+    let convert =
+        converter(format).ok_or_else(|| format!("Unsupported pixel format {format:?}"))?;
     if width == 0 || height == 0 || u64::from(stride) < u64::from(width) * 4 {
         return Err(format!(
             "Unusable frame: {width}×{height} with stride {stride}"
@@ -112,7 +123,7 @@ mod tests {
             assert!(accepts(format));
             let raw: Vec<u8> = [0, 255].iter().flat_map(|&j| pixel(format, j)).collect();
             assert_eq!(
-                to_bgra(&raw, 2, 1, 8, WEnum::Value(format)).unwrap(),
+                to_bgra(&raw, 2, 1, 8, format).unwrap(),
                 [0xC0, 0x80, 0x40, 255, 0xC0, 0x80, 0x40, 255],
                 "{format:?}"
             );
@@ -130,7 +141,7 @@ mod tests {
                 raw.extend_from_slice(&[9; 8]);
             }
             assert_eq!(
-                to_bgra(&raw, 1, 2, 12, WEnum::Value(format)).unwrap(),
+                to_bgra(&raw, 1, 2, 12, format).unwrap(),
                 [0xC0, 0x80, 0x40, 255, 0xC0, 0x80, 0x40, 255],
                 "{format:?}"
             );
@@ -140,29 +151,34 @@ mod tests {
     #[test]
     fn ten_bit_extremes_map_to_the_full_8_bit_range() {
         let white: u32 = 0x3ff | 0x3ff << 10 | 0x3ff << 20;
-        let out = to_bgra(
-            &white.to_le_bytes(),
-            1,
-            1,
-            4,
-            WEnum::Value(Format::Xrgb2101010),
-        )
-        .unwrap();
+        let out = to_bgra(&white.to_le_bytes(), 1, 1, 4, Format::Xrgb2101010).unwrap();
         assert_eq!(out, [255; 4]);
     }
 
     #[test]
     fn an_unknown_format_is_refused_by_name() {
         assert!(!accepts(Format::Rgb565));
-        let err = to_bgra(&[0; 4], 1, 1, 4, WEnum::Value(Format::Rgb565)).unwrap_err();
+        let err = to_bgra(&[0; 4], 1, 1, 4, Format::Rgb565).unwrap_err();
         assert!(err.contains("Rgb565"), "{err}");
-        let err = to_bgra(&[0; 4], 1, 1, 4, WEnum::Unknown(0xdead)).unwrap_err();
-        assert!(err.contains("0xdead"), "{err}");
+    }
+
+    #[test]
+    fn the_first_convertible_format_is_used() {
+        use Format::{Abgr8888, Rgb565, Xrgb8888};
+        let offered = [
+            WEnum::Unknown(0x1234),
+            WEnum::Value(Rgb565),
+            WEnum::Value(Xrgb8888),
+            WEnum::Value(Abgr8888),
+        ];
+        assert_eq!(first_accepted(&offered), Ok(Xrgb8888));
+        let err = first_accepted(&offered[..2]).unwrap_err();
+        assert!(err.contains("0x1234, Rgb565"), "{err}");
     }
 
     #[test]
     fn an_unusable_layout_is_refused() {
-        let f = WEnum::Value(Format::Xrgb8888);
+        let f = Format::Xrgb8888;
         assert!(to_bgra(&[0; 8], 0, 1, 0, f).is_err());
         assert!(to_bgra(&[0; 8], 1, 0, 4, f).is_err());
         assert!(to_bgra(&[0; 8], 2, 1, 4, f).is_err(), "stride under a row");

@@ -4,11 +4,12 @@
 // The `xcap` crate is not used here: its Linux build pulls in the whole
 // Wayland/PipeWire stack, which does not compile against a recent PipeWire.
 
+use super::WINDOW_NOT_FOUND;
+
 /// The game's X11 window title. Warframe uses this exact string under Proton,
 /// with no version suffix, which is why an equality test is safe here.
 const WARFRAME_WINDOW_TITLE: &str = "Warframe";
 
-const WINDOW_NOT_FOUND: &str = "Warframe window not found";
 const NO_SERVER: &str = "Cannot connect to the X server";
 
 /// Whether an error means there is no X11 game window to capture, as opposed to

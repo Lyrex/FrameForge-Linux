@@ -24,6 +24,8 @@ pub enum CaptureSituation {
     UnsupportedWayland,
 }
 
+const WINDOW_NOT_FOUND: &str = "Warframe window not found";
+
 const UNSUPPORTED_WAYLAND_MESSAGE: &str = "Warframe is running as a native Wayland client. \
 FrameForge can capture that only on KDE Plasma 6.8 or newer and on \
 wlroots-family compositors (sway, Hyprland, niri, river, labwc, COSMIC). Remove the \
