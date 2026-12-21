@@ -126,22 +126,23 @@ pub(super) fn window_rect() -> Result<[i32; 4], String> {
     to_xwayland(rect, &outputs, x_root).ok_or_else(|| "No Wayland outputs known".into())
 }
 
-/// Logical to XWayland pixels. KWin scales X clients by one global factor (the
-/// largest output scale, or 1 when the user switches Xwayland scaling off), so
-/// the X root against the logical bounding box gives it without reading any
+/// Logical to XWayland pixels. KWin scales X clients by one global factor from
+/// the origin (the largest output scale, or 1 when the user switches Xwayland
+/// scaling off), and Xwayland's root runs from 0 to the furthest output end, so
+/// the root against that end gives the factor without reading any
 /// configuration or pairing outputs by name.
-/// A size can come out one pixel off: KWin rounded the X size into the logical
-/// one, and that rounding cannot be undone.
+///
+/// Halves round down. KWin rounded the X size to the nearest logical pixel,
+/// halves up, so 52 X px became 41.6 → 42 logical, and 42 × 1.25 = 52.5 has to
+/// come back as 52. Other sizes can still be a pixel off.
 fn to_xwayland(rect: [i32; 4], outputs: &[[i32; 4]], x_root: (u32, u32)) -> Option<[i32; 4]> {
-    let span = |lo: fn(&[i32; 4]) -> i32, len: fn(&[i32; 4]) -> i32| {
-        let start = outputs.iter().map(lo).min()?;
-        let end = outputs.iter().map(|o| lo(o) + len(o)).max()?;
-        (end > start).then_some(end - start)
+    let end = |axis: usize| {
+        let end = outputs.iter().map(|o| o[axis] + o[axis + 2]).max()?;
+        (end > 0).then_some(f64::from(end))
     };
-    let rx = x_root.0 as f64 / span(|o| o[0], |o| o[2])? as f64;
-    let ry = x_root.1 as f64 / span(|o| o[1], |o| o[3])? as f64;
+    let (rx, ry) = (f64::from(x_root.0) / end(0)?, f64::from(x_root.1) / end(1)?);
     let [x, y, w, h] = rect.map(f64::from);
-    Some([x * rx, y * ry, w * rx, h * ry].map(|v| v.round() as i32))
+    Some([x * rx, y * ry, w * rx, h * ry].map(|v| (v - 0.5).ceil() as i32))
 }
 
 struct State {
@@ -192,6 +193,15 @@ fn start() -> Result<Arc<Mutex<Shared>>, String> {
     std::thread::Builder::new()
         .name("kde-windows".into())
         .spawn(move || {
+            // Clears `alive` on every exit, a panicking handler included, so
+            // the next reader starts a new tracker instead of reading frozen state.
+            struct Exit(Arc<Mutex<Shared>>);
+            impl Drop for Exit {
+                fn drop(&mut self) {
+                    lock(&self.0).alive = false;
+                }
+            }
+            let _exit = Exit(state.shared.clone());
             let _management = management;
             let error = loop {
                 if let Err(e) = queue.blocking_dispatch(&mut state) {
@@ -199,7 +209,6 @@ fn start() -> Result<Arc<Mutex<Shared>>, String> {
                 }
             };
             tracing::warn!("KDE window tracking stopped: {error}");
-            lock(&state.shared).alive = false;
         })
         .map_err(|e| format!("Cannot start the KDE window thread: {e}"))?;
     Ok(shared)
@@ -314,6 +323,25 @@ mod tests {
         assert_eq!(
             to_xwayland([3072, 0, 3072, 1728], &TWO_4K_AT_125, (7680, 2160)),
             Some([3840, 0, 3840, 2160])
+        );
+    }
+
+    #[test]
+    fn partial_window_on_second_monitor_matches_x11() {
+        // Measured: X11 reports this window at +5000+435 296x52.
+        assert_eq!(
+            to_xwayland([4000, 348, 237, 42], &TWO_4K_AT_125, (7680, 2160)),
+            Some([5000, 435, 296, 52])
+        );
+    }
+
+    #[test]
+    fn layout_not_starting_at_the_origin() {
+        // Xwayland sizes its root from 0 to the furthest output end.
+        let outputs = [[1920, 0, 3072, 1728]];
+        assert_eq!(
+            to_xwayland([1920, 0, 3072, 1728], &outputs, (6240, 2160)),
+            Some([2400, 0, 3840, 2160])
         );
     }
 
