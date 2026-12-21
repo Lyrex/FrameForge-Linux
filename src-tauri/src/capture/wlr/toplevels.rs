@@ -49,7 +49,7 @@ fn tier(c: &Candidate) -> Option<u8> {
 
 /// The best tier wins; within it the activated, then the fullscreen window,
 /// then the first listed.
-fn pick(candidates: &[Candidate], game_running: bool) -> Option<usize> {
+pub(super) fn pick(candidates: &[Candidate], game_running: bool) -> Option<usize> {
     if !game_running {
         return None;
     }
@@ -80,7 +80,7 @@ pub(super) struct State {
 /// valid for the copy that follows.
 #[expect(
     dead_code,
-    reason = "the grab and the placement do not use the connection yet"
+    reason = "the grab does not use the connection yet"
 )]
 pub(super) struct Listing {
     pub conn: Connection,
@@ -101,7 +101,7 @@ pub(super) struct WlrGame {
     not(test),
     expect(
         dead_code,
-        reason = "the grab and the placement do not use the match yet"
+        reason = "the grab does not use the ext handle yet"
     )
 )]
 pub(super) struct Game {
