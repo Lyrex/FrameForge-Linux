@@ -1,25 +1,8 @@
 //! X11 capture backend. Warframe runs under Proton as an X11 client (an
 //! XWayland client on a Wayland session), so the window is grabbed over `xcb`.
 
-// X11 capture
-// ==============================================================================
-//
-// Warframe runs under Proton, and on a Wayland session it is an XWayland client:
-// an ordinary X11 window titled exactly "Warframe". Capture therefore goes
-// through plain X11 (`xcb` GetImage on the window drawable) whether the session
-// is X11 or Wayland — no desktop portal, no permission prompt, no monitor-wide
-// grab, and no dependency on the compositor's screencast support.
-//
-// Deliberately not using a cross-platform capture crate (`xcap`) for this: its
-// Linux build pulls the whole Wayland/PipeWire stack in for a code path this app
-// never takes, and that stack does not currently compile against a recent
-// PipeWire. The three X11 requests below are all that is actually needed.
-//
-// Capture is one primitive — `grab_bgra`, the window grab, in the
-// BGRA byte order the shared pipeline (`to_bmp`, `preprocess_for_ocr`,
-// `find_rarity_bars`, `classify_card_icon`) assumes. Everything above it —
-// cropping, preprocessing, rarity bars, icon classification, catalog
-// matching — feeds `run_ocr` (Tesseract) for the raw text.
+// The `xcap` crate is not used here: its Linux build pulls in the whole
+// Wayland/PipeWire stack, which does not compile against a recent PipeWire.
 
 /// The game's X11 window title. Warframe uses this exact string under Proton,
 /// with no version suffix, which is why an equality test is safe here.

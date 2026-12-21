@@ -186,7 +186,6 @@ fn frame_to_bgra(
     Ok(out)
 }
 
-/// Grab the game window through KWin's ScreenShot2.
 pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
     grab_window(&game_window()?.uuid)
 }
