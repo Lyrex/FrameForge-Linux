@@ -63,10 +63,12 @@ raw-window-handle = "0.6"
 # libwebkit2gtk-4.1 links libsecret-1.
 secret-service = { version = "5.1.0", default-features = false, features = ["rt-async-io-crypto-rust"] }
 tesseract = "0.15.2"
-# Pure-Rust Wayland backend: no libwayland linked. "unstable" carries xdg_output.
+# Pure-Rust Wayland backend: no libwayland linked. "unstable" carries
+# xdg_output, "staging" the ext foreign-toplevel and image-capture protocols.
 wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 xcb = "1.7"
 zbus = "5.19"
 

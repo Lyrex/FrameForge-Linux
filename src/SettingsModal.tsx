@@ -38,7 +38,8 @@ const DEBUG_TABLE_CLASS = "grid grid-cols-[1fr_auto_auto_auto] items-center gap-
 const CAPTURE_LABELS = {
   x11: "X11 (the game runs through XWayland or X11, or is not running)",
   kdeWayland: "KDE Wayland (native Wayland game)",
-  unsupportedWayland: "Native Wayland game on a desktop FrameForge cannot capture. Needs KDE Plasma 6.8 or newer, or remove the Proton Wayland launch option.",
+  wlroots: "wlroots Wayland (native Wayland game on sway, Hyprland, niri, river, labwc or COSMIC)",
+  unsupportedWayland: "Native Wayland game on a desktop FrameForge cannot capture. Needs KDE Plasma 6.8 or newer or a wlroots-family compositor (sway, Hyprland, niri, river, labwc, COSMIC), or remove the Proton Wayland launch option.",
 };
 const TOGGLE_BUTTON_CLASS = "min-w-16";
 const toggleButtonClass = (active: boolean) => TOGGLE_BUTTON_CLASS + (active ? " border-accent! bg-accent/15!" : "");

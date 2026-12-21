@@ -3,6 +3,7 @@
 //! below are written once on top of the grab.
 
 mod kde;
+mod wlr;
 pub(crate) mod x11;
 
 use crate::ocr::avg_brightness;
@@ -15,12 +16,17 @@ use std::sync::Mutex;
 pub enum CaptureSituation {
     X11,
     KdeWayland,
-    /// A native Wayland game on a desktop without the KDE capture interfaces.
+    /// A native Wayland game on a compositor offering the wlroots-family
+    /// capture protocols.
+    Wlroots,
+    /// A native Wayland game on a desktop offering neither KDE's capture
+    /// interfaces nor the wlroots-family ones, such as GNOME.
     UnsupportedWayland,
 }
 
 const UNSUPPORTED_WAYLAND_MESSAGE: &str = "Warframe is running as a native Wayland client. \
-FrameForge can capture that only on KDE Plasma 6.8 or newer. Remove the \
+FrameForge can capture that only on KDE Plasma 6.8 or newer and on \
+wlroots-family compositors (sway, Hyprland, niri, river, labwc, COSMIC). Remove the \
 PROTON_ENABLE_WAYLAND=1 / PROTON_USE_WAYLAND=1 launch option so the game runs through XWayland.";
 
 /// Which Wine graphics driver the game process has mapped: `Some(true)` for
@@ -39,17 +45,20 @@ fn wayland_driver_from_maps(maps: Option<&str>) -> Option<bool> {
 }
 
 /// An X11 "Warframe" window wins over the maps signal, which is only read when
-/// there is none. The KDE probe starts a Wayland client thread, so it runs only
+/// there is none. The compositor probes connect to Wayland, so they run only
 /// for a game on the Wayland driver.
 fn situation(
     x11_window: bool,
     wayland_driver: impl FnOnce() -> bool,
     kde: impl FnOnce() -> bool,
+    wlroots: impl FnOnce() -> bool,
 ) -> CaptureSituation {
     if x11_window || !wayland_driver() {
         CaptureSituation::X11
     } else if kde() {
         CaptureSituation::KdeWayland
+    } else if wlroots() {
+        CaptureSituation::Wlroots
     } else {
         CaptureSituation::UnsupportedWayland
     }
@@ -87,7 +96,12 @@ fn game_is_native_wayland() -> bool {
 }
 
 pub fn capture_situation() -> CaptureSituation {
-    situation(x11::window_exists(), game_is_native_wayland, kde::interfaces_present)
+    situation(
+        x11::window_exists(),
+        game_is_native_wayland,
+        kde::interfaces_present,
+        wlr::interfaces_present,
+    )
 }
 
 /// Run an X11 operation, and consult the process only when it found no window,
@@ -95,12 +109,19 @@ pub fn capture_situation() -> CaptureSituation {
 fn with_backend<T>(
     x11_op: fn() -> Result<T, String>,
     kde_op: fn() -> Result<T, String>,
+    wlr_op: fn() -> Result<T, String>,
 ) -> (CaptureSituation, Result<T, String>) {
     match x11_op() {
         Err(e) if x11::no_window(&e) => {
-            match situation(false, game_is_native_wayland, kde::interfaces_present) {
+            match situation(
+                false,
+                game_is_native_wayland,
+                kde::interfaces_present,
+                wlr::interfaces_present,
+            ) {
                 CaptureSituation::X11 => (CaptureSituation::X11, Err(e)),
                 CaptureSituation::KdeWayland => (CaptureSituation::KdeWayland, kde_op()),
+                CaptureSituation::Wlroots => (CaptureSituation::Wlroots, wlr_op()),
                 CaptureSituation::UnsupportedWayland => (
                     CaptureSituation::UnsupportedWayland,
                     Err(UNSUPPORTED_WAYLAND_MESSAGE.into()),
@@ -112,12 +133,12 @@ fn with_backend<T>(
 }
 
 fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    with_backend(x11::grab_bgra, kde::grab_bgra).1
+    with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra).1
 }
 
 /// The game's window geometry in XWayland pixels, as `[x, y, w, h]`.
 pub fn warframe_window_rect() -> Result<[i32; 4], String> {
-    with_backend(x11::window_rect, kde::window_rect).1
+    with_backend(x11::window_rect, kde::window_rect, wlr::window_rect).1
 }
 
 pub fn capture_warframe_pixels() -> Result<(Vec<u8>, u32, u32), String> {
@@ -151,13 +172,14 @@ pub fn capture_screen_for_diagnostics_half() -> Result<(Vec<u8>, u32, u32), Stri
 /// squad list and chat box from the OCR input.
 #[tracing::instrument(level = "info", skip_all)]
 pub fn capture_warframe_reward_area() -> Result<(Vec<u8>, u32, u32, u32, String), String> {
-    let (situation, grab) = with_backend(x11::grab_bgra, kde::grab_bgra);
+    let (situation, grab) = with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra);
     let (mut pixels, width, full_h) = grab?;
     let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
     pixels.truncate((width * cap_h * 4) as usize);
     let avg = avg_brightness(&pixels);
     let backend = match situation {
         CaptureSituation::X11 => "xcb/X11",
+        CaptureSituation::Wlroots => "wlroots Wayland",
         _ => "KDE Wayland",
     };
     let info =
@@ -198,14 +220,33 @@ mod tests {
 
     #[test]
     fn x11_window_beats_maps_without_reading_them() {
-        let s = situation(true, || panic!("maps read"), || true);
+        let s = situation(true, || panic!("maps read"), || true, || true);
         assert_eq!(s, CaptureSituation::X11);
     }
 
     #[test]
-    fn wayland_game_without_kde_is_unsupported() {
-        assert_eq!(situation(false, || true, || false), CaptureSituation::UnsupportedWayland);
-        assert_eq!(situation(false, || true, || true), CaptureSituation::KdeWayland);
+    fn wayland_game_without_a_capturing_compositor_is_unsupported() {
+        assert_eq!(
+            situation(false, || true, || false, || false),
+            CaptureSituation::UnsupportedWayland
+        );
+    }
+
+    #[test]
+    fn kde_wins_over_wlroots_without_probing_it() {
+        let s = situation(false, || true, || true, || panic!("wlroots probed"));
+        assert_eq!(s, CaptureSituation::KdeWayland);
+    }
+
+    #[test]
+    fn wayland_game_on_a_wlroots_compositor_is_wlroots() {
+        assert_eq!(situation(false, || true, || false, || true), CaptureSituation::Wlroots);
+    }
+
+    #[test]
+    fn x11_game_probes_no_compositor() {
+        let s = situation(false, || false, || panic!("kde probed"), || panic!("wlroots probed"));
+        assert_eq!(s, CaptureSituation::X11);
     }
 
     #[test]
