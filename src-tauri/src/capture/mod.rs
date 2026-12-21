@@ -2,6 +2,7 @@
 //! operations, `grab_bgra` and `window_rect`; the crops and diagnostics frames
 //! below are written once on top of the grab.
 
+mod kde;
 pub(crate) mod x11;
 
 use crate::ocr::avg_brightness;
@@ -38,15 +39,16 @@ fn wayland_driver_from_maps(maps: Option<&str>) -> Option<bool> {
 }
 
 /// An X11 "Warframe" window wins over the maps signal, which is only read when
-/// there is none.
+/// there is none. The KDE probe starts a Wayland client thread, so it runs only
+/// for a game on the Wayland driver.
 fn situation(
     x11_window: bool,
     wayland_driver: impl FnOnce() -> bool,
-    kde: bool,
+    kde: impl FnOnce() -> bool,
 ) -> CaptureSituation {
     if x11_window || !wayland_driver() {
         CaptureSituation::X11
-    } else if kde {
+    } else if kde() {
         CaptureSituation::KdeWayland
     } else {
         CaptureSituation::UnsupportedWayland
@@ -84,14 +86,9 @@ fn game_is_native_wayland() -> bool {
     })
 }
 
-/// Stub until the KDE interfaces are probed.
-fn kde_interfaces_present() -> bool {
-    false
-}
-
 /// Probe for the platform capabilities.
 pub fn capture_situation() -> CaptureSituation {
-    situation(x11::window_exists(), game_is_native_wayland, kde_interfaces_present())
+    situation(x11::window_exists(), game_is_native_wayland, kde::interfaces_present)
 }
 
 const KDE_NOT_IMPLEMENTED: &str = "KDE Wayland capture is not available yet";
@@ -99,14 +96,15 @@ const KDE_NOT_IMPLEMENTED: &str = "KDE Wayland capture is not available yet";
 /// Run an X11 operation, and consult the process only when it found no window,
 /// so the X11 path costs one connection and one lookup. Returns the backend that
 /// answered alongside the result.
-fn with_backend<T>(x11_op: fn() -> Result<T, String>) -> (CaptureSituation, Result<T, String>) {
+fn with_backend<T>(
+    x11_op: fn() -> Result<T, String>,
+    kde_op: fn() -> Result<T, String>,
+) -> (CaptureSituation, Result<T, String>) {
     match x11_op() {
         Err(e) if x11::no_window(&e) => {
-            match situation(false, game_is_native_wayland, kde_interfaces_present()) {
+            match situation(false, game_is_native_wayland, kde::interfaces_present) {
                 CaptureSituation::X11 => (CaptureSituation::X11, Err(e)),
-                CaptureSituation::KdeWayland => {
-                    (CaptureSituation::KdeWayland, Err(KDE_NOT_IMPLEMENTED.into()))
-                }
+                CaptureSituation::KdeWayland => (CaptureSituation::KdeWayland, kde_op()),
                 CaptureSituation::UnsupportedWayland => (
                     CaptureSituation::UnsupportedWayland,
                     Err(UNSUPPORTED_WAYLAND_MESSAGE.into()),
@@ -119,12 +117,12 @@ fn with_backend<T>(x11_op: fn() -> Result<T, String>) -> (CaptureSituation, Resu
 
 /// Grab the whole game window as BGRA.
 fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    with_backend(x11::grab_bgra).1
+    with_backend(x11::grab_bgra, || Err(KDE_NOT_IMPLEMENTED.into())).1
 }
 
 /// The game's window geometry in XWayland pixels, as `[x, y, w, h]`.
 pub fn warframe_window_rect() -> Result<[i32; 4], String> {
-    with_backend(x11::window_rect).1
+    with_backend(x11::window_rect, kde::window_rect).1
 }
 
 pub fn capture_warframe_pixels() -> Result<(Vec<u8>, u32, u32), String> {
@@ -158,7 +156,7 @@ pub fn capture_screen_for_diagnostics_half() -> Result<(Vec<u8>, u32, u32), Stri
 /// squad list and chat box from the OCR input.
 #[tracing::instrument(level = "info", skip_all)]
 pub fn capture_warframe_reward_area() -> Result<(Vec<u8>, u32, u32, u32, String), String> {
-    let (situation, grab) = with_backend(x11::grab_bgra);
+    let (situation, grab) = with_backend(x11::grab_bgra, || Err(KDE_NOT_IMPLEMENTED.into()));
     let (mut pixels, width, full_h) = grab?;
     let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
     pixels.truncate((width * cap_h * 4) as usize);
@@ -205,14 +203,14 @@ mod tests {
 
     #[test]
     fn x11_window_beats_maps_without_reading_them() {
-        let s = situation(true, || panic!("maps read"), true);
+        let s = situation(true, || panic!("maps read"), || true);
         assert_eq!(s, CaptureSituation::X11);
     }
 
     #[test]
     fn wayland_game_without_kde_is_unsupported() {
-        assert_eq!(situation(false, || true, false), CaptureSituation::UnsupportedWayland);
-        assert_eq!(situation(false, || true, true), CaptureSituation::KdeWayland);
+        assert_eq!(situation(false, || true, || false), CaptureSituation::UnsupportedWayland);
+        assert_eq!(situation(false, || true, || true), CaptureSituation::KdeWayland);
     }
 
     #[test]
