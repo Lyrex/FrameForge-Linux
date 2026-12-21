@@ -338,7 +338,9 @@ pub(crate) async fn capture_diagnostics(state: State<'_, AppState>) -> Result<St
 /// the captured frame can never describe different areas — both exclude the
 /// window title bar and borders.
 #[tracing::instrument(level = "debug", skip_all)]
-#[tauri::command]
+// async: finding the window can wait seconds on a stalled compositor, and a
+// sync command would freeze every window meanwhile.
+#[tauri::command(async)]
 pub(crate) fn get_warframe_window_rect() -> Result<[i32; 4], String> {
     <crate::platform::Platform as crate::platform::WindowManager>::get_warframe_window_rect()
 }

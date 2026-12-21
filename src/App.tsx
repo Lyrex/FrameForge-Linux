@@ -78,7 +78,8 @@ const IS_ARBITRATION_OVERLAY = _params.has("arbitrationoverlay") || _hash === "#
 const IS_ANY_OVERLAY = IS_ARBITRATION_OVERLAY || IS_OVERLAY || IS_MODULAR || IS_RIVEN_OVERLAY || IS_RELIC_PICK_OVERLAY;
 
 // The stylesheet paints html and #root with the app background, which would
-// leave an opaque block over the game wherever an overlay has no content.
+// leave an opaque block over the game wherever an overlay has no content. The
+// modular popout is an ordinary window and keeps it.
 if (IS_ANY_OVERLAY && !IS_MODULAR) {
   for (const el of [document.documentElement, document.getElementById("root")]) {
     el?.style.setProperty("background", "transparent", "important");

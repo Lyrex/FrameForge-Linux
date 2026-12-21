@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { overlayScale } from "../lib/uiScale";
-import { logRelicFe, parkRelicOverlay } from "../lib/overlayWindows";
+import { gameRectOrMonitor, logRelicFe, parkRelicOverlay } from "../lib/overlayWindows";
 import { notifyFailure } from "../lib/notices";
 import {
   ensureRivenWindow,
@@ -16,7 +16,7 @@ import {
 } from "../lib/rivenWindow";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
-import type { AddTradeArgs, AnalyzeRivenArgs, OcrRivenScreenResult, OverlayWindowBounds, RelicRewardsPayload, WarframeWindowRect } from "../types/tauri";
+import type { AddTradeArgs, AnalyzeRivenArgs, OcrRivenScreenResult, OverlayWindowBounds, RelicRewardsPayload } from "../types/tauri";
 import type { RivenAnalysis, RivenAnalysisUpdate } from "../types/rivens";
 import type { TradeCompletedEvent } from "../types/trades";
 
@@ -35,9 +35,7 @@ export function useOverlays(): UseOverlaysReturn {
       setRivenLastTriggerMs(Date.now());
       incrementRivenRollCount();
 
-      let rect: WarframeWindowRect = [0, 0, 0, 800];
-      try { rect = await invoke<WarframeWindowRect>("get_warframe_window_rect"); } catch {}
-      const [wx, wy, , wh] = rect;
+      const [wx, wy, , wh] = await gameRectOrMonitor();
       const result = await ensureRivenWindow(wx, wy, wh);
       if (run !== rivenRun) return;
       let pendingPayload: RivenAnalysisUpdate | null = null;
@@ -152,17 +150,10 @@ export function useOverlays(): UseOverlaysReturn {
         && localStorage.getItem(PREFERENCE_KEYS.OVERLAY_ENABLED) !== "false";
       if (!enabled) return;
       const run = ++overlayRun;
-      try {
-        const [wx, wy, ww, wh] = await invoke<WarframeWindowRect>("get_warframe_window_rect");
-        if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-        logRelicFe(`[APP] relic-trigger: wf(${wx},${wy} ${ww}×${wh})`);
-        await openOverlay(wx, wy, ww, wh, 0.60, 0.30, run);
-      } catch (e) {
-        if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-        logRelicFe(`[APP] relic-trigger: wf-rect failed (${e}), falling back to screen dims`);
-        const sw = window.screen.width, sh = window.screen.height;
-        await openOverlay(0, 0, sw, sh, 0.60, 0.30, run);
-      }
+      const [wx, wy, ww, wh] = await gameRectOrMonitor();
+      if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
+      logRelicFe(`[APP] relic-trigger: wf(${wx},${wy} ${ww}×${wh})`);
+      await openOverlay(wx, wy, ww, wh, 0.60, 0.30, run);
     });
 
     const unsubRelic = listen<boolean>(TAURI_EVENTS.RELIC_SCREEN, () => { closeOverlay(); });
@@ -177,17 +168,10 @@ export function useOverlays(): UseOverlaysReturn {
       const run = ++overlayRun;
       logRelicFe(`[APP] relic-rewards: ${rewards.items.length} items, overlayVisible=${overlayVisible}`);
       if (!overlayVisible) {
-        try {
-          const [wx, wy, ww, wh] = await invoke<WarframeWindowRect>("get_warframe_window_rect");
-          if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-          logRelicFe(`[APP] relic-rewards fallback: wf(${wx},${wy} ${ww}×${wh})`);
-          await openOverlay(wx, wy, ww, wh, 0.54, 0.28, run);
-        } catch (err) {
-          if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
-          logRelicFe(`[APP] relic-rewards fallback: wf-rect failed (${err}), using screen dims`);
-          const sw = window.screen.width, sh = window.screen.height;
-          await openOverlay(0, 0, sw, sh, 0.54, 0.28, run);
-        }
+        const [wx, wy, ww, wh] = await gameRectOrMonitor();
+        if (run !== overlayRun || localStorage.getItem(PREFERENCE_KEYS.OVERLAYS_ENABLED) === "false") return;
+        logRelicFe(`[APP] relic-rewards fallback: wf(${wx},${wy} ${ww}×${wh})`);
+        await openOverlay(wx, wy, ww, wh, 0.54, 0.28, run);
       }
     });
 

@@ -97,7 +97,7 @@ export async function rivenPlacement(
   };
 }
 
-export async function ensureRivenWindow(wx: number, wy: number, wh: number, hidden = false): Promise<{ win: WebviewWindow; fresh: boolean } | null> {
+export async function ensureRivenWindow(wx: number, wy: number, wh: number): Promise<{ win: WebviewWindow; fresh: boolean } | null> {
   // 1. Existing valid handle
   if (_rivenWin) return { win: _rivenWin, fresh: false };
 
@@ -109,8 +109,9 @@ export async function ensureRivenWindow(wx: number, wy: number, wh: number, hidd
     return { win: _rivenWin, fresh: false };
   }
 
-  // 3. Create fresh at the correct position. Settings previews stay hidden until
-  // their listener is ready so a cancelled preview cannot flash a scan window.
+  // 3. Create fresh at the correct position. The backend shows it once its
+  // stacking hints are written; mapped before that, a tiling compositor would
+  // tile it beside the game.
   try {
     const p = await rivenPlacement(wx, wy, wh);
     _rivenWin = new WebviewWindow("riven-overlay", {
@@ -118,7 +119,7 @@ export async function ensureRivenWindow(wx: number, wy: number, wh: number, hidd
       title: "FrameForge Riven",
       transparent: true, decorations: false,
       alwaysOnTop: true, skipTaskbar: true,
-      visible: !hidden,
+      visible: false,
       resizable: false, focus: false,
       x: p.x, y: p.y, width: p.width, height: p.height,
     });

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { parseOverlayOffsets, type OverlayOffsets } from "../types/settings";
 import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
-import { rectOrScreen } from "./overlayWindows";
+import { gameRectOrMonitor } from "./overlayWindows";
 import { scaleFactorAt } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
 
@@ -31,6 +31,7 @@ export function useOverlayWindow(
   const roRef     = useRef<ResizeObserver | null>(null);
   const rootRef   = useRef<HTMLDivElement | null>(null);
   const offsetRef = useRef<[number, number]>([0, 0]);
+  const placeRun  = useRef(0);
   const [offX, offY] = offsetKeys ?? [];
 
   // offsetHeight is the pre-zoom layout size; the drawn size is × scale.
@@ -38,8 +39,10 @@ export function useOverlayWindow(
     if (layoutHeight <= 0) return;
     const s = overlayScale();
     try {
-      const [gx, gy, gw, gh] = await rectOrScreen();
+      const run = ++placeRun.current;
+      const [gx, gy, gw, gh] = await gameRectOrMonitor();
       const f = await scaleFactorAt(gx, gy);
+      if (run !== placeRun.current) return;
       const w = Math.min(width * s, gw / f);
       const h = Math.min(layoutHeight * s, gh / f);
       const x = gx / f + (anchor === "top-right" ? gw / f - w - RIGHT_MARGIN : (gw / f - w) / 2);
