@@ -4,6 +4,7 @@
 //! couple of times a second, and nothing outlives a compositor restart.
 
 mod copy;
+mod edges;
 mod ipc;
 mod pixels;
 mod place;
@@ -75,7 +76,11 @@ pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
 }
 
 pub(super) fn window_rect() -> Result<Rect, String> {
-    place::xwayland_rect()
+    if crate::overlay_layer::active() {
+        place::gdk_rect()
+    } else {
+        place::xwayland_rect()
+    }
 }
 
 #[cfg(test)]

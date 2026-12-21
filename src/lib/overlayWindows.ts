@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { LogicalPosition, LogicalSize, availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
+import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { ensureRivenWindow, rivenPlacement } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
@@ -15,6 +15,11 @@ export const parkRelicOverlay = () => invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCRE
 let rewardPreviewRequest = 0;
 let pickPreviewRequest = 0;
 let rivenPreviewRequest = 0;
+
+/** In logical pixels. The window's own setters do nothing to the layer surfaces niri gets. */
+export function placeOverlay(label: string, x: number, y: number, w: number, h: number): Promise<void> {
+  return invoke("place_overlay", { label, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+}
 
 /** Falls back to a monitor when the game window has no rect. In physical pixels. */
 export async function gameRectOrMonitor(): Promise<WarframeWindowRect> {
@@ -76,8 +81,7 @@ async function ensurePlacedRiven(): Promise<{ win: import("@tauri-apps/api/webvi
   if (!result.fresh) {
     try {
       const p = await rivenPlacement(wx, wy, wh);
-      await result.win.setPosition(new LogicalPosition(p.x, p.y));
-      await result.win.setSize(new LogicalSize(p.width, p.height));
+      await placeOverlay(result.win.label, p.x, p.y, p.width, p.height);
     } catch {}
   }
   return result;

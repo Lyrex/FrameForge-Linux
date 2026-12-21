@@ -56,6 +56,7 @@ opt-level = 2
 [target.'cfg(target_os = "linux")'.dependencies]
 raw-window-handle = "0.6"
 gtk = "0.19"
+libloading = "0.8"
 # async-io rather than tokio: the blocking API is called from inside
 # spawn_blocking, and async-io drives its own executor instead of needing a
 # tokio reactor in scope. crypto-rust encrypts the session in Rust, so this

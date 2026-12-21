@@ -138,8 +138,13 @@ fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
     with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra).1
 }
 
-/// The game's window geometry in XWayland pixels, as `[x, y, w, h]`.
+/// The game's window geometry as `[x, y, w, h]`, in the pixels the overlays
+/// are placed in: XWayland's, or GDK's own when they are layer surfaces.
 pub fn warframe_window_rect() -> Result<[i32; 4], String> {
+    // niri knows where an XWayland game is too, and xwayland-satellite does not.
+    if crate::overlay_layer::active() {
+        return wlr::window_rect();
+    }
     with_backend(x11::window_rect, kde::window_rect, wlr::window_rect).1
 }
 

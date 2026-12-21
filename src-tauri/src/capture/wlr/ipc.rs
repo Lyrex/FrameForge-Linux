@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::edges::SameSize;
 use super::toplevels::{pick, Candidate};
 use super::Rect;
 
@@ -16,7 +17,22 @@ const IPC_TIMEOUT: Duration = Duration::from_millis(1000);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct IpcGame {
     pub output: String,
-    pub rect: Rect,
+    pub spot: Spot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Spot {
+    At(Rect),
+    Tiled(Tile),
+}
+
+/// A window niri tiled, which it gives a size and an order but no position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Tile {
+    pub size: [i32; 2],
+    pub focused: bool,
+    /// `None` when niri gives one of these windows no scrolling position.
+    pub same_size: Option<SameSize>,
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -82,7 +98,7 @@ fn parse_sway(tree: &Value, running: bool) -> Result<IpcGame, String> {
         .ok_or("sway sent no rect for the game")?;
     Ok(IpcGame {
         output: output.into(),
-        rect: [outer[0] + inner[0], outer[1] + inner[1], inner[2], inner[3]],
+        spot: Spot::At([outer[0] + inner[0], outer[1] + inner[1], inner[2], inner[3]]),
     })
 }
 
@@ -136,17 +152,41 @@ fn parse_hyprland(clients: &Value, monitors: &Value, running: bool) -> Result<Ip
         .ok_or("Hyprland sent no rect for the game")?;
     Ok(IpcGame {
         output: str_of(monitor, "name").into(),
-        rect: [at[0], at[1], size[0], size[1]],
+        spot: Spot::At([at[0], at[1], size[0], size[1]]),
     })
 }
 
 /// Fractional scales round a fullscreen window's logical size by a pixel.
 const FULL_OUTPUT_SLACK: i32 = 2;
 
+fn same_size_tiles(windows: &[Value], game: &Value, size: [i32; 2]) -> Option<SameSize> {
+    let position = |w: &Value| pair_of(&w["layout"]["pos_in_scrolling_layout"]);
+    let is_game = |w: &Value| w["id"] == game["id"];
+    let mut tiles = Vec::new();
+    for window in windows {
+        let alike = pair_of(&window["layout"]["window_size"]).is_some_and(|s| {
+            (s[0] - size[0]).abs() <= FULL_OUTPUT_SLACK && (s[1] - size[1]).abs() <= FULL_OUTPUT_SLACK
+        });
+        if is_game(window)
+            || (alike
+                && window["workspace_id"] == game["workspace_id"]
+                && window["is_floating"] != true)
+        {
+            tiles.push((position(window)?, is_game(window)));
+        }
+    }
+    tiles.sort_by_key(|(position, _)| *position);
+    let index = tiles.iter().position(|(_, game)| *game)?;
+    Some(SameSize {
+        columns: tiles.iter().map(|(p, _)| i64::from(p[0])).collect(),
+        index,
+    })
+}
+
 /// `Windows`, `Workspaces` and `Outputs` replies (each already unwrapped from
 /// its `Ok`) to the game's rect. niri reports a window's position relative to
 /// its workspace view, so the output's origin is added; a window it gives no
-/// position (fullscreen) but that covers its output takes the output's rect.
+/// position but that covers its output (fullscreen) takes the output's rect.
 fn parse_niri(
     windows: &Value,
     workspaces: &Value,
@@ -193,11 +233,18 @@ fn parse_niri(
     {
         output_rect
     } else {
-        return Err("niri does not report where it tiled the game".into());
+        return Ok(IpcGame {
+            output: output.into(),
+            spot: Spot::Tiled(Tile {
+                size,
+                focused: game["is_focused"] == true,
+                same_size: same_size_tiles(windows, game, size),
+            }),
+        });
     };
     Ok(IpcGame {
         output: output.into(),
-        rect,
+        spot: Spot::At(rect),
     })
 }
 
@@ -359,7 +406,7 @@ mod tests {
             game,
             IpcGame {
                 output: "HDMI-A-1".into(),
-                rect: [2760, 100, 400, 300]
+                spot: Spot::At([2760, 100, 400, 300])
             }
         );
     }
@@ -420,7 +467,7 @@ mod tests {
             game,
             IpcGame {
                 output: "HDMI-A-1".into(),
-                rect: [2663, 52, 1280, 720]
+                spot: Spot::At([2663, 52, 1280, 720])
             }
         );
     }
@@ -433,15 +480,35 @@ mod tests {
             game,
             IpcGame {
                 output: "HDMI-A-1".into(),
-                rect: [2560, 0, 1920, 1080]
+                spot: Spot::At([2560, 0, 1920, 1080])
             }
         );
     }
 
     #[test]
-    fn niri_tiled_window_without_a_position_is_an_error() {
-        let [w, ws, o] = niri_replies(r#"{"window_size":[1280,720]}"#);
-        assert!(parse_niri(&w, &ws, &o, true).unwrap_err().contains("tiled"));
+    fn niri_tiled_window_is_described_by_its_size_and_order() {
+        let [mut w, ws, o] = niri_replies(
+            r#"{"window_size":[1280,720],"pos_in_scrolling_layout":[2,1]}"#,
+        );
+        let neighbour = |column: i32, workspace: i32, floating: bool| {
+            serde_json::json!({"id": 10 + column, "workspace_id": workspace, "is_floating": floating,
+                "layout": {"window_size": [1280, 721], "pos_in_scrolling_layout": [column, 1]}})
+        };
+        let list = w.as_array_mut().unwrap();
+        list.extend([neighbour(3, 2, false), neighbour(1, 2, false)]);
+        list.extend([neighbour(4, 1, false), neighbour(5, 2, true)]);
+        let game = parse_niri(&w, &ws, &o, true).unwrap();
+        assert_eq!(
+            game.spot,
+            Spot::Tiled(Tile {
+                size: [1280, 720],
+                focused: false,
+                same_size: Some(SameSize {
+                    columns: vec![1, 2, 3],
+                    index: 1
+                }),
+            })
+        );
     }
 
     #[test]
@@ -461,7 +528,7 @@ mod tests {
         ));
         let game = IpcGame {
             output: "DP-1".into(),
-            rect: [0, 0, 1, 1],
+            spot: Spot::At([0, 0, 1, 1]),
         };
         assert!(matches!(classify(Ok(game)), Ipc::Placed(_)));
     }
@@ -487,7 +554,7 @@ mod tests {
             game,
             IpcGame {
                 output: "WL-1".into(),
-                rect: [200, 100, 400, 300]
+                spot: Spot::At([200, 100, 400, 300])
             }
         );
     }
@@ -499,7 +566,7 @@ mod tests {
             game,
             IpcGame {
                 output: "WL-1".into(),
-                rect: [0, 0, 853, 480]
+                spot: Spot::At([0, 0, 853, 480])
             }
         );
     }
@@ -534,7 +601,7 @@ mod tests {
             game,
             IpcGame {
                 output: "WL-1".into(),
-                rect: [200, 100, 400, 300]
+                spot: Spot::At([200, 100, 400, 300])
             }
         );
     }

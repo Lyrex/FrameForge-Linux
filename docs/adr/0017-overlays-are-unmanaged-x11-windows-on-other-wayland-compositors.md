@@ -5,6 +5,7 @@ Date: 2026-12-22
 ## Status
 
 Accepted. Amends 16, which left overlays above a fullscreen game unsolved.
+Amended by 18 for niri.
 
 ## Context
 
