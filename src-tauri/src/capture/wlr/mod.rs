@@ -51,16 +51,18 @@ impl Dispatch<WlRegistry, GlobalListContents> for Registry {
     }
 }
 
+/// The interface names the compositor offers.
+fn offered_interfaces() -> Result<Vec<String>, String> {
+    let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
+    let (globals, _) = registry_queue_init::<Registry>(&conn).map_err(|e| e.to_string())?;
+    let list = globals.contents().clone_list();
+    Ok(list.into_iter().map(|g| g.interface).collect())
+}
+
 /// Whether the compositor offers a way to capture the game.
 pub(super) fn interfaces_present() -> bool {
-    let globals = Connection::connect_to_env()
-        .map_err(|e| e.to_string())
-        .and_then(|conn| registry_queue_init::<Registry>(&conn).map_err(|e| e.to_string()));
-    match globals {
-        Ok((globals, _)) => {
-            let list = globals.contents().clone_list();
-            can_capture(list.iter().map(|g| g.interface.as_str()))
-        }
+    match offered_interfaces() {
+        Ok(list) => can_capture(list.iter().map(String::as_str)),
         Err(e) => {
             tracing::debug!("No Wayland compositor to probe: {e}");
             false
@@ -71,12 +73,18 @@ pub(super) fn interfaces_present() -> bool {
 /// The game window where the compositor can copy one, else its output
 /// cropped to the game.
 pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    if let Ok(listing) = toplevels::list() {
-        let globals = listing.globals.contents().clone_list();
-        if offers_window_copy(globals.iter().map(|g| g.interface.as_str())) {
-            if let Some(handle) = listing.game_or_err().ok().and_then(|g| g.ext) {
-                return copy::grab(&listing, &handle);
-            }
+    let interfaces = offered_interfaces()?;
+    let has = |name: &str| interfaces.iter().any(|i| i == name);
+    if offers_window_copy(interfaces.iter().map(String::as_str)) {
+        let listing = toplevels::list()?;
+        match listing.game_or_err()?.ext {
+            Some(handle) => return copy::grab(&listing, &handle),
+            // The game is only known to the wlr list, which has no handle to copy.
+            None if !has(ZwlrScreencopyManagerV1::interface().name) => return Err(
+                "The compositor lists the game without a handle to copy and offers no output copy"
+                    .into(),
+            ),
+            None => {}
         }
     }
     screencopy::grab()
