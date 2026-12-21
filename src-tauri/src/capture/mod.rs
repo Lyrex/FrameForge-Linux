@@ -91,8 +91,6 @@ pub fn capture_situation() -> CaptureSituation {
     situation(x11::window_exists(), game_is_native_wayland, kde::interfaces_present)
 }
 
-const KDE_NOT_IMPLEMENTED: &str = "KDE Wayland capture is not available yet";
-
 /// Run an X11 operation, and consult the process only when it found no window,
 /// so the X11 path costs one connection and one lookup. Returns the backend that
 /// answered alongside the result.
@@ -117,7 +115,7 @@ fn with_backend<T>(
 
 /// Grab the whole game window as BGRA.
 fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    with_backend(x11::grab_bgra, || Err(KDE_NOT_IMPLEMENTED.into())).1
+    with_backend(x11::grab_bgra, kde::grab_bgra).1
 }
 
 /// The game's window geometry in XWayland pixels, as `[x, y, w, h]`.
@@ -156,7 +154,7 @@ pub fn capture_screen_for_diagnostics_half() -> Result<(Vec<u8>, u32, u32), Stri
 /// squad list and chat box from the OCR input.
 #[tracing::instrument(level = "info", skip_all)]
 pub fn capture_warframe_reward_area() -> Result<(Vec<u8>, u32, u32, u32, String), String> {
-    let (situation, grab) = with_backend(x11::grab_bgra, || Err(KDE_NOT_IMPLEMENTED.into()));
+    let (situation, grab) = with_backend(x11::grab_bgra, kde::grab_bgra);
     let (mut pixels, width, full_h) = grab?;
     let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
     pixels.truncate((width * cap_h * 4) as usize);
