@@ -238,3 +238,8 @@ pub(super) fn window_rect() -> Result<[i32; 4], String> {
     let (x, y, width, height) = x11_window_rect(&conn, window)?;
     Ok([x, y, width as i32, height as i32])
 }
+
+/// Whether an X11 "Warframe" window exists. False when no X server is reachable.
+pub(super) fn window_exists() -> bool {
+    x11_connect().is_ok_and(|conn| warframe_window(&conn).is_ok())
+}
