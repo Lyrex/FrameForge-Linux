@@ -22,8 +22,10 @@
 // cannot win against a fullscreen client, because KWin promotes the focused
 // fullscreen window above every keep-above window. `_NET_WM_WINDOW_TYPE_DOCK`
 // loses for the same reason. KDE's critical-notification type lands in a layer
-// above both, which is why it is worth a KDE-specific atom.
+// above both, which is why it is worth a KDE-specific atom. Other Wayland
+// compositors have no such type; there the overlay is an unmanaged window.
 
+use gtk::prelude::WidgetExt;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tauri::WebviewWindow;
 use tracing::{error, warn};
@@ -35,35 +37,45 @@ use crate::capture::x11::x11_connect;
 // The window type
 // ==============================================================================
 
-fn window_type_atom() -> &'static str {
-    window_type_atom_from(|key| std::env::var(key).ok())
+/// How an overlay gets above a fullscreen game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stacking {
+    window_type: &'static str,
+    /// Take the window away from the window manager. sway tiles a managed X11
+    /// window beneath a fullscreen one whatever its type, and stacks only
+    /// unmanaged ones above.
+    override_redirect: bool,
 }
 
-/// The window type that reaches a layer above a fullscreen game.
-///
-/// Only KDE needs a type of its own. Everything else this module writes is
-/// standard EWMH and needs no per-compositor branch.
-///
 /// Written over an environment reader rather than the real environment so it can
 /// be exercised without `set_var` racing other tests.
-///
-/// TODO: a compositor that refuses `_NET_WM_WINDOW_TYPE_DOCK` above a fullscreen
-/// client needs a branch of its own here, and enough detection to tell it apart.
-/// Nothing outside KDE has been run against a game yet.
-fn window_type_atom_from(env: impl Fn(&str) -> Option<String>) -> &'static str {
+fn stacking_from(env: impl Fn(&str) -> Option<String>) -> Stacking {
+    let set = |key: &str| env(key).is_some_and(|v| !v.is_empty());
     // The desktop name survives in a user's environment long after they stop
     // running that desktop, and handing Hyprland an atom only KWin knows would
     // leave the overlay an ordinary window under the game.
-    let names_itself = env("HYPRLAND_INSTANCE_SIGNATURE").is_some() || env("SWAYSOCK").is_some();
+    let names_itself = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET"]
+        .into_iter()
+        .any(set);
 
     // Distributions disagree on case, on KDE versus plasma, and some publish
     // several names joined by colons, so this is a substring test rather than an
     // equality one.
     let desktop = env("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
     if !names_itself && (desktop.contains("kde") || desktop.contains("plasma")) {
-        "_KDE_NET_WM_WINDOW_TYPE_CRITICAL_NOTIFICATION"
+        Stacking {
+            window_type: "_KDE_NET_WM_WINDOW_TYPE_CRITICAL_NOTIFICATION",
+            override_redirect: false,
+        }
     } else {
-        "_NET_WM_WINDOW_TYPE_DOCK"
+        Stacking {
+            window_type: "_NET_WM_WINDOW_TYPE_DOCK",
+            // An X11 window manager may raise the game over an unmanaged window
+            // and never put it back, so X11 sessions keep the managed dock.
+            // Hyprland floats a managed dock above a fullscreen window without
+            // focusing it, and would focus an unmanaged one.
+            override_redirect: set("WAYLAND_DISPLAY") && !set("HYPRLAND_INSTANCE_SIGNATURE"),
+        }
     }
 }
 
@@ -136,9 +148,17 @@ fn intern(conn: &xcb::Connection, name: &str) -> Result<x::Atom, String> {
 /// Each request is checked rather than fired and forgotten, which also makes
 /// the call a round trip: by the time this returns, the properties are on the
 /// server and any subsequent map will be managed with them in place.
-fn apply_hints(xid: u32, window_type: &'static str) -> Result<(), String> {
+fn apply_hints(xid: u32, stacking: Stacking) -> Result<(), String> {
     let conn = x11_connect()?;
     let window = x::Window::new(xid);
+
+    if stacking.override_redirect {
+        conn.send_and_check_request(&x::ChangeWindowAttributes {
+            window,
+            value_list: &[x::Cw::OverrideRedirect(true)],
+        })
+        .map_err(|e| format!("Cannot take the overlay from the window manager: {e}"))?;
+    }
 
     let write = |property: &str, r#type: x::Atom, data: &[u32]| -> Result<(), String> {
         let property = intern(&conn, property)?;
@@ -152,7 +172,7 @@ fn apply_hints(xid: u32, window_type: &'static str) -> Result<(), String> {
         .map_err(|e| format!("Cannot write an overlay window hint: {e}"))
     };
 
-    for (property, atoms) in atom_hints(window_type) {
+    for (property, atoms) in atom_hints(stacking.window_type) {
         let values = atoms
             .iter()
             .map(|name| intern(&conn, name).map(|atom| atom.resource_id()))
@@ -243,6 +263,21 @@ pub(crate) enum AfterHinting {
 /// start over. The one failure that must not pass quietly is a window taken
 /// down for hinting and never put back, so that path says so.
 pub(crate) fn hint_before_map(window: &WebviewWindow, after: AfterHinting) {
+    // The window-created event arrives on whichever thread made the window, and
+    // GTK panics off its own.
+    let on_main = window.clone();
+    if let Err(e) = window.run_on_main_thread(move || hint_on_main_thread(&on_main, after)) {
+        warn!(window = window.label(), error = %e, "overlay hints not scheduled");
+    }
+}
+
+fn hint_on_main_thread(window: &WebviewWindow, after: AfterHinting) {
+    // A window created hidden has no X11 id yet, and `show` only queues the map
+    // that would give it one.
+    match window.gtk_window() {
+        Ok(gtk_window) => gtk_window.realize(),
+        Err(e) => warn!(window = window.label(), error = %e, "no GTK window to realise"),
+    }
     let Some(xid) = xid(window) else {
         warn!(window = window.label(), "no X11 window id, hints skipped");
         return;
@@ -254,7 +289,7 @@ pub(crate) fn hint_before_map(window: &WebviewWindow, after: AfterHinting) {
     // unmap issued above needs the main loop back to reach the server at all.
     let window = window.clone();
     std::thread::spawn(move || {
-        if let Err(e) = apply_hints(xid, window_type_atom()) {
+        if let Err(e) = apply_hints(xid, stacking_from(|key| std::env::var(key).ok())) {
             warn!(window = window.label(), error = %e, "applying overlay hints failed");
             return;
         }
@@ -280,6 +315,15 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    const KDE: Stacking = Stacking {
+        window_type: "_KDE_NET_WM_WINDOW_TYPE_CRITICAL_NOTIFICATION",
+        override_redirect: false,
+    };
+    const UNMANAGED: Stacking = Stacking {
+        window_type: "_NET_WM_WINDOW_TYPE_DOCK",
+        override_redirect: true,
+    };
+
     fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: HashMap<String, String> = pairs
             .iter()
@@ -294,10 +338,7 @@ mod tests {
     #[test]
     fn kde_gets_the_critical_notification_type() {
         let env = env_of(&[("XDG_CURRENT_DESKTOP", "KDE"), ("XDG_SESSION_TYPE", "wayland")]);
-        assert_eq!(
-            window_type_atom_from(env),
-            "_KDE_NET_WM_WINDOW_TYPE_CRITICAL_NOTIFICATION"
-        );
+        assert_eq!(stacking_from(env), KDE);
     }
 
     /// Distributions disagree on the case and on whether the value reads KDE or
@@ -305,10 +346,7 @@ mod tests {
     #[test]
     fn the_desktop_name_is_matched_loosely() {
         let env = env_of(&[("XDG_CURRENT_DESKTOP", "plasmawayland:KDE")]);
-        assert_eq!(
-            window_type_atom_from(env),
-            "_KDE_NET_WM_WINDOW_TYPE_CRITICAL_NOTIFICATION"
-        );
+        assert_eq!(stacking_from(env), KDE);
     }
 
     /// Hyprland sets `XDG_CURRENT_DESKTOP=Hyprland`, but a session started from
@@ -316,16 +354,32 @@ mod tests {
     /// Hyprland nor Sway would know what to do with KDE's atom.
     #[test]
     fn a_compositor_that_names_itself_does_not_get_kdes_atom() {
-        for signature in ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"] {
-            let env = env_of(&[(signature, "abc123"), ("XDG_CURRENT_DESKTOP", "KDE")]);
-            assert_eq!(window_type_atom_from(env), "_NET_WM_WINDOW_TYPE_DOCK");
+        for signature in ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET"] {
+            let env = env_of(&[
+                (signature, "abc123"),
+                ("XDG_CURRENT_DESKTOP", "KDE"),
+                ("WAYLAND_DISPLAY", "wayland-1"),
+            ]);
+            let stacking = stacking_from(env);
+            assert_eq!(stacking.window_type, "_NET_WM_WINDOW_TYPE_DOCK");
+            assert_eq!(
+                stacking.override_redirect,
+                signature != "HYPRLAND_INSTANCE_SIGNATURE"
+            );
         }
     }
 
     #[test]
-    fn anything_else_gets_dock() {
-        let env = env_of(&[]);
-        assert_eq!(window_type_atom_from(env), "_NET_WM_WINDOW_TYPE_DOCK");
+    fn other_wayland_desktops_get_an_unmanaged_overlay() {
+        let env = env_of(&[("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "GNOME")]);
+        assert_eq!(stacking_from(env), UNMANAGED);
+    }
+
+    #[test]
+    fn an_x11_session_keeps_the_managed_dock() {
+        let dock = Stacking { override_redirect: false, ..UNMANAGED };
+        assert_eq!(stacking_from(env_of(&[])), dock);
+        assert_eq!(stacking_from(env_of(&[("WAYLAND_DISPLAY", "")])), dock);
     }
 
     #[test]

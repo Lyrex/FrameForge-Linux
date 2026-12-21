@@ -5044,6 +5044,7 @@ version = "4.10.1"
 dependencies = [
  "chrono",
  "dirs",
+ "gtk",
  "libc",
  "lzma-rs",
  "memchr",

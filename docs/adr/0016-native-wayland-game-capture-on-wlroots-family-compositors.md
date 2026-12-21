@@ -4,7 +4,8 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. Amends 15, which limited native-Wayland capture to KDE.
+Accepted. Amends 15, which limited native-Wayland capture to KDE. Amended by 17,
+which puts the overlays above a fullscreen game.
 
 ## Context
 

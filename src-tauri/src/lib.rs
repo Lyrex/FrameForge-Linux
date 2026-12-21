@@ -438,15 +438,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
-            // The picker turns on click-through from its page as soon as it
-            // mounts. On GTK that request unwraps the window's GdkWindow, which
-            // a never-mapped window does not have yet, and the panic aborts the
-            // app. Mapping it once here creates the GdkWindow before the page
-            // can ask.
-            if let Some(win) = app.get_webview_window("relic-pick-overlay") {
-                let _ = win.show();
-                park_overlay_offscreen(app.handle(), "relic-pick-overlay");
-                overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
+            // Created hidden. Hinting realises them, which the picker also needs
+            // for itself: its page turns on click-through as soon as it mounts,
+            // and on GTK that request unwraps the window's GdkWindow and aborts
+            // the app if there is none yet.
+            for label in ["relic-pick-overlay", "arbitration-overlay"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
+                }
             }
 
             // The riven panel is created from the frontend on demand and is on
