@@ -24,7 +24,7 @@ import type { SettingsPatch } from "./types/tauri";
 import { OVERLAY_OFFSET_LIMIT, clampOverlayOffset } from "./types/settings";
 import type { FilterPresetModule, FilterPresetSettings } from "./types/filterPresets";
 import type { FoundryFilters, InventoryFilters, MarketFilters, RelicFilters } from "./types/filters";
-import { usePlatformCapabilities } from "./lib/platform";
+import type { PlatformCapabilities } from "./lib/platform";
 import { ROW_CLASS, ROW_INFO_CLASS, ROW_LABEL_CLASS, ROW_DESC_CLASS, SECTION_CLASS, SECTION_TITLE_CLASS, SECTION_MSG_CLASS } from "./shared/settingsStyles";
 
 type SettingsTab = "general" | "overlays" | "market" | "filters" | "accessibility" | "notifications" | "data" | "debugging";
@@ -119,7 +119,8 @@ export default function SettingsModal(props: SettingsModalProps) {
   const [relicPickTestEra, setRelicPickTestEra] = useState("LITH");
   const [relicPickTestResult, setRelicPickTestResult] = useState<string | null>(null);
   const [eeLogTail, setEeLogTail] = useState<string | null>(null);
-  const { capture } = usePlatformCapabilities();
+  // The game can start or switch driver while Settings is closed, so ask again on each visit.
+  const [capture, setCapture] = useState<PlatformCapabilities["capture"]>("x11");
   const [debugCatEnabled, setDebugCatEnabled] = useState(false);
   const [blobLogSize, setBlobLogSize] = useState(0);
   const [apiLogSize, setApiLogSize] = useState(0);
@@ -139,6 +140,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   useEffect(() => {
     if (settingsTab !== "debugging") return;
     reloadDebugSizes();
+    invoke<PlatformCapabilities>("get_platform_capabilities").then(c => setCapture(c.capture)).catch(() => {});
     const id = setInterval(reloadDebugSizes, 60_000);
     return () => clearInterval(id);
   }, [settingsTab]); // eslint-disable-line
