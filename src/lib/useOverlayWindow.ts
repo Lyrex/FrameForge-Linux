@@ -3,7 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { parseOverlayOffsets, type OverlayOffsets } from "../types/settings";
-import { getCurrentWindow, primaryMonitor, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
+import { rectOrScreen } from "./overlayWindows";
+import { scaleFactorAt } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
 
 export type OverlayAnchor = "top-right" | "top-center";
@@ -13,9 +15,9 @@ const RIGHT_MARGIN = 100;
 
 /**
  * Fits a transparent overlay window to its content and parks it at `anchor`
- * on the primary monitor. The backend only shows the window; it cannot place
- * it, because the overlay scale that decides the rendered size is a frontend
- * setting.
+ * over the game, or on a monitor when there is no game window. The backend
+ * only shows the window; it cannot place it, because the overlay scale that
+ * decides the rendered size is a frontend setting.
  *
  * Returns a callback ref for the overlay's root element. It has to be a
  * callback ref: the root does not exist until a payload arrives, so a
@@ -35,23 +37,19 @@ export function useOverlayWindow(
   const place = useCallback(async (layoutHeight: number) => {
     if (layoutHeight <= 0) return;
     const s = overlayScale();
-    let w = width * s;
-    let h = layoutHeight * s;
-    let x = 0;
     try {
-      const m = await primaryMonitor();
-      if (m) {
-        const f = m.scaleFactor || 1;
-        const monW = m.size.width / f;
-        const monH = m.size.height / f;
-        w = Math.min(w, monW);
-        h = Math.min(h, monH);
-        x = anchor === "top-right" ? monW - w - RIGHT_MARGIN : (monW - w) / 2;
-      }
+      const [gx, gy, gw, gh] = await rectOrScreen();
+      const f = await scaleFactorAt(gx, gy);
+      const w = Math.min(width * s, gw / f);
+      const h = Math.min(layoutHeight * s, gh / f);
+      const x = gx / f + (anchor === "top-right" ? gw / f - w - RIGHT_MARGIN : (gw / f - w) / 2);
       const win = getCurrentWindow();
       await win.setSize(new LogicalSize(Math.round(w), Math.round(h)));
       const [dx, dy] = offsetRef.current;
-      await win.setPosition(new LogicalPosition(Math.round(Math.max(0, x + dx)), Math.max(0, TOP_MARGIN + dy)));
+      await win.setPosition(new LogicalPosition(
+        Math.round(Math.max(0, x + dx)),
+        Math.round(Math.max(0, gy / f + TOP_MARGIN + dy)),
+      ));
     } catch {}
   }, [width, anchor]);
 

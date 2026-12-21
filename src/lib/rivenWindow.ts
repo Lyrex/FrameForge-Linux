@@ -67,7 +67,7 @@ function savedOffsets(): OverlayOffsets {
  * x/y/width/height in logical pixels, so it has to be divided by the scale
  * factor of the monitor holding that rect.
  */
-async function scaleFactorAt(x: number, y: number): Promise<number> {
+export async function scaleFactorAt(x: number, y: number): Promise<number> {
   try {
     const monitors = await availableMonitors();
     const hit = monitors.find(m =>
