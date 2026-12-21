@@ -100,8 +100,8 @@ fn crop(frame: &Frame, rect: Rect, output: Rect) -> Result<(Vec<u8>, u32, u32), 
     Ok((out, (x1 - x0) as u32, (y1 - y0) as u32))
 }
 
-/// The `wl_shm` buffer the compositor asked for.
-#[derive(Clone, Copy)]
+/// A `wl_shm` buffer the compositor offered.
+#[derive(Clone, Copy, Debug)]
 struct Shape {
     format: WEnum<wl_shm::Format>,
     width: u32,
@@ -114,11 +114,28 @@ struct Capture {
     /// Every output with its `wl_output.name` and transform.
     outputs: Vec<(WlOutput, String, WEnum<Transform>)>,
     synced: bool,
-    shape: Option<Shape>,
+    /// Every `wl_shm` buffer the compositor offered.
+    offered: Vec<Shape>,
     buffer_done: bool,
     y_invert: bool,
     ready: bool,
     failed: bool,
+}
+
+/// The first offered buffer in a format `pixels` converts.
+fn usable(offered: &[Shape]) -> Result<Shape, String> {
+    offered
+        .iter()
+        .find(|s| matches!(s.format, WEnum::Value(f) if pixels::accepts(f)))
+        .copied()
+        .ok_or_else(|| {
+            if offered.is_empty() {
+                "The compositor offers no shared-memory buffer for the output".into()
+            } else {
+                let formats: Vec<_> = offered.iter().map(|s| s.format).collect();
+                format!("The compositor offers no usable pixel format for the output: {formats:?}")
+            }
+        })
 }
 
 const FAILED: &str = "The compositor failed the output copy";
@@ -188,7 +205,7 @@ fn copy(
     // Before version 3 the one `buffer` event is all there is.
     let old = frame.version() < 3;
     dispatch_until(queue, state, |s| {
-        s.failed || s.buffer_done || (old && s.shape.is_some())
+        s.failed || s.buffer_done || (old && !s.offered.is_empty())
     })?;
     if state.failed {
         return Err(FAILED.into());
@@ -198,9 +215,7 @@ fn copy(
         width,
         height,
         stride,
-    } = state
-        .shape
-        .ok_or("The compositor offers no shared-memory buffer for the output")?;
+    } = usable(&state.offered)?;
     let len = u64::from(stride) * u64::from(height);
     let len = usize::try_from(len)
         .ok()
@@ -213,7 +228,7 @@ fn copy(
         width as i32,
         height as i32,
         stride as i32,
-        // Only accepted formats are kept in `shape`.
+        // `usable` only returns formats `pixels` converts.
         match format {
             WEnum::Value(f) => f,
             WEnum::Unknown(_) => return Err("Unknown pixel format".into()),
@@ -253,15 +268,12 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for Capture {
                 height,
                 stride,
             } => {
-                let usable = matches!(format, WEnum::Value(f) if pixels::accepts(f));
-                if usable && state.shape.is_none() {
-                    state.shape = Some(Shape {
-                        format,
-                        width,
-                        height,
-                        stride,
-                    });
-                }
+                state.offered.push(Shape {
+                    format,
+                    width,
+                    height,
+                    stride,
+                });
             }
             Event::BufferDone => state.buffer_done = true,
             Event::Flags { flags } => {
@@ -372,6 +384,29 @@ mod tests {
 
     fn read(bgra: &[u8]) -> String {
         bgra.chunks(4).map(|p| p[0] as char).collect()
+    }
+
+    fn shape(format: wl_shm::Format) -> Shape {
+        Shape {
+            format: WEnum::Value(format),
+            width: 4,
+            height: 2,
+            stride: 16,
+        }
+    }
+
+    #[test]
+    fn the_first_convertible_buffer_is_used() {
+        use wl_shm::Format::{Rgb565, Xbgr8888, Xrgb8888};
+        let picked = usable(&[shape(Rgb565), shape(Xbgr8888), shape(Xrgb8888)]).unwrap();
+        assert_eq!(picked.format, WEnum::Value(Xbgr8888));
+    }
+
+    #[test]
+    fn unconvertible_buffers_are_refused_by_name() {
+        let err = usable(&[shape(wl_shm::Format::Rgb565)]).unwrap_err();
+        assert!(err.contains("Rgb565"), "{err}");
+        assert!(usable(&[]).unwrap_err().contains("no shared-memory"));
     }
 
     #[test]
