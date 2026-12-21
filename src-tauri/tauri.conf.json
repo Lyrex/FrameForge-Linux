@@ -25,6 +25,7 @@
         "label": "relic-overlay",
         "url": "index.html?overlay",
         "title": "FrameForge Overlay",
+        "visible": false,
         "width": 1920,
         "height": 400,
         "x": 0,
@@ -99,11 +100,17 @@
       "deb": {
         "depends": [
           "libtesseract5"
+        ],
+        "recommends": [
+          "libgtk-layer-shell0"
         ]
       },
       "rpm": {
         "depends": [
           "tesseract"
+        ],
+        "recommends": [
+          "gtk-layer-shell"
         ]
       }
     }

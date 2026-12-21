@@ -3,7 +3,7 @@ use tracing::{debug, info, warn};
 use tauri::{Emitter, Manager, State};
 use crate::app_state::AppState;
 use std::sync::atomic::Ordering;
-use crate::{db, events, log_parser, overlay_linux};
+use crate::{db, events, log_parser, overlay_layer, overlay_linux};
 use crate::wfcd::{RecipeComponent, RelicReward, WfcdItem};
 
 
@@ -341,6 +341,10 @@ pub(crate) fn show_overlay_window(
     use tauri::Manager;
     let win = app.get_webview_window("relic-overlay")
         .ok_or_else(|| "relic-overlay window not found".to_string())?;
+    if overlay_layer::active() {
+        show_band_layer(&app, &win, [x, y], [w, h]);
+        return Ok(());
+    }
     let _ = win.set_size(tauri::Size::Physical(
         tauri::PhysicalSize { width: w, height: h }
     ));
@@ -378,6 +382,50 @@ pub(crate) fn show_overlay_window(
     }
 
     Ok(())
+}
+
+/// The band's window has been on no monitor before its first show, so its own
+/// scale factor is not the game's; the monitor under the rect has the right one.
+fn show_band_layer(app: &tauri::AppHandle, win: &tauri::WebviewWindow, at: [i32; 2], size: [u32; 2]) {
+    let scale = win
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .find(|m| {
+            let (p, s) = (m.position(), m.size());
+            (p.x..p.x + s.width as i32).contains(&at[0]) && (p.y..p.y + s.height as i32).contains(&at[1])
+        })
+        .map_or(1.0, |m| m.scale_factor());
+    let (off_x, off_y) = saved_offset(app, "relic");
+    let rect = [
+        f64::from(at[0]) / scale + off_x,
+        f64::from(at[1]) / scale + off_y,
+        f64::from(size[0]) / scale,
+        f64::from(size[1]) / scale,
+    ];
+    overlay_layer::place(win, rect.map(|v| v.round() as i32));
+    let _ = win.show();
+}
+
+/// Put an overlay at a rect of the logical desktop.
+#[tracing::instrument(level = "debug", skip_all)]
+#[tauri::command]
+pub(crate) fn place_overlay(
+    app: tauri::AppHandle,
+    label: &str,
+    x: i32, y: i32, w: i32, h: i32,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let win = app
+        .get_webview_window(label)
+        .ok_or_else(|| format!("{label} window not found"))?;
+    if overlay_layer::active() {
+        overlay_layer::place(&win, [x, y, w, h]);
+        return Ok(());
+    }
+    win.set_size(tauri::LogicalSize::new(w, h))
+        .and_then(|()| win.set_position(tauri::LogicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())
 }
 
 /// Hide the relic-overlay window (visual "close" without destroying it).

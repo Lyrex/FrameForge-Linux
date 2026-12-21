@@ -3,8 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { parseOverlayOffsets, type OverlayOffsets } from "../types/settings";
-import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
-import { gameRectOrMonitor } from "./overlayWindows";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { gameRectOrMonitor, placeOverlay } from "./overlayWindows";
 import { scaleFactorAt } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
 
@@ -47,12 +47,13 @@ export function useOverlayWindow(
       const h = Math.min(layoutHeight * s, gh / f);
       const x = gx / f + (anchor === "top-right" ? gw / f - w - RIGHT_MARGIN : (gw / f - w) / 2);
       const win = getCurrentWindow();
-      await win.setSize(new LogicalSize(Math.round(w), Math.round(h)));
       const [dx, dy] = offsetRef.current;
-      await win.setPosition(new LogicalPosition(
-        Math.round(Math.max(0, x + dx)),
-        Math.round(Math.max(0, gy / f + TOP_MARGIN + dy)),
-      ));
+      await placeOverlay(
+        win.label,
+        Math.max(0, x + dx),
+        Math.max(0, gy / f + TOP_MARGIN + dy),
+        w, h,
+      );
     } catch {}
   }, [width, anchor]);
 

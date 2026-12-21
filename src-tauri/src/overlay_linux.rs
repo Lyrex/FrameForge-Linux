@@ -31,6 +31,7 @@ use tracing::{error, warn};
 use xcb::{x, Xid, XidNew};
 
 use crate::capture::x11::x11_connect;
+use crate::overlay_layer;
 
 // ==============================================================================
 // The window type
@@ -260,6 +261,9 @@ pub(crate) enum AfterHinting {
 /// start over. The one failure that must not pass quietly is a window taken
 /// down for hinting and never put back, so that path says so.
 pub(crate) fn hint_before_map(window: &WebviewWindow, after: AfterHinting) {
+    if overlay_layer::active() {
+        return overlay_layer::prepare(window, after);
+    }
     // The window-created event arrives on whichever thread made the window, and
     // GTK panics off its own.
     let on_main = window.clone();

@@ -5096,6 +5096,7 @@ dependencies = [
  "dirs",
  "gtk",
  "libc",
+ "libloading 0.8.9",
  "lzma-rs",
  "memchr",
  "raw-window-handle",

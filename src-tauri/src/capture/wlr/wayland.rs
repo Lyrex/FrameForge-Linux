@@ -143,6 +143,7 @@ impl Globals {
                 proxy: self.registry.bind(g.name, g.version.min(4), qh, ()),
                 name: String::new(),
                 transform: WEnum::Unknown(0),
+                scale: 1,
                 logical: [0; 4],
             })
             .collect()
@@ -153,6 +154,8 @@ pub(super) struct Output {
     pub proxy: WlOutput,
     pub name: String,
     pub transform: WEnum<Transform>,
+    /// The integer scale, rounded up from a fractional one.
+    pub scale: i32,
     /// Filled from `zxdg_output_v1` by the callers that ask for it.
     pub logical: Rect,
 }
@@ -175,6 +178,7 @@ where
         match event {
             wl_output::Event::Name { name } => output.name = name,
             wl_output::Event::Geometry { transform, .. } => output.transform = transform,
+            wl_output::Event::Scale { factor } => output.scale = factor,
             _ => {}
         }
     }

@@ -12,12 +12,13 @@ lists every bundled shared library with the copyright file and source package
 of the distribution package it came from. The release workflow generates it
 with `scripts/make-notices.sh` and `scripts/fix-appimage.sh --notices`.
 
-## WFHelper: arbitration run parser and vitus model
+## WFHelper: arbitration run parser, vitus model and window search
 
 `src-tauri/src/arbitration.rs` reimplements the EE.log marker set, run
 counting rules and vitus-essence model of WFHelper
 (<https://github.com/WFHelper/WFHelper>, `services/arbiRunParser.ts` and
-`config/shared/arbiMath.ts`). The vitus model there follows
+`config/shared/arbiMath.ts`). `src-tauri/src/capture/wlr/edges.rs` is ported
+from its `services/gameWindowLocate.ts`. The vitus model there follows
 <https://svesk.github.io/arbi>. The curated EE.log excerpts under
 `src-tauri/tests/fixtures/arbitration/` include WFHelper's test fixtures.
 

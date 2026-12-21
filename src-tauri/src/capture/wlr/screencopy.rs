@@ -1,6 +1,8 @@
 //! Copying the game's whole output with `zwlr_screencopy_v1`, for compositors
 //! without toplevel capture, and cropping the frame to the game.
 
+use std::sync::Mutex;
+
 use wayland_client::protocol::{
     wl_buffer::WlBuffer,
     wl_output::{Transform, WlOutput},
@@ -15,6 +17,9 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
+use super::edges::{find_window, Search};
+use super::ipc::{Spot, Tile};
+use super::place::Placement;
 use super::wayland::{self, dispatch_until, ignore_events, Output, ShmBuffer};
 use super::{pixels, place, Rect};
 
@@ -142,10 +147,92 @@ fn failed_message(hyprland: bool) -> String {
     }
 }
 
-/// Copy the game's output once and return the game's part as packed BGRA
-/// with its size.
-pub(super) fn grab() -> Result<(Vec<u8>, u32, u32), String> {
+type Image = (Vec<u8>, u32, u32);
+
+/// A maximized niri column sits between gaps and bars niri does not report,
+/// together no more than this many logical pixels.
+const MAXIMIZED_SLACK: i32 = 128;
+
+/// Where the last search found the game. The overlays themselves can hide the
+/// edges a later search needs.
+static LAST_FOUND: Mutex<Option<(Placement, Rect)>> = Mutex::new(None);
+
+/// The tile in an upright picture of its output, in the picture's pixels.
+fn search_tile((bgra, w, h): &Image, tile: &Tile, output: Rect) -> Result<Rect, String> {
+    let sx = f64::from(*w) / f64::from(output[2]);
+    let sy = f64::from(*h) / f64::from(output[3]);
+    let px = |v: i32, scale: f64| (f64::from(v) * scale).round().max(0.0) as u32;
+    let mut search = Search {
+        width: px(tile.size[0], sx),
+        height: px(tile.size[1], sy),
+        same_size: None,
+        game_focused: false,
+        area: None,
+    };
+    let spare = [output[2] - tile.size[0], output[3] - tile.size[1]];
+    if spare.iter().all(|s| (0..=MAXIMIZED_SLACK).contains(s)) {
+        search.area = Some([0, px(spare[0], sx), 0, px(spare[1], sy)]);
+        if let Ok(rect) = find_window(bgra, (*w, *h), &search) {
+            return Ok(rect);
+        }
+        search.area = None;
+    }
+    search.same_size = tile.same_size.clone();
+    search.game_focused = tile.focused;
+    find_window(bgra, (*w, *h), &search)
+        .map_err(|e| format!("niri does not report where it tiled the game, and its edges are unclear: {e}"))
+}
+
+/// The upright output picture and the tile's rect in it.
+fn locate_tile(placed: &Placement, tile: &Tile) -> Result<(Image, Rect), String> {
+    let image = copy_output(placed, placed.output_rect)?;
+    let mut last = LAST_FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    let rect = match (search_tile(&image, tile, placed.output_rect), &*last) {
+        (Ok(rect), _) => {
+            *last = Some((placed.clone(), rect));
+            rect
+        }
+        (Err(_), Some((before, rect))) if before == placed => *rect,
+        (Err(e), _) => return Err(e),
+    };
+    Ok((image, rect))
+}
+
+/// The tile's rect in the compositor's logical pixels.
+pub(super) fn find_tile(placed: &Placement, tile: &Tile) -> Result<Rect, String> {
+    let ((_, w, h), rect) = locate_tile(placed, tile)?;
+    let output = placed.output_rect;
+    let sx = f64::from(output[2]) / f64::from(w);
+    let sy = f64::from(output[3]) / f64::from(h);
+    Ok([
+        output[0] + (f64::from(rect[0]) * sx).round() as i32,
+        output[1] + (f64::from(rect[1]) * sy).round() as i32,
+        tile.size[0],
+        tile.size[1],
+    ])
+}
+
+/// The game's part of its output as packed BGRA with its size.
+pub(super) fn grab() -> Result<Image, String> {
     let (placed, _) = place::locate()?;
+    match &placed.spot {
+        Spot::At(rect) => copy_output(&placed, *rect),
+        Spot::Tiled(tile) => {
+            let ((bgra, width, height), rect) = locate_tile(&placed, tile)?;
+            let upright = Frame {
+                bgra: &bgra,
+                width,
+                height,
+                y_invert: false,
+                transform: Transform::Normal,
+            };
+            crop(&upright, rect, [0, 0, width as i32, height as i32])
+        }
+    }
+}
+
+/// Copy the output once and return the part at the logical `rect`.
+fn copy_output(placed: &Placement, rect: Rect) -> Result<Image, String> {
     let (conn, globals) = wayland::connect()?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
@@ -178,7 +265,7 @@ pub(super) fn grab() -> Result<(Vec<u8>, u32, u32), String> {
             y_invert: state.y_invert,
             transform,
         },
-        placed.rect,
+        rect,
         placed.output_rect,
     )
 }

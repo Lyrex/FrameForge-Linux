@@ -2,7 +2,8 @@
 //! that rect in the pixels of the X11 windows the overlays are.
 //!
 //! sway, Hyprland and niri answer over their own IPC for any window. Without
-//! one, only a fullscreen game can be placed, on the output it fills.
+//! one, only a fullscreen game can be placed, on the output it fills. niri
+//! gives a tiled window no position, so that one is looked up in the picture.
 
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::{delegate_dispatch, Connection, Dispatch, QueueHandle};
@@ -11,7 +12,8 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
-use super::ipc::{ipc_game, Ipc};
+use super::ipc::{ipc_game, Ipc, Spot};
+use super::screencopy;
 use super::toplevels::{self, WlrGame};
 use super::wayland::{self, ignore_events, Output};
 use super::Rect;
@@ -20,7 +22,7 @@ use crate::platform::{Platform, ProcessAccess};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
     pub output: String,
-    pub rect: Rect,
+    pub spot: Spot,
     pub output_rect: Rect,
 }
 
@@ -61,7 +63,7 @@ fn fullscreen_placement(game: &WlrGame, outputs: &[(String, Rect)]) -> Result<Pl
         .ok_or_else(|| format!("The compositor reports no layout for output {name}"))?;
     Ok(Placement {
         output: name.clone(),
-        rect: *output_rect,
+        spot: Spot::At(*output_rect),
         output_rect: *output_rect,
     })
 }
@@ -82,7 +84,7 @@ ignore_events!(Layout: ZxdgOutputManagerV1);
 
 /// wlroots reports every `wl_output.geometry` at 0,0, so each output's logical
 /// position comes from `zxdg_output_v1`.
-fn output_layout() -> Result<Vec<(String, Rect)>, String> {
+fn output_layout() -> Result<Vec<Output>, String> {
     let (conn, globals) = wayland::connect()?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
@@ -95,11 +97,7 @@ fn output_layout() -> Result<Vec<(String, Rect)>, String> {
         manager.get_xdg_output(&output.proxy, &qh, i);
     }
     wayland::roundtrip(&conn, &mut queue, &mut layout)?;
-    Ok(layout
-        .outputs
-        .into_iter()
-        .map(|o| (o.name, o.logical))
-        .collect())
+    Ok(layout.outputs)
 }
 
 impl Dispatch<ZxdgOutputV1, usize> for Layout {
@@ -131,9 +129,9 @@ pub(super) fn locate() -> Result<(Placement, usize), String> {
     match &ipc {
         Some(Ipc::Placed(game)) => {
             let layout = output_layout()?;
-            let (_, output_rect) = layout
+            let output = layout
                 .iter()
-                .find(|(name, _)| *name == game.output)
+                .find(|o| o.name == game.output)
                 .ok_or_else(|| {
                     format!(
                         "The compositor reports no layout for output {}",
@@ -142,8 +140,8 @@ pub(super) fn locate() -> Result<(Placement, usize), String> {
                 })?;
             let placed = Placement {
                 output: game.output.clone(),
-                rect: game.rect,
-                output_rect: *output_rect,
+                spot: game.spot.clone(),
+                output_rect: output.logical,
             };
             return Ok((placed, layout.len()));
         }
@@ -151,7 +149,10 @@ pub(super) fn locate() -> Result<(Placement, usize), String> {
         _ => {}
     }
     let fullscreen = || {
-        let layout = output_layout()?;
+        let layout: Vec<_> = output_layout()?
+            .into_iter()
+            .map(|o| (o.name, o.logical))
+            .collect();
         let wlr = toplevels::list()?.game_or_err()?.wlr.ok_or(
             "The compositor has no zwlr_foreign_toplevel_manager_v1 and no IPC to place the game",
         )?;
@@ -205,12 +206,32 @@ fn monitor_for(output: &str, monitors: &[(String, Rect)], outputs: usize) -> Opt
     }
 }
 
+fn rect_of(placed: &Placement) -> Result<Rect, String> {
+    match &placed.spot {
+        Spot::At(rect) => Ok(*rect),
+        Spot::Tiled(tile) => screencopy::find_tile(placed, tile),
+    }
+}
+
+/// The game's rect in the pixels GDK gives a Wayland client: logical ones
+/// times the output's integer scale.
+pub(super) fn gdk_rect() -> Result<Rect, String> {
+    let (placed, _) = locate()?;
+    let rect = rect_of(&placed)?;
+    let scale = output_layout()?
+        .into_iter()
+        .find(|o| o.name == placed.output)
+        .map_or(1, |o| o.scale);
+    Ok(rect.map(|v| v * scale))
+}
+
 /// The game's rect in XWayland pixels, the space the X11 backend reports in.
 pub(super) fn xwayland_rect() -> Result<Rect, String> {
     let (placed, outputs) = locate()?;
+    let rect = rect_of(&placed)?;
     let monitor = monitor_for(&placed.output, &randr_monitors()?, outputs)
         .ok_or_else(|| format!("The X server has no monitor for output {}", placed.output))?;
-    to_xwayland(placed.rect, placed.output_rect, monitor)
+    to_xwayland(rect, placed.output_rect, monitor)
         .ok_or_else(|| format!("Output {} has no size", placed.output))
 }
 
@@ -322,7 +343,7 @@ mod tests {
             placed,
             Placement {
                 output: "HDMI-A-1".into(),
-                rect: [2560, 0, 1920, 1080],
+                spot: Spot::At([2560, 0, 1920, 1080]),
                 output_rect: [2560, 0, 1920, 1080]
             }
         );
