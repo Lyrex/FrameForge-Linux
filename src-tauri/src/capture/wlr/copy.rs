@@ -4,10 +4,12 @@
 //! grab.
 
 use std::fs::File;
+use std::io::ErrorKind;
 use std::os::fd::{AsFd, FromRawFd};
 use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 
+use wayland_client::backend::WaylandError;
 use wayland_client::globals::GlobalListContents;
 use wayland_client::protocol::{
     wl_buffer::WlBuffer,
@@ -83,9 +85,11 @@ fn dispatch_until(
         if done(state) || state.stopped {
             return Ok(());
         }
-        queue
-            .flush()
-            .map_err(|e| format!("Wayland flush failed: {e}"))?;
+        // A full socket buffer drains while polling for the reply.
+        match queue.flush() {
+            Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+            r => r.map_err(|e| format!("Wayland flush failed: {e}"))?,
+        }
         let Some(guard) = queue.prepare_read() else {
             continue;
         };
@@ -99,16 +103,29 @@ fn dispatch_until(
         }];
         // SAFETY: one valid pollfd, and the guard keeps the fd open.
         let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, left.as_millis() as i32 + 1) };
+        if ready < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("Waiting for the compositor failed: {e}"));
+        }
         if ready > 0 {
             match guard.read() {
-                Err(wayland_client::backend::WaylandError::Io(e))
-                    if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
                 r => {
                     r.map_err(|e| format!("Wayland read failed: {e}"))?;
                 }
             }
         }
     }
+}
+
+fn usable_format(offered: &[WEnum<wl_shm::Format>]) -> Option<wl_shm::Format> {
+    offered.iter().find_map(|f| match f {
+        WEnum::Value(f) if pixels::accepts(*f) => Some(*f),
+        _ => None,
+    })
 }
 
 const CLOSED: &str = "The Warframe window closed during capture";
@@ -139,8 +156,6 @@ pub(super) fn grab(
     let result = copy(&mut queue, &mut state, &session, &shm);
     session.destroy();
     source.destroy();
-    // Best effort: the grab already has its answer.
-    let _ = queue.roundtrip(&mut state);
     result
 }
 
@@ -163,12 +178,7 @@ fn copy(
             ref formats,
             ..
         } = state.constraints;
-        let format = formats
-            .iter()
-            .find_map(|f| match f {
-                WEnum::Value(f) if pixels::accepts(*f) => Some(*f),
-                _ => None,
-            })
+        let format = usable_format(formats)
             .ok_or_else(|| format!("The compositor offers no usable pixel format: {formats:?}"))?;
         let stride = width.checked_mul(4).filter(|_| width > 0 && height > 0);
         let len = stride
@@ -189,7 +199,9 @@ fn copy(
             (),
         );
         state.outcome = None;
-        state.constraints.done = false;
+        // The next set replaces this one: after a resize the old formats
+        // must not mix with the new.
+        state.constraints = Constraints::default();
         let frame = session.create_frame(&qh, ());
         frame.attach_buffer(&buffer);
         frame.damage_buffer(0, 0, width as i32, height as i32);
@@ -300,11 +312,48 @@ impl Dispatch<WlRegistry, GlobalListContents> for Copy {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_convertible_format_is_used() {
+        use wl_shm::Format::{Abgr8888, Rgb565, Xrgb8888};
+        let offered = [
+            WEnum::Unknown(0x1234),
+            WEnum::Value(Rgb565),
+            WEnum::Value(Xrgb8888),
+            WEnum::Value(Abgr8888),
+        ];
+        assert_eq!(usable_format(&offered), Some(Xrgb8888));
+        assert_eq!(usable_format(&offered[..2]), None);
+    }
+
     /// Needs a compositor with toplevel capture (sway 1.12) on
-    /// `WAYLAND_DISPLAY` and a Wine-on-Wayland window run as `Warframe.x64.exe`.
+    /// `WAYLAND_DISPLAY`, `SWAYSOCK` for its window size, and a
+    /// Wine-on-Wayland window run as `Warframe.x64.exe`.
     #[test]
     #[ignore]
     fn live_grab_of_the_game_window() {
+        let tree = std::process::Command::new("swaymsg")
+            .args(["-t", "get_tree"])
+            .output()
+            .expect("swaymsg");
+        let tree: serde_json::Value = serde_json::from_slice(&tree.stdout).expect("tree json");
+        let mut stack = vec![&tree];
+        let mut window = None;
+        while let Some(node) = stack.pop() {
+            if node["app_id"] == "warframe.x64.exe" {
+                window = Some((
+                    node["window_rect"]["width"].as_u64().expect("width") as u32,
+                    node["window_rect"]["height"].as_u64().expect("height") as u32,
+                ));
+            }
+            for key in ["nodes", "floating_nodes"] {
+                stack.extend(node[key].as_array().into_iter().flatten());
+            }
+        }
+        let window = window.expect("the game window in sway's tree");
+        assert!(window.0 >= 100 && window.1 >= 100, "{window:?}");
+
         let listing = super::super::toplevels::list().expect("listing");
         let handle = listing
             .game_or_err()
@@ -315,9 +364,10 @@ mod tests {
             let t = std::time::Instant::now();
             let (px, w, h) = super::grab(&listing, &handle).expect("grab");
             println!("grab {run}: {w}×{h} in {:?}", t.elapsed());
-            assert_eq!(px.len(), (w * h * 4) as usize);
-            assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-            assert!(px.iter().any(|&b| b != 0), "frame is blank");
+            assert_eq!((w, h), window);
+            let px = px.as_chunks::<4>().0;
+            assert!(px.iter().all(|p| p[3] == 255));
+            assert!(px.iter().any(|p| p[..3] != [0, 0, 0]), "frame is blank");
         }
     }
 }
