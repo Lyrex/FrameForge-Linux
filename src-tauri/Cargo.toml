@@ -63,6 +63,10 @@ raw-window-handle = "0.6"
 # libwebkit2gtk-4.1 links libsecret-1.
 secret-service = { version = "5.1.0", default-features = false, features = ["rt-async-io-crypto-rust"] }
 tesseract = "0.15.2"
+# Pure-Rust Wayland backend: no libwayland linked. "unstable" carries xdg_output.
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 xcb = "1.7"
 
 [dev-dependencies]
