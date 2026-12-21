@@ -25,6 +25,15 @@
 /// with no version suffix, which is why an equality test is safe here.
 const WARFRAME_WINDOW_TITLE: &str = "Warframe";
 
+const WINDOW_NOT_FOUND: &str = "Warframe window not found";
+const NO_SERVER: &str = "Cannot connect to the X server";
+
+/// Whether an error means there is no X11 game window to capture, as opposed to
+/// a failure of capturing one.
+pub(super) fn no_window(error: &str) -> bool {
+    error == WINDOW_NOT_FOUND || error.starts_with(NO_SERVER)
+}
+
 /// Connect to the X server named by `DISPLAY`.
 ///
 /// A fresh connection per call rather than a cached one: capture happens at most
@@ -34,7 +43,7 @@ const WARFRAME_WINDOW_TITLE: &str = "Warframe";
 pub(crate) fn x11_connect() -> Result<xcb::Connection, String> {
     xcb::Connection::connect(None)
         .map(|(conn, _screen)| conn)
-        .map_err(|e| format!("Cannot connect to the X server: {e}"))
+        .map_err(|e| format!("{NO_SERVER}: {e}"))
 }
 
 /// Look up an atom by name.
@@ -130,7 +139,7 @@ fn warframe_window(conn: &xcb::Connection) -> Result<xcb::x::Window, String> {
         }
     }
 
-    Err("Warframe window not found".into())
+    Err(WINDOW_NOT_FOUND.into())
 }
 
 /// A window's origin in root coordinates plus its size.
