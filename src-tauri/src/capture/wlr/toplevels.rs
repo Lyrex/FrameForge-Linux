@@ -6,12 +6,8 @@
 //! state and outputs. The two lists share no id, so an ext handle borrows that
 //! state from the wlr entry with the same app id and title.
 
-use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
-use wayland_client::protocol::{
-    wl_output::{self, WlOutput},
-    wl_registry::{self, WlRegistry},
-};
-use wayland_client::{event_created_child, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::{delegate_dispatch, event_created_child, Connection, Dispatch, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
     ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
@@ -21,9 +17,9 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
 };
 
+use super::wayland::{self, Globals, Output};
+use crate::capture::WINDOW_NOT_FOUND;
 use crate::platform::{Platform, ProcessAccess};
-
-const NOT_FOUND: &str = "Warframe window not found";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Candidate {
@@ -72,66 +68,56 @@ pub(super) struct Entry {
 pub(super) struct State {
     ext: Vec<(ExtForeignToplevelHandleV1, Entry)>,
     wlr: Vec<(ZwlrForeignToplevelHandleV1, Entry)>,
-    /// Every output with its `wl_output.name` (version 4), empty before that.
-    pub outputs: Vec<(WlOutput, String)>,
+    outputs: Vec<Output>,
 }
+
+impl AsMut<Vec<Output>> for State {
+    fn as_mut(&mut self) -> &mut Vec<Output> {
+        &mut self.outputs
+    }
+}
+
+delegate_dispatch!(State: [WlOutput: ()] => Output);
 
 /// The connection the listing ran on, kept open so the matched handle stays
 /// valid for the copy that follows.
-#[expect(
-    dead_code,
-    reason = "the grab does not use the connection yet"
-)]
 pub(super) struct Listing {
     pub conn: Connection,
-    pub queue: EventQueue<State>,
-    pub globals: GlobalList,
-    pub state: State,
+    pub globals: Globals,
+    state: State,
 }
 
 /// The matched wlr entry: what placement can tell without compositor IPC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WlrGame {
     pub fullscreen: bool,
-    /// `wl_output` names of the outputs the window is on.
     pub outputs: Vec<String>,
 }
 
 pub(super) struct Game {
-    /// Absent when the compositor has no `ext_foreign_toplevel_list_v1`.
     pub ext: Option<ExtForeignToplevelHandleV1>,
-    /// Absent when the compositor has no `zwlr_foreign_toplevel_manager_v1`.
     pub wlr: Option<WlrGame>,
 }
 
-/// Bind both toplevel lists where offered and wait until every handle has sent
-/// its `done`.
 pub(super) fn list() -> Result<Listing, String> {
-    let conn = Connection::connect_to_env()
-        .map_err(|e| format!("Cannot connect to the Wayland compositor: {e}"))?;
-    let (globals, mut queue) = registry_queue_init::<State>(&conn)
-        .map_err(|e| format!("Cannot read the Wayland globals: {e}"))?;
+    let (conn, globals) = wayland::connect()?;
+    let mut queue = conn.new_event_queue();
     let qh = queue.handle();
-    let mut state = State::default();
     // Outputs first: `output_enter` is only sent for outputs the client has
     // already bound, and not every compositor resends it on a later bind.
-    for g in globals.contents().clone_list() {
-        if g.interface == WlOutput::interface().name {
-            let output: WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, ());
-            state.outputs.push((output, String::new()));
-        }
-    }
-    let ext: Option<ExtForeignToplevelListV1> = globals.bind(&qh, 1..=1, ()).ok();
-    let wlr: Option<ZwlrForeignToplevelManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
+    let mut state = State {
+        outputs: globals.outputs(&qh),
+        ..State::default()
+    };
+    let ext: Option<ExtForeignToplevelListV1> = globals.bind(&qh, 1..=1).ok();
+    let wlr: Option<ZwlrForeignToplevelManagerV1> = globals.bind(&qh, 1..=3).ok();
     if ext.is_none() && wlr.is_none() {
         return Err("The compositor lists no toplevels".into());
     }
     // Each handle's initial events arrive in one burst, so one roundtrip
     // normally ends with every `done`; the bound covers a slow compositor.
     for _ in 0..5 {
-        queue
-            .roundtrip(&mut state)
-            .map_err(|e| format!("Wayland roundtrip failed: {e}"))?;
+        wayland::roundtrip(&conn, &mut queue, &mut state)?;
         let ext_done = state.ext.iter().all(|(_, e)| e.done);
         if ext_done && state.wlr.iter().all(|(_, e)| e.done) {
             break;
@@ -139,7 +125,6 @@ pub(super) fn list() -> Result<Listing, String> {
     }
     Ok(Listing {
         conn,
-        queue,
         globals,
         state,
     })
@@ -172,8 +157,8 @@ impl Listing {
                 outputs: entry
                     .outputs
                     .iter()
-                    .filter_map(|o| self.state.outputs.iter().find(|(out, _)| out == o))
-                    .map(|(_, name)| name.clone())
+                    .filter_map(|o| self.state.outputs.iter().find(|out| out.proxy == *o))
+                    .map(|out| out.name.clone())
                     .collect(),
             }
         });
@@ -181,36 +166,7 @@ impl Listing {
     }
 
     pub fn game_or_err(&self) -> Result<Game, String> {
-        self.game().ok_or_else(|| NOT_FOUND.into())
-    }
-}
-
-impl Dispatch<WlRegistry, GlobalListContents> for State {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<WlOutput, ()> for State {
-    fn event(
-        state: &mut Self,
-        output: &WlOutput,
-        event: wl_output::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_output::Event::Name { name } = event {
-            if let Some((_, n)) = state.outputs.iter_mut().find(|(o, _)| o == output) {
-                *n = name;
-            }
-        }
+        self.game().ok_or_else(|| WINDOW_NOT_FOUND.into())
     }
 }
 
@@ -320,6 +276,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wayland_client::Proxy;
 
     fn window(app_id: &str, title: &str) -> Candidate {
         Candidate {

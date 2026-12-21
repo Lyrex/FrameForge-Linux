@@ -1,27 +1,22 @@
 //! Copying the game's whole output with `zwlr_screencopy_v1`, for compositors
 //! without toplevel capture, and cropping the frame to the game.
 
-use std::os::fd::AsFd;
-use std::os::unix::fs::FileExt;
-
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{
     wl_buffer::WlBuffer,
-    wl_callback::{self, WlCallback},
-    wl_output::{self, Transform, WlOutput},
-    wl_registry::WlRegistry,
+    wl_output::{Transform, WlOutput},
     wl_shm::{self, WlShm},
     wl_shm_pool::WlShmPool,
 };
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_client::{
+    delegate_dispatch, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
-use super::copy::{dispatch_until, memfd};
-use super::pixels;
-use super::place::{self, Rect};
+use super::wayland::{self, dispatch_until, ignore_events, Output, ShmBuffer};
+use super::{pixels, place, Rect};
 
 /// A copied output frame as packed BGRA, in the buffer's own orientation.
 struct Frame<'a> {
@@ -74,8 +69,8 @@ fn crop(frame: &Frame, rect: Rect, output: Rect) -> Result<(Vec<u8>, u32, u32), 
     let (up_w, up_h) = if dx.0 == 0 { (h, w) } else { (w, h) };
     let sx = up_w as f64 / f64::from(output[2]);
     let sy = up_h as f64 / f64::from(output[3]);
-    // The window's own size, rounded, rather than the difference of two
-    // rounded edges: that is the size a window copy of it has.
+    // The span is the window's own size rounded, which is the size a window
+    // copy of it has. Subtracting two rounded edges can be a pixel off.
     let span = |at: i32, size: i32, origin: i32, scale: f64, max: i64| {
         let start = (f64::from(at - origin) * scale).round() as i64;
         let end = start + (f64::from(size) * scale).round() as i64;
@@ -100,7 +95,6 @@ fn crop(frame: &Frame, rect: Rect, output: Rect) -> Result<(Vec<u8>, u32, u32), 
     Ok((out, (x1 - x0) as u32, (y1 - y0) as u32))
 }
 
-/// A `wl_shm` buffer the compositor offered.
 #[derive(Clone, Copy, Debug)]
 struct Shape {
     format: WEnum<wl_shm::Format>,
@@ -111,10 +105,7 @@ struct Shape {
 
 #[derive(Default)]
 struct Capture {
-    /// Every output with its `wl_output.name` and transform.
-    outputs: Vec<(WlOutput, String, WEnum<Transform>)>,
-    synced: bool,
-    /// Every `wl_shm` buffer the compositor offered.
+    outputs: Vec<Output>,
     offered: Vec<Shape>,
     buffer_done: bool,
     y_invert: bool,
@@ -122,64 +113,61 @@ struct Capture {
     failed: bool,
 }
 
-/// The first offered buffer in a format `pixels` converts.
-fn usable(offered: &[Shape]) -> Result<Shape, String> {
-    offered
+impl AsMut<Vec<Output>> for Capture {
+    fn as_mut(&mut self) -> &mut Vec<Output> {
+        &mut self.outputs
+    }
+}
+
+fn usable(offered: &[Shape]) -> Result<(Shape, wl_shm::Format), String> {
+    if offered.is_empty() {
+        return Err("The compositor offers no shared-memory buffer for the output".into());
+    }
+    let formats: Vec<_> = offered.iter().map(|s| s.format).collect();
+    let format = pixels::first_accepted(&formats)?;
+    let shape = offered
         .iter()
-        .find(|s| matches!(s.format, WEnum::Value(f) if pixels::accepts(f)))
-        .copied()
-        .ok_or_else(|| {
-            if offered.is_empty() {
-                "The compositor offers no shared-memory buffer for the output".into()
-            } else {
-                let formats: Vec<_> = offered.iter().map(|s| s.format).collect();
-                format!("The compositor offers no usable pixel format for the output: {formats:?}")
-            }
-        })
+        .find(|s| s.format == WEnum::Value(format))
+        .expect("the format was picked from these buffers");
+    Ok((*shape, format))
 }
 
 const FAILED: &str = "The compositor failed the output copy";
 
+fn failed_message(hyprland: bool) -> String {
+    if hyprland {
+        format!("{FAILED}. Hyprland may need a screen-copy permission granted for FrameForge")
+    } else {
+        FAILED.into()
+    }
+}
+
 /// Copy the game's output once and return the game's part as packed BGRA
 /// with its size.
 pub(super) fn grab() -> Result<(Vec<u8>, u32, u32), String> {
-    let placed = place::locate()?;
-    let conn = Connection::connect_to_env()
-        .map_err(|e| format!("Cannot connect to the Wayland compositor: {e}"))?;
-    let (globals, mut queue) = registry_queue_init::<Capture>(&conn)
-        .map_err(|e| format!("Cannot read the Wayland globals: {e}"))?;
+    let (placed, _) = place::locate()?;
+    let (conn, globals) = wayland::connect()?;
+    let mut queue = conn.new_event_queue();
     let qh = queue.handle();
-    let missing = |what: &str, e| format!("The compositor cannot copy an output: {what}: {e}");
-    let manager: ZwlrScreencopyManagerV1 = globals
-        .bind(&qh, 1..=3, ())
-        .map_err(|e| missing("zwlr_screencopy_manager_v1", e))?;
-    let shm: WlShm = globals
-        .bind(&qh, 1..=2, ())
-        .map_err(|e| missing("wl_shm", e))?;
-
-    let mut state = Capture::default();
-    for g in globals.contents().clone_list() {
-        if g.interface == WlOutput::interface().name {
-            // Version 4 added the name.
-            let output: WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, ());
-            state
-                .outputs
-                .push((output, String::new(), WEnum::Unknown(0)));
-        }
-    }
-    let _sync = conn.display().sync(&qh, ());
-    dispatch_until(&mut queue, &mut state, |s| s.synced)?;
-    let (output, _, transform) = state
+    let manager: ZwlrScreencopyManagerV1 = globals.bind(&qh, 1..=3)?;
+    let shm: WlShm = globals.bind(&qh, 1..=2)?;
+    let mut state = Capture {
+        outputs: globals.outputs(&qh),
+        ..Capture::default()
+    };
+    wayland::roundtrip(&conn, &mut queue, &mut state)?;
+    let output = state
         .outputs
         .iter()
-        .find(|(_, name, _)| *name == placed.output)
+        .find(|o| o.name == placed.output)
         .ok_or_else(|| format!("The compositor lists no output {}", placed.output))?;
-    let transform = transform
+    let transform = output
+        .transform
         .into_result()
         .map_err(|e| format!("Unknown output transform {e:?}"))?;
 
-    let frame = manager.capture_output(0, output, &qh, ());
-    let result = copy(&mut queue, &mut state, &frame, &shm);
+    let frame = manager.capture_output(0, &output.proxy, &qh, ());
+    let result = copy_frame(&mut queue, &mut state, &frame, &shm);
     frame.destroy();
     let (bgra, width, height) = result?;
     crop(
@@ -195,60 +183,34 @@ pub(super) fn grab() -> Result<(Vec<u8>, u32, u32), String> {
     )
 }
 
-fn copy(
-    queue: &mut wayland_client::EventQueue<Capture>,
+fn copy_frame(
+    queue: &mut EventQueue<Capture>,
     state: &mut Capture,
     frame: &ZwlrScreencopyFrameV1,
     shm: &WlShm,
 ) -> Result<(Vec<u8>, u32, u32), String> {
     let qh = queue.handle();
+    let failed = || {
+        let hyprland =
+            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty());
+        failed_message(hyprland)
+    };
     // Before version 3 the one `buffer` event is all there is.
     let old = frame.version() < 3;
     dispatch_until(queue, state, |s| {
         s.failed || s.buffer_done || (old && !s.offered.is_empty())
     })?;
     if state.failed {
-        return Err(FAILED.into());
+        return Err(failed());
     }
-    let Shape {
-        format,
-        width,
-        height,
-        stride,
-    } = usable(&state.offered)?;
-    let len = u64::from(stride) * u64::from(height);
-    let len = usize::try_from(len)
-        .ok()
-        .filter(|&l| l > 0 && i32::try_from(l).is_ok())
-        .ok_or_else(|| format!("The output has an unusable size: {width}×{height}"))?;
-    let file = memfd(len)?;
-    let pool = shm.create_pool(file.as_fd(), len as i32, &qh, ());
-    let buffer = pool.create_buffer(
-        0,
-        width as i32,
-        height as i32,
-        stride as i32,
-        // `usable` only returns formats `pixels` converts.
-        match format {
-            WEnum::Value(f) => f,
-            WEnum::Unknown(_) => return Err("Unknown pixel format".into()),
-        },
-        &qh,
-        (),
-    );
-    frame.copy(&buffer);
-    let waited = dispatch_until(queue, state, |s| s.ready || s.failed);
-    buffer.destroy();
-    pool.destroy();
-    waited?;
+    let (shape, format) = usable(&state.offered)?;
+    let buffer = ShmBuffer::new(shm, &qh, (shape.width, shape.height, shape.stride), format)?;
+    frame.copy(&buffer.buffer);
+    dispatch_until(queue, state, |s| s.ready || s.failed)?;
     if state.failed {
-        return Err(FAILED.into());
+        return Err(failed());
     }
-    let mut raw = vec![0u8; len];
-    file.read_exact_at(&mut raw, 0)
-        .map_err(|e| format!("Cannot read the copied frame: {e}"))?;
-    let bgra = pixels::to_bgra(&raw, width, height, stride, format)?;
-    Ok((bgra, width, height))
+    Ok((buffer.to_bgra()?, shape.width, shape.height))
 }
 
 impl Dispatch<ZwlrScreencopyFrameV1, ()> for Capture {
@@ -286,72 +248,8 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for Capture {
     }
 }
 
-impl Dispatch<WlOutput, ()> for Capture {
-    fn event(
-        state: &mut Self,
-        output: &WlOutput,
-        event: wl_output::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some((_, name, transform)) = state.outputs.iter_mut().find(|(o, ..)| o == output)
-        else {
-            return;
-        };
-        match event {
-            wl_output::Event::Name { name: n } => *name = n,
-            wl_output::Event::Geometry { transform: t, .. } => *transform = t,
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<WlCallback, ()> for Capture {
-    fn event(
-        state: &mut Self,
-        _: &WlCallback,
-        event: wl_callback::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_callback::Event::Done { .. } = event {
-            state.synced = true;
-        }
-    }
-}
-
-impl Dispatch<WlRegistry, GlobalListContents> for Capture {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: wayland_client::protocol::wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-/// Objects whose events carry nothing this copy uses.
-macro_rules! ignore_events {
-    ($($proxy:ty),*) => {$(
-        impl Dispatch<$proxy, ()> for Capture {
-            fn event(
-                _: &mut Self,
-                _: &$proxy,
-                _: <$proxy as Proxy>::Event,
-                _: &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-            }
-        }
-    )*};
-}
-
-ignore_events!(ZwlrScreencopyManagerV1, WlShm, WlShmPool, WlBuffer);
+delegate_dispatch!(Capture: [WlOutput: ()] => Output);
+ignore_events!(Capture: ZwlrScreencopyManagerV1, WlShm, WlShmPool, WlBuffer);
 
 #[cfg(test)]
 mod tests {
@@ -398,7 +296,7 @@ mod tests {
     #[test]
     fn the_first_convertible_buffer_is_used() {
         use wl_shm::Format::{Rgb565, Xbgr8888, Xrgb8888};
-        let picked = usable(&[shape(Rgb565), shape(Xbgr8888), shape(Xrgb8888)]).unwrap();
+        let (picked, _) = usable(&[shape(Rgb565), shape(Xbgr8888), shape(Xrgb8888)]).unwrap();
         assert_eq!(picked.format, WEnum::Value(Xbgr8888));
     }
 
@@ -407,6 +305,16 @@ mod tests {
         let err = usable(&[shape(wl_shm::Format::Rgb565)]).unwrap_err();
         assert!(err.contains("Rgb565"), "{err}");
         assert!(usable(&[]).unwrap_err().contains("no shared-memory"));
+    }
+
+    #[test]
+    fn a_failed_copy_on_hyprland_names_the_permission() {
+        assert_eq!(failed_message(false), FAILED);
+        let hint = failed_message(true);
+        assert!(
+            hint.starts_with(FAILED) && hint.contains("permission"),
+            "{hint}"
+        );
     }
 
     #[test]
@@ -433,15 +341,14 @@ mod tests {
         // 4×2 logical, 6×3 pixels: scale 1.5.
         let px = gradient(6, 3);
         let (out, w, h) = crop(&frame(&px, 6, 3), [2, 0, 2, 2], [0, 0, 4, 2]).unwrap();
-        // x: 3 to 6; y: 0 to 3.
         assert_eq!((w, h), (3, 3));
         assert_eq!(&out[..4], [3, 0, 0, 255]);
         assert_eq!(&out[out.len() - 4..], [5, 2, 0, 255]);
     }
 
     #[test]
-    fn the_scale_is_the_frame_over_the_logical_size_not_an_integer() {
-        // A 1066×600 logical output copied as 1600×900.
+    fn the_scale_is_the_frame_over_the_logical_size() {
+        // A 1066×600 logical output copied as 160×90.
         let px = gradient(160, 90);
         let (_, w, h) = crop(&frame(&px, 160, 90), [0, 0, 1066, 600], [0, 0, 1066, 600]).unwrap();
         assert_eq!((w, h), (160, 90));
@@ -481,8 +388,7 @@ mod tests {
     }
 
     /// The picture `ABC / DEF` as the compositor's transform leaves it in the
-    /// buffer, each read back upright. Rotations turn the picture
-    /// counter-clockwise, flipped ones mirror it left to right first.
+    /// buffer, each read back upright.
     #[test]
     fn every_output_transform_reads_back_upright() {
         let cases: [(Transform, &[&str]); 8] = [
