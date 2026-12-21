@@ -467,12 +467,15 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                 }
             }
             let _ = app.emit(events::FF_STATUS, "📷 OCR scanning...");
-            let result = log_watcher::capture_reward_items(
+            let (result, capture_error) = match log_watcher::capture_reward_items(
                 &app,
                 Arc::clone(&cat),
                 Arc::clone(&squad_arc),
                 Arc::clone(&names_arc),
-            ).await;
+            ).await {
+                Ok(result) => (Some(result), String::new()),
+                Err(error) => (None, error),
+            };
             if result.is_some() && !screenshot_saved {
                 log_watcher::save_reward_screenshot(&app, &diag_arc);
                 screenshot_saved = true;
@@ -651,9 +654,9 @@ fn spawn_reward_ocr(task: RewardOcrTask) {
                         },
                     )
                 }
-                // ⚠️ Warframe window not found
+                // ⚠️ Capture failed
                 None => {
-                    log_watcher::log_reward_capture_failed(&app, attempt, &ts, &slog, &lpath)
+                    log_watcher::log_reward_capture_failed(&app, attempt, &ts, &capture_error, &slog, &lpath)
                 }
             };
 
