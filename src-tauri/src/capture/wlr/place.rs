@@ -476,13 +476,6 @@ impl Dispatch<ZxdgOutputV1, ()> for Layout {
 }
 
 /// The game's logical rect, its output and that output's logical rect.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the output crop does not use the logical rect yet"
-    )
-)]
 pub(super) fn locate() -> Result<Placement, String> {
     locate_counted().map(|(placed, _)| placed)
 }
