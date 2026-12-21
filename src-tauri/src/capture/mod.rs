@@ -86,14 +86,12 @@ fn game_is_native_wayland() -> bool {
     })
 }
 
-/// Probe for the platform capabilities.
 pub fn capture_situation() -> CaptureSituation {
     situation(x11::window_exists(), game_is_native_wayland, kde::interfaces_present)
 }
 
 /// Run an X11 operation, and consult the process only when it found no window,
-/// so the X11 path costs one connection and one lookup. Returns the backend that
-/// answered alongside the result.
+/// so the X11 path costs one connection and one lookup.
 fn with_backend<T>(
     x11_op: fn() -> Result<T, String>,
     kde_op: fn() -> Result<T, String>,
@@ -113,7 +111,6 @@ fn with_backend<T>(
     }
 }
 
-/// Grab the whole game window as BGRA.
 fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
     with_backend(x11::grab_bgra, kde::grab_bgra).1
 }

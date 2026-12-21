@@ -36,7 +36,7 @@ const SELECT_CLASS = "shrink-0 cursor-pointer rounded-5 border border-border bg-
 const STEP_BTN_CLASS = "flex min-w-0 cursor-pointer items-center justify-center border-0 border-border bg-white/3 p-0 text-6 leading-none text-muted first:border-b hover:bg-accent/18 hover:text-accent focus-visible:outline focus-visible:outline-accent focus-visible:-outline-offset-1";
 const DEBUG_TABLE_CLASS = "grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-2 gap-y-3";
 const CAPTURE_LABELS = {
-  x11: "X11 (the game runs through XWayland or X11)",
+  x11: "X11 (the game runs through XWayland or X11, or is not running)",
   kdeWayland: "KDE Wayland (native Wayland game)",
   unsupportedWayland: "Native Wayland game on a desktop FrameForge cannot capture. Needs KDE Plasma 6.8 or newer, or remove the Proton Wayland launch option.",
 };
