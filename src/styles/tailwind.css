@@ -212,7 +212,7 @@
 
 /* Document context for the transparent Tauri overlay windows. Every window loads
    index.html, so Vite puts all CSS in one bundle: html and #root keep the app
-   background (Overlay.tsx clears them per window) while body stays transparent. */
+   background (App.tsx clears them in the overlays) while body stays transparent. */
 body {
   background: transparent !important;
   overflow: hidden;

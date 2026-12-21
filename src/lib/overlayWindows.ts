@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { LogicalPosition, LogicalSize, availableMonitors } from "@tauri-apps/api/window";
+import { LogicalPosition, LogicalSize, availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
 import { ensureRivenWindow, rivenPlacement } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
@@ -16,12 +16,14 @@ let rewardPreviewRequest = 0;
 let pickPreviewRequest = 0;
 let rivenPreviewRequest = 0;
 
-async function rectOrScreen(): Promise<Rect> {
+/** The game window, else a monitor, in physical pixels. */
+export async function rectOrScreen(): Promise<Rect> {
   try {
     return await invoke<Rect>("get_warframe_window_rect");
   } catch {
     try {
-      const m = (await availableMonitors())[0];
+      // sway's XWayland marks no monitor as primary.
+      const m = (await primaryMonitor()) ?? (await availableMonitors())[0];
       if (m) return [m.position.x, m.position.y, m.size.width, m.size.height];
     } catch {}
     return [0, 0, 1920, 1080];
