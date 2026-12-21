@@ -6,6 +6,7 @@
 mod copy;
 mod pixels;
 mod place;
+mod screencopy;
 mod toplevels;
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -16,18 +17,24 @@ use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplev
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1;
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
-/// Copying the game window needs all three ext globals. `zwlr_screencopy`
-/// alone copies the game's output, which is enough for a placed game.
-fn can_capture<'a>(mut interfaces: impl Iterator<Item = &'a str> + Clone) -> bool {
-    let has = |name: &str| interfaces.clone().any(|i| i == name);
-    let window_copy = [
+/// Copying the game window needs all three ext globals.
+fn offers_window_copy<'a>(interfaces: impl Iterator<Item = &'a str> + Clone) -> bool {
+    [
         ExtForeignToplevelListV1::interface().name,
         ExtForeignToplevelImageCaptureSourceManagerV1::interface().name,
         ExtImageCopyCaptureManagerV1::interface().name,
     ]
     .into_iter()
-    .all(has);
-    window_copy || interfaces.any(|i| i == ZwlrScreencopyManagerV1::interface().name)
+    .all(|name| interfaces.clone().any(|i| i == name))
+}
+
+/// `zwlr_screencopy` alone copies the game's output, which is enough for a
+/// placed game.
+fn can_capture<'a>(interfaces: impl Iterator<Item = &'a str> + Clone) -> bool {
+    offers_window_copy(interfaces.clone())
+        || interfaces
+            .into_iter()
+            .any(|i| i == ZwlrScreencopyManagerV1::interface().name)
 }
 
 struct Registry;
@@ -44,16 +51,18 @@ impl Dispatch<WlRegistry, GlobalListContents> for Registry {
     }
 }
 
+/// The interface names the compositor offers.
+fn offered_interfaces() -> Result<Vec<String>, String> {
+    let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
+    let (globals, _) = registry_queue_init::<Registry>(&conn).map_err(|e| e.to_string())?;
+    let list = globals.contents().clone_list();
+    Ok(list.into_iter().map(|g| g.interface).collect())
+}
+
 /// Whether the compositor offers a way to capture the game.
 pub(super) fn interfaces_present() -> bool {
-    let globals = Connection::connect_to_env()
-        .map_err(|e| e.to_string())
-        .and_then(|conn| registry_queue_init::<Registry>(&conn).map_err(|e| e.to_string()));
-    match globals {
-        Ok((globals, _)) => {
-            let list = globals.contents().clone_list();
-            can_capture(list.iter().map(|g| g.interface.as_str()))
-        }
+    match offered_interfaces() {
+        Ok(list) => can_capture(list.iter().map(String::as_str)),
         Err(e) => {
             tracing::debug!("No Wayland compositor to probe: {e}");
             false
@@ -61,12 +70,24 @@ pub(super) fn interfaces_present() -> bool {
     }
 }
 
+/// The game window where the compositor can copy one, else its output
+/// cropped to the game.
 pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    let listing = toplevels::list()?;
-    let handle = listing.game_or_err()?.ext.ok_or(
-        "Copying a single window needs ext_foreign_toplevel_list_v1, which this compositor lacks",
-    )?;
-    copy::grab(&listing, &handle)
+    let interfaces = offered_interfaces()?;
+    let has = |name: &str| interfaces.iter().any(|i| i == name);
+    if offers_window_copy(interfaces.iter().map(String::as_str)) {
+        let listing = toplevels::list()?;
+        match listing.game_or_err()?.ext {
+            Some(handle) => return copy::grab(&listing, &handle),
+            // The game is only known to the wlr list, which has no handle to copy.
+            None if !has(ZwlrScreencopyManagerV1::interface().name) => return Err(
+                "The compositor lists the game without a handle to copy and offers no output copy"
+                    .into(),
+            ),
+            None => {}
+        }
+    }
+    screencopy::grab()
 }
 
 /// The game's rect in XWayland pixels.
@@ -94,6 +115,19 @@ mod tests {
         assert!(can_capture(
             ["wl_shm", "zwlr_screencopy_manager_v1"].into_iter()
         ));
+    }
+
+    #[test]
+    fn a_missing_toplevel_source_falls_back_to_the_output() {
+        // sway 1.11 and niri: an output source, no toplevel source.
+        let sway_1_11 = [
+            "ext_foreign_toplevel_list_v1",
+            "ext_image_copy_capture_manager_v1",
+            "zwlr_screencopy_manager_v1",
+        ];
+        assert!(!offers_window_copy(sway_1_11.into_iter()));
+        assert!(can_capture(sway_1_11.into_iter()));
+        assert!(offers_window_copy(WINDOW_COPY.into_iter()));
     }
 
     #[test]
