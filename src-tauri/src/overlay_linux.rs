@@ -2,11 +2,10 @@
 // Linux overlay placement
 // ==============================================================================
 //
-// The relic band and the riven panel are ordinary Tauri windows that have to
-// behave like game overlays: above a fullscreen client, undecorated, never
+// The overlays are ordinary Tauri windows that have to behave like it: above a fullscreen client, undecorated, never
 // stealing focus, and — for the band — invisible to the pointer. On Linux none
 // of that comes from Tauri's window options alone. It comes from EWMH
-// properties set on the X11 window, which this module writes.
+// properties and attributes of the X11 window, which this module writes.
 //
 // Two facts drive the whole design.
 //
@@ -16,14 +15,14 @@
 // game while `xprop` reports the property present. The window has to be
 // unmapped when the properties are written and mapped afterwards. Since the X11
 // id only exists once the window has been realised, that makes the full
-// sequence show, unmap, write, map.
+// sequence realise, unmap, write, map.
 //
-// The second is that a window type is enough on its own. `_NET_WM_STATE_ABOVE`
+// The second is that on KDE a window type is enough. `_NET_WM_STATE_ABOVE`
 // cannot win against a fullscreen client, because KWin promotes the focused
 // fullscreen window above every keep-above window. `_NET_WM_WINDOW_TYPE_DOCK`
 // loses for the same reason. KDE's critical-notification type lands in a layer
-// above both, which is why it is worth a KDE-specific atom. Other Wayland
-// compositors have no such type; there the overlay is an unmanaged window.
+// above both, which is why it is worth a KDE-specific atom. On Wayland
+// compositors without such a type the overlay is an unmanaged window instead.
 
 use gtk::prelude::WidgetExt;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -37,7 +36,6 @@ use crate::capture::x11::x11_connect;
 // The window type
 // ==============================================================================
 
-/// How an overlay gets above a fullscreen game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stacking {
     window_type: &'static str,
@@ -242,12 +240,11 @@ fn xid(window: &WebviewWindow) -> Option<u32> {
 /// itself hidden is the one where nobody maps it again afterwards, leaving the
 /// hints on a window the compositor already took under management unhinted.
 pub(crate) enum AfterHinting {
-    /// Leave the window down. The relic band is parked off screen at startup and
-    /// the show that brings it up for a real fissure is the map that reads the
-    /// hints, so it needs no cycle of its own.
+    /// Leave the window down. The overlays made at startup stay hidden until the
+    /// game calls for them, and that show is the map that reads the hints.
     LeaveHidden,
-    /// Put the window back up. The riven panel is on screen from the moment it
-    /// exists, so the only map that can read its hints is one we perform.
+    /// Put the window up. The riven panel is created hidden when it is wanted, so
+    /// the map that reads its hints is one we perform.
     ShowAgain,
 }
 
@@ -291,7 +288,6 @@ fn hint_on_main_thread(window: &WebviewWindow, after: AfterHinting) {
     std::thread::spawn(move || {
         if let Err(e) = apply_hints(xid, stacking_from(|key| std::env::var(key).ok())) {
             warn!(window = window.label(), error = %e, "applying overlay hints failed");
-            return;
         }
         if matches!(after, AfterHinting::LeaveHidden) {
             return;
@@ -350,8 +346,8 @@ mod tests {
     }
 
     /// Hyprland sets `XDG_CURRENT_DESKTOP=Hyprland`, but a session started from
-    /// a Plasma-configured user account can carry a stale KDE value, and neither
-    /// Hyprland nor Sway would know what to do with KDE's atom.
+    /// a Plasma-configured user account can carry a stale KDE value, and none
+    /// of these compositors knows KDE's atom.
     #[test]
     fn a_compositor_that_names_itself_does_not_get_kdes_atom() {
         for signature in ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET"] {
