@@ -69,7 +69,7 @@ wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
-xcb = "1.7"
+xcb = { version = "1.7", features = ["randr"] }
 zbus = "5.19"
 
 [dev-dependencies]

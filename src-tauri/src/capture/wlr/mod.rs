@@ -3,6 +3,7 @@
 //! COSMIC). Each call opens its own Wayland connection: captures run at most a
 //! couple of times a second, and nothing outlives a compositor restart.
 
+mod place;
 mod toplevels;
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -65,11 +66,7 @@ pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
 
 /// The game's rect in XWayland pixels.
 pub(super) fn window_rect() -> Result<[i32; 4], String> {
-    toplevels::list()?.game_or_err()?;
-    Err(
-        "Placing overlays over a native Wayland game on this compositor is not available yet"
-            .into(),
-    )
+    place::xwayland_rect()
 }
 
 #[cfg(test)]
