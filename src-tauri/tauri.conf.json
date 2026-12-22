@@ -102,7 +102,8 @@
           "libtesseract5"
         ],
         "recommends": [
-          "libgtk-layer-shell0"
+          "libgtk-layer-shell0",
+          "libpipewire-0.3-0t64 | libpipewire-0.3-0"
         ]
       },
       "rpm": {
@@ -110,7 +111,8 @@
           "tesseract"
         ],
         "recommends": [
-          "gtk-layer-shell"
+          "gtk-layer-shell",
+          "pipewire-libs"
         ]
       }
     }

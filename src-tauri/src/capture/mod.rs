@@ -3,6 +3,7 @@
 //! below are written once on top of the grab.
 
 mod kde;
+mod portal;
 mod wlr;
 pub(crate) mod x11;
 
@@ -19,16 +20,18 @@ pub enum CaptureSituation {
     /// A native Wayland game on a compositor offering the wlroots-family
     /// capture protocols.
     Wlroots,
-    /// A native Wayland game on a desktop offering neither KDE's capture
-    /// interfaces nor the wlroots-family ones, such as GNOME.
+    /// A native Wayland game on a desktop that shares windows only through its
+    /// portal dialog, such as GNOME.
+    Portal,
+    /// A native Wayland game on a desktop offering none of these.
     UnsupportedWayland,
 }
 
 const WINDOW_NOT_FOUND: &str = "Warframe window not found";
 
 const UNSUPPORTED_WAYLAND_MESSAGE: &str = "Warframe is running as a native Wayland client. \
-FrameForge can capture that only on KDE Plasma 6.8 or newer and on \
-wlroots-family compositors (sway, Hyprland, niri, river, labwc, COSMIC). Remove the \
+This desktop offers FrameForge no way to capture it: neither KDE Plasma 6.8's or the \
+wlroots family's interfaces, nor a screen-sharing portal with PipeWire. Remove the \
 PROTON_ENABLE_WAYLAND=1 / PROTON_USE_WAYLAND=1 launch option so the game runs through XWayland.";
 
 /// Which Wine graphics driver the game process has mapped: `Some(true)` for
@@ -54,6 +57,7 @@ fn situation(
     wayland_driver: impl FnOnce() -> bool,
     kde: impl FnOnce() -> bool,
     wlroots: impl FnOnce() -> bool,
+    portal: impl FnOnce() -> bool,
 ) -> CaptureSituation {
     if x11_window || !wayland_driver() {
         CaptureSituation::X11
@@ -61,6 +65,8 @@ fn situation(
         CaptureSituation::KdeWayland
     } else if wlroots() {
         CaptureSituation::Wlroots
+    } else if portal() {
+        CaptureSituation::Portal
     } else {
         CaptureSituation::UnsupportedWayland
     }
@@ -103,6 +109,7 @@ pub fn capture_situation() -> CaptureSituation {
         game_is_native_wayland,
         kde::interfaces_present,
         wlr::interfaces_present,
+        portal::available,
     )
 }
 
@@ -112,6 +119,7 @@ fn with_backend<T>(
     x11_op: fn() -> Result<T, String>,
     kde_op: fn() -> Result<T, String>,
     wlr_op: fn() -> Result<T, String>,
+    portal_op: fn() -> Result<T, String>,
 ) -> (CaptureSituation, Result<T, String>) {
     match x11_op() {
         Err(e) if x11::no_window(&e) => {
@@ -120,10 +128,12 @@ fn with_backend<T>(
                 game_is_native_wayland,
                 kde::interfaces_present,
                 wlr::interfaces_present,
+                portal::available,
             ) {
                 CaptureSituation::X11 => (CaptureSituation::X11, Err(e)),
                 CaptureSituation::KdeWayland => (CaptureSituation::KdeWayland, kde_op()),
                 CaptureSituation::Wlroots => (CaptureSituation::Wlroots, wlr_op()),
+                CaptureSituation::Portal => (CaptureSituation::Portal, portal_op()),
                 CaptureSituation::UnsupportedWayland => (
                     CaptureSituation::UnsupportedWayland,
                     Err(UNSUPPORTED_WAYLAND_MESSAGE.into()),
@@ -134,8 +144,14 @@ fn with_backend<T>(
     }
 }
 
+/// Let the player pick the game's window in the desktop's share dialog.
+#[tauri::command(async)]
+pub fn choose_shared_window() {
+    portal::choose_window();
+}
+
 fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
-    with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra).1
+    with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra, portal::grab_bgra).1
 }
 
 /// The game's window geometry as `[x, y, w, h]`, in the pixels the overlays
@@ -145,7 +161,7 @@ pub fn warframe_window_rect() -> Result<[i32; 4], String> {
     if crate::overlay_layer::active() {
         return wlr::window_rect();
     }
-    with_backend(x11::window_rect, kde::window_rect, wlr::window_rect).1
+    with_backend(x11::window_rect, kde::window_rect, wlr::window_rect, portal::window_rect).1
 }
 
 pub fn capture_warframe_pixels() -> Result<(Vec<u8>, u32, u32), String> {
@@ -179,7 +195,7 @@ pub fn capture_screen_for_diagnostics_half() -> Result<(Vec<u8>, u32, u32), Stri
 /// squad list and chat box from the OCR input.
 #[tracing::instrument(level = "info", skip_all)]
 pub fn capture_warframe_reward_area() -> Result<(Vec<u8>, u32, u32, u32, String), String> {
-    let (situation, grab) = with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra);
+    let (situation, grab) = with_backend(x11::grab_bgra, kde::grab_bgra, wlr::grab_bgra, portal::grab_bgra);
     let (mut pixels, width, full_h) = grab?;
     let cap_h = ((full_h as f32 * 0.80) as u32).max(1);
     pixels.truncate((width * cap_h * 4) as usize);
@@ -187,6 +203,7 @@ pub fn capture_warframe_reward_area() -> Result<(Vec<u8>, u32, u32, u32, String)
     let backend = match situation {
         CaptureSituation::X11 => "xcb/X11",
         CaptureSituation::Wlroots => "wlroots Wayland",
+        CaptureSituation::Portal => "portal",
         _ => "KDE Wayland",
     };
     let info =
@@ -227,32 +244,32 @@ mod tests {
 
     #[test]
     fn x11_window_beats_maps_without_reading_them() {
-        let s = situation(true, || panic!("maps read"), || true, || true);
+        let s = situation(true, || panic!("maps read"), || true, || true, || true);
         assert_eq!(s, CaptureSituation::X11);
     }
 
     #[test]
     fn wayland_game_without_a_capturing_compositor_is_unsupported() {
         assert_eq!(
-            situation(false, || true, || false, || false),
+            situation(false, || true, || false, || false, || false),
             CaptureSituation::UnsupportedWayland
         );
     }
 
     #[test]
     fn kde_wins_over_wlroots_without_probing_it() {
-        let s = situation(false, || true, || true, || panic!("wlroots probed"));
+        let s = situation(false, || true, || true, || panic!("wlroots probed"), || panic!("portal probed"));
         assert_eq!(s, CaptureSituation::KdeWayland);
     }
 
     #[test]
     fn wayland_game_on_a_wlroots_compositor_is_wlroots() {
-        assert_eq!(situation(false, || true, || false, || true), CaptureSituation::Wlroots);
+        assert_eq!(situation(false, || true, || false, || true, || panic!("portal probed")), CaptureSituation::Wlroots);
     }
 
     #[test]
     fn x11_game_probes_no_compositor() {
-        let s = situation(false, || false, || panic!("kde probed"), || panic!("wlroots probed"));
+        let s = situation(false, || false, || panic!("kde probed"), || panic!("wlroots probed"), || panic!("portal probed"));
         assert_eq!(s, CaptureSituation::X11);
     }
 
@@ -275,5 +292,11 @@ mod tests {
         assert!(!cached_by_pid(&cache, 1, || None));
         assert!(cached_by_pid(&cache, 1, || Some(true)));
         assert!(cached_by_pid(&cache, 1, || panic!("cached")));
+    }
+
+    #[test]
+    fn the_portal_is_the_last_resort() {
+        let s = situation(false, || true, || false, || false, || true);
+        assert_eq!(s, CaptureSituation::Portal);
     }
 }

@@ -12,6 +12,8 @@ mod screencopy;
 mod toplevels;
 mod wayland;
 
+pub(super) use self::place::randr_monitors;
+
 use wayland_client::Proxy;
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1;

@@ -14,7 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type PlatformCapabilities = {
   persistentCredentials: boolean;
-  capture: "x11" | "kdeWayland" | "wlroots" | "unsupportedWayland";
+  capture: "x11" | "kdeWayland" | "wlroots" | "portal" | "unsupportedWayland";
 };
 
 // Optimistic default for the brief moment before the backend answers.
