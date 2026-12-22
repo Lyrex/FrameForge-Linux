@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
-import { ensureRivenWindow, rivenPlacement } from "./rivenWindow";
+import { ensureRivenWindow, isRivenWindowOpen, overlaysUseLogicalPixels, rivenPlacement } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
 import type { WarframeWindowRect } from "../types/tauri";
 
@@ -21,7 +21,7 @@ export function placeOverlay(label: string, x: number, y: number, w: number, h: 
   return invoke("place_overlay", { label, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
 }
 
-/** Falls back to a monitor when the game window has no rect. In physical pixels. */
+/** Falls back to a monitor when the game window has no rect. In physical pixels, on niri logical. */
 export async function gameRectOrMonitor(): Promise<WarframeWindowRect> {
   try {
     return await invoke<WarframeWindowRect>("get_warframe_window_rect");
@@ -30,7 +30,8 @@ export async function gameRectOrMonitor(): Promise<WarframeWindowRect> {
     try {
       // sway's XWayland marks no monitor as primary.
       const m = (await primaryMonitor()) ?? (await availableMonitors())[0];
-      if (m) return [m.position.x, m.position.y, m.size.width, m.size.height];
+      const f = m && await overlaysUseLogicalPixels ? m.scaleFactor : 1;
+      if (m) return [Math.round(m.position.x / f), Math.round(m.position.y / f), Math.round(m.size.width / f), Math.round(m.size.height / f)];
     } catch {}
     return [0, 0, 1920, 1080];
   }
@@ -85,6 +86,10 @@ async function ensurePlacedRiven(): Promise<{ win: import("@tauri-apps/api/webvi
     } catch {}
   }
   return result;
+}
+
+export async function resizeRivenForScale(): Promise<void> {
+  if (isRivenWindowOpen()) await ensurePlacedRiven();
 }
 
 export async function showRivenOverlay(): Promise<void> {

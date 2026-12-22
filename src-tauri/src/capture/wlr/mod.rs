@@ -77,7 +77,7 @@ pub(super) fn grab_bgra() -> Result<(Vec<u8>, u32, u32), String> {
 
 pub(super) fn window_rect() -> Result<Rect, String> {
     if crate::overlay_layer::active() {
-        place::gdk_rect()
+        place::logical_rect()
     } else {
         place::xwayland_rect()
     }

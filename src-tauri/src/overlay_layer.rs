@@ -78,6 +78,13 @@ pub(crate) fn choose() -> bool {
         .is_some()
 }
 
+/// Whether the frontend places overlays in logical pixels. Monitors of unlike
+/// scale overlap in physical ones, which X11's single scale never lets happen.
+#[tauri::command]
+pub(crate) fn overlays_use_logical_pixels() -> bool {
+    active()
+}
+
 pub(crate) fn active() -> bool {
     LAYER_SHELL.get().is_some_and(Option::is_some)
 }
@@ -110,6 +117,9 @@ pub(crate) fn prepare(window: &WebviewWindow, after: AfterHinting) {
         // comes, and nothing is drawn.
         gtk_window.set_size_request(width, height);
         gtk_window.set_resizable(false);
+        // tao gives an undecorated Wayland window an empty title bar. GTK then
+        // resets the input region with every resize, which undoes click-through.
+        gtk_window.set_titlebar(None::<&gtk::Widget>);
         let raw = gtk_window.upcast_ref::<gtk::Window>().to_glib_none().0;
         // SAFETY: a live GtkWindow, on GTK's thread.
         unsafe {
