@@ -1200,20 +1200,20 @@ pub(crate) async fn capture_reward_items(
     catalog: std::sync::Arc<Vec<(String, String)>>,
     squad_size: std::sync::Arc<std::sync::Mutex<Option<SquadHint>>>,
     squad_names: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-) -> Option<RewardOcrResult> {
+) -> Result<RewardOcrResult, String> {
     let state = app.state::<AppState>();
     let frame = std::sync::Arc::clone(&state.last_ocr_frame);
     let debug_root = state.debug_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (pixels, width, capture_height, game_height, capture_info) =
-            crate::ocr::capture_warframe_reward_area()?;
+            crate::capture::capture_warframe_reward_area()?;
         // Keep the source frame for diagnostics without another GPU readback.
         if let Ok(mut cached) = frame.lock() {
             *cached = Some((pixels.clone(), width, capture_height));
         }
         let hint_squad_size = squad_size.lock().ok().and_then(|hint| *hint);
         let player_names = squad_names.lock().map(|names| names.clone()).unwrap_or_default();
-        Some(ocr::extract_reward_items_twophase(OcrParams {
+        Ok(ocr::extract_reward_items_twophase(OcrParams {
             pixels: &pixels,
             pix_w: width,
             pix_h: capture_height,
@@ -1226,8 +1226,7 @@ pub(crate) async fn capture_reward_items(
         }))
     })
     .await
-    .ok()
-    .flatten()
+    .unwrap_or_else(|e| Err(format!("Capture task failed: {e}")))
 }
 
 /// Save a game-window screenshot the instant the EE.log trigger fires, before any
@@ -1248,7 +1247,7 @@ pub(crate) fn schedule_trigger_moment_capture(
     let folder = diag_dir.lock().ok().and_then(|guard| guard.clone());
     if let Some(folder) = folder {
         tauri::async_runtime::spawn_blocking(move || {
-            if let Some((pixels, width, height)) = crate::ocr::capture_warframe_pixels().ok() {
+            if let Some((pixels, width, height)) = crate::capture::capture_warframe_pixels().ok() {
                 let _ = write_bmp(&folder.join("trigger_moment.bmp"), &pixels, width, height);
             }
         });
@@ -1343,18 +1342,19 @@ pub(crate) fn log_reward_capture_failed(
     app: &tauri::AppHandle,
     attempt: u32,
     ts: &str,
+    reason: &str,
     session_log_path: &std::path::Path,
     last_path: &std::path::Path,
 ) -> u64 {
     let entry = format!(
         "[STEP 2] OCR ATTEMPT #{}\n\
          ├─ Time     : {}\n\
-         └─ RESULT   : capture failed — Warframe window not found\n\
+         └─ RESULT   : capture failed — {}\n\
             Retrying in 500ms…\n\n",
-        attempt, ts
+        attempt, ts, reason
     );
     let _ = append_to_file(session_log_path, &entry);
-    let _ = std::fs::write(last_path, format!("=== {} ===\nCapture failed (window not found?)\n", ts));
+    let _ = std::fs::write(last_path, format!("=== {} ===\nCapture failed: {}\n", ts, reason));
     let _ = app.emit(events::FF_STATUS, "⚠️ Capture failed");
     500
 }

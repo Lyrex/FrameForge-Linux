@@ -355,17 +355,6 @@ export default function Overlay() {
     return sessionRef.current;
   };
 
-  // Force document-level transparency — only runs when this overlay window mounts,
-  // never in the main app. The Tailwind entry sets background on html/#root which
-  // overrides the body-only rule, so we clear it via JS here.
-  useEffect(() => {
-    const important = (el: HTMLElement | null) => {
-      if (el) el.style.setProperty('background', 'transparent', 'important');
-    };
-    important(document.documentElement);
-    important(document.getElementById('root'));
-  }, []);
-
   useEffect(() => {
       logRelicFe("[OV] Overlay.tsx useEffect start");
     let pendingEvent: RelicRewardsPayload | null = null;

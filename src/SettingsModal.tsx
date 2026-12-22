@@ -24,6 +24,7 @@ import type { SettingsPatch } from "./types/tauri";
 import { OVERLAY_OFFSET_LIMIT, clampOverlayOffset } from "./types/settings";
 import type { FilterPresetModule, FilterPresetSettings } from "./types/filterPresets";
 import type { FoundryFilters, InventoryFilters, MarketFilters, RelicFilters } from "./types/filters";
+import type { PlatformCapabilities } from "./lib/platform";
 import { ROW_CLASS, ROW_INFO_CLASS, ROW_LABEL_CLASS, ROW_DESC_CLASS, SECTION_CLASS, SECTION_TITLE_CLASS, SECTION_MSG_CLASS } from "./shared/settingsStyles";
 
 type SettingsTab = "general" | "overlays" | "market" | "filters" | "accessibility" | "notifications" | "data" | "debugging";
@@ -34,6 +35,13 @@ type ArchonShards = Record<string, ArchonShard[]>;
 const SELECT_CLASS = "shrink-0 cursor-pointer rounded-5 border border-border bg-surface px-2 py-0.75 text-12 text-foreground [color-scheme:dark] hover:border-accent/50 focus:border-accent focus:outline-none";
 const STEP_BTN_CLASS = "flex min-w-0 cursor-pointer items-center justify-center border-0 border-border bg-white/3 p-0 text-6 leading-none text-muted first:border-b hover:bg-accent/18 hover:text-accent focus-visible:outline focus-visible:outline-accent focus-visible:-outline-offset-1";
 const DEBUG_TABLE_CLASS = "grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-2 gap-y-3";
+const CAPTURE_LABELS = {
+  x11: "X11 (the game runs through XWayland or X11, or is not running)",
+  kdeWayland: "KDE Wayland (native Wayland game)",
+  wlroots: "wlroots Wayland (native Wayland game on sway, Hyprland, niri, river, labwc or COSMIC)",
+  portal: "Screen sharing (native Wayland game). Choose the Warframe window here before you play, or the desktop asks over the game at the first capture.",
+  unsupportedWayland: "Native Wayland game on a desktop FrameForge cannot capture: it offers no screen-sharing portal. Remove the Proton Wayland launch option.",
+};
 const TOGGLE_BUTTON_CLASS = "min-w-16";
 const toggleButtonClass = (active: boolean) => TOGGLE_BUTTON_CLASS + (active ? " border-accent! bg-accent/15!" : "");
 const disabledClass = (disabled: boolean, debugOpacity = false) => disabled ? debugOpacity ? " opacity-40 pointer-events-none" : " opacity-45 pointer-events-none" : "";
@@ -113,6 +121,8 @@ export default function SettingsModal(props: SettingsModalProps) {
   const [relicPickTestEra, setRelicPickTestEra] = useState("LITH");
   const [relicPickTestResult, setRelicPickTestResult] = useState<string | null>(null);
   const [eeLogTail, setEeLogTail] = useState<string | null>(null);
+  // The game can start or switch driver while Settings is closed, so ask again on each visit.
+  const [capture, setCapture] = useState<PlatformCapabilities["capture"]>("x11");
   const [debugCatEnabled, setDebugCatEnabled] = useState(false);
   const [blobLogSize, setBlobLogSize] = useState(0);
   const [apiLogSize, setApiLogSize] = useState(0);
@@ -132,6 +142,7 @@ export default function SettingsModal(props: SettingsModalProps) {
   useEffect(() => {
     if (settingsTab !== "debugging") return;
     reloadDebugSizes();
+    invoke<PlatformCapabilities>("get_platform_capabilities").then(c => setCapture(c.capture)).catch(() => {});
     const id = setInterval(reloadDebugSizes, 60_000);
     return () => clearInterval(id);
   }, [settingsTab]); // eslint-disable-line
@@ -950,6 +961,17 @@ export default function SettingsModal(props: SettingsModalProps) {
                 <div className={SECTION_CLASS}>
                   <div className={SECTION_TITLE_CLASS}>Diagnostics</div>
                   <div className={DEBUG_TABLE_CLASS}>
+
+                    {/* Capture backend */}
+                    <div className={ROW_INFO_CLASS}>
+                      <span className={ROW_LABEL_CLASS}>Screen Capture</span>
+                      <span className={ROW_DESC_CLASS}>{CAPTURE_LABELS[capture]}</span>
+                    </div>
+                    {capture === "portal"
+                      ? <SecondaryButton onClick={() => invoke("choose_shared_window").catch(notifyFailure("Could not open the share dialog"))}>Choose Window</SecondaryButton>
+                      : <div />}
+                    <div />
+                    <div />
 
                     {/* Overlay Log */}
                     <div className={ROW_INFO_CLASS}>

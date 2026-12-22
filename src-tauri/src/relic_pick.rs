@@ -3,7 +3,7 @@ use tracing::{debug, info, warn};
 use tauri::{Emitter, Manager, State};
 use crate::app_state::AppState;
 use std::sync::atomic::Ordering;
-use crate::{db, events, log_parser, overlay_linux};
+use crate::{db, events, log_parser, overlay_layer, overlay_linux};
 use crate::wfcd::{RecipeComponent, RelicReward, WfcdItem};
 
 
@@ -78,7 +78,7 @@ pub(crate) fn test_arbitration_overlay(app: tauri::AppHandle) -> String {
 
 /// Debug: run OCR on the top-left quarter of the Warframe window and report the detected era.
 #[tracing::instrument(level = "debug", skip_all)]
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn debug_detect_fissure_era() -> String {
     match crate::ocr::detect_fissure_era() {
         Some(era) => format!("Detected era: {}", era),
@@ -341,6 +341,12 @@ pub(crate) fn show_overlay_window(
     use tauri::Manager;
     let win = app.get_webview_window("relic-overlay")
         .ok_or_else(|| "relic-overlay window not found".to_string())?;
+    if overlay_layer::active() {
+        let (off_x, off_y) = saved_offset(&app, "relic");
+        let at = |v: i32, off: f64| v + off.round() as i32;
+        overlay_layer::place(&win, [at(x, off_x), at(y, off_y), w as i32, h as i32]);
+        return win.show().map_err(|e| e.to_string());
+    }
     let _ = win.set_size(tauri::Size::Physical(
         tauri::PhysicalSize { width: w, height: h }
     ));
@@ -378,6 +384,26 @@ pub(crate) fn show_overlay_window(
     }
 
     Ok(())
+}
+
+#[tracing::instrument(level = "debug", skip_all)]
+#[tauri::command]
+pub(crate) fn place_overlay(
+    app: tauri::AppHandle,
+    label: &str,
+    x: i32, y: i32, w: i32, h: i32,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let win = app
+        .get_webview_window(label)
+        .ok_or_else(|| format!("{label} window not found"))?;
+    if overlay_layer::active() {
+        overlay_layer::place(&win, [x, y, w, h]);
+        return Ok(());
+    }
+    win.set_size(tauri::LogicalSize::new(w, h))
+        .and_then(|()| win.set_position(tauri::LogicalPosition::new(x, y)))
+        .map_err(|e| e.to_string())
 }
 
 /// Hide the relic-overlay window (visual "close" without destroying it).

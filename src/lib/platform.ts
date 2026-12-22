@@ -14,10 +14,11 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type PlatformCapabilities = {
   persistentCredentials: boolean;
+  capture: "x11" | "kdeWayland" | "wlroots" | "portal" | "unsupportedWayland";
 };
 
 // Optimistic default for the brief moment before the backend answers.
-let current: PlatformCapabilities = { persistentCredentials: true };
+let current: PlatformCapabilities = { persistentCredentials: true, capture: "x11" };
 const ready = invoke<PlatformCapabilities>("get_platform_capabilities")
   .then(capabilities => (current = capabilities))
   .catch(() => current);

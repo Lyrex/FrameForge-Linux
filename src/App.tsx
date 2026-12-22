@@ -77,6 +77,15 @@ const IS_RELIC_PICK_OVERLAY = _params.has("relicpickoverlay") || _hash === "#rel
 const IS_ARBITRATION_OVERLAY = _params.has("arbitrationoverlay") || _hash === "#arbitrationoverlay" || _winLabel === "arbitration-overlay";
 const IS_ANY_OVERLAY = IS_ARBITRATION_OVERLAY || IS_OVERLAY || IS_MODULAR || IS_RIVEN_OVERLAY || IS_RELIC_PICK_OVERLAY;
 
+// The stylesheet paints html and #root with the app background, which would
+// leave an opaque block over the game wherever an overlay has no content. The
+// modular popout is an ordinary window and keeps it.
+if (IS_ANY_OVERLAY && !IS_MODULAR) {
+  for (const el of [document.documentElement, document.getElementById("root")]) {
+    el?.style.setProperty("background", "transparent", "important");
+  }
+}
+
 // Overlay windows return from the router before any hook can run, which rules
 // out applying the scale from an effect.
 applyScale(IS_ANY_OVERLAY);

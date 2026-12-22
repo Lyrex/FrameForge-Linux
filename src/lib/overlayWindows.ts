@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { LogicalPosition, LogicalSize, availableMonitors } from "@tauri-apps/api/window";
+import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window";
 import { TAURI_COMMANDS, TAURI_EVENTS } from "../constants/tauri";
-import { ensureRivenWindow, rivenPlacement } from "./rivenWindow";
+import { ensureRivenWindow, isRivenWindowOpen, overlaysUseLogicalPixels, rivenPlacement } from "./rivenWindow";
 import { overlayScale } from "./uiScale";
+import type { WarframeWindowRect } from "../types/tauri";
 
 // A lost diagnostics line must never interrupt the relic overlay.
 export const logRelicFe = (msg: string) => invoke(TAURI_COMMANDS.LOG_RELIC_FE, { msg }).catch(() => {});
@@ -11,18 +12,26 @@ export const logRelicFe = (msg: string) => invoke(TAURI_COMMANDS.LOG_RELIC_FE, {
 // The next trigger positions the relic overlay again regardless.
 export const parkRelicOverlay = () => invoke(TAURI_COMMANDS.MOVE_OVERLAY_OFFSCREEN).catch(() => {});
 
-type Rect = [number, number, number, number];
 let rewardPreviewRequest = 0;
 let pickPreviewRequest = 0;
 let rivenPreviewRequest = 0;
 
-async function rectOrScreen(): Promise<Rect> {
+/** In logical pixels. The window's own setters do nothing to the layer surfaces niri gets. */
+export function placeOverlay(label: string, x: number, y: number, w: number, h: number): Promise<void> {
+  return invoke("place_overlay", { label, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+}
+
+/** Falls back to a monitor when the game window has no rect. In physical pixels, on niri logical. */
+export async function gameRectOrMonitor(): Promise<WarframeWindowRect> {
   try {
-    return await invoke<Rect>("get_warframe_window_rect");
-  } catch {
+    return await invoke<WarframeWindowRect>("get_warframe_window_rect");
+  } catch (e) {
+    logRelicFe(`[APP] no game window rect (${e}), placing the overlay on a monitor`);
     try {
-      const m = (await availableMonitors())[0];
-      if (m) return [m.position.x, m.position.y, m.size.width, m.size.height];
+      // sway's XWayland marks no monitor as primary.
+      const m = (await primaryMonitor()) ?? (await availableMonitors())[0];
+      const f = m && await overlaysUseLogicalPixels ? m.scaleFactor : 1;
+      if (m) return [Math.round(m.position.x / f), Math.round(m.position.y / f), Math.round(m.size.width / f), Math.round(m.size.height / f)];
     } catch {}
     return [0, 0, 1920, 1080];
   }
@@ -30,7 +39,7 @@ async function rectOrScreen(): Promise<Rect> {
 
 export async function showRewardOverlay(): Promise<void> {
   const request = ++rewardPreviewRequest;
-  const [wx, wy, ww, wh] = await rectOrScreen();
+  const [wx, wy, ww, wh] = await gameRectOrMonitor();
   if (request !== rewardPreviewRequest) return;
   const offsetY = Math.round(wh * 0.60);
   const stripH = Math.min(Math.round(wh * 0.30 * overlayScale()), wh - offsetY);
@@ -66,18 +75,21 @@ export async function hidePickOverlay(): Promise<void> {
   await emit(TAURI_EVENTS.RELIC_PICK_PREVIEW_CLOSE, {});
 }
 
-async function ensurePlacedRiven(hidden = false): Promise<{ win: import("@tauri-apps/api/webviewWindow").WebviewWindow; fresh: boolean } | null> {
-  const [wx, wy, , wh] = await rectOrScreen();
-  const result = await ensureRivenWindow(wx, wy, wh, hidden);
+async function ensurePlacedRiven(): Promise<{ win: import("@tauri-apps/api/webviewWindow").WebviewWindow; fresh: boolean } | null> {
+  const [wx, wy, , wh] = await gameRectOrMonitor();
+  const result = await ensureRivenWindow(wx, wy, wh);
   if (!result) return null;
   if (!result.fresh) {
     try {
       const p = await rivenPlacement(wx, wy, wh);
-      await result.win.setPosition(new LogicalPosition(p.x, p.y));
-      await result.win.setSize(new LogicalSize(p.width, p.height));
+      await placeOverlay(result.win.label, p.x, p.y, p.width, p.height);
     } catch {}
   }
   return result;
+}
+
+export async function resizeRivenForScale(): Promise<void> {
+  if (isRivenWindowOpen()) await ensurePlacedRiven();
 }
 
 export async function showRivenOverlay(): Promise<void> {
@@ -91,7 +103,7 @@ export async function hideRivenOverlay(): Promise<void> {
 
 export async function showRivenDummy(): Promise<void> {
   const request = ++rivenPreviewRequest;
-  const placed = await ensurePlacedRiven(true);
+  const placed = await ensurePlacedRiven();
   if (!placed) return;
   if (placed.fresh) {
     const ready = await new Promise<boolean>(resolve => {
