@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { overlayScale } from "../lib/uiScale";
-import { gameRectOrMonitor, logRelicFe, parkRelicOverlay } from "../lib/overlayWindows";
+import { gameRectOrMonitor, logRelicFe, parkRelicOverlay, resizeRivenForScale } from "../lib/overlayWindows";
 import { notifyFailure } from "../lib/notices";
 import {
   ensureRivenWindow,
@@ -10,7 +10,6 @@ import {
   getRivenRollCount,
   incrementRivenRollCount,
   rivenWinHide,
-  resizeRivenForScale,
   setRivenLastTriggerMs,
   setRivenManualTrigger,
 } from "../lib/rivenWindow";

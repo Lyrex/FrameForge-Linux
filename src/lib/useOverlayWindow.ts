@@ -50,8 +50,8 @@ export function useOverlayWindow(
       const [dx, dy] = offsetRef.current;
       await placeOverlay(
         win.label,
-        Math.max(0, x + dx),
-        Math.max(0, gy / f + TOP_MARGIN + dy),
+        Math.max(Math.min(0, gx / f), x + dx),
+        Math.max(Math.min(0, gy / f), gy / f + TOP_MARGIN + dy),
         w, h,
       );
     } catch {}

@@ -78,7 +78,7 @@ pub(crate) fn test_arbitration_overlay(app: tauri::AppHandle) -> String {
 
 /// Debug: run OCR on the top-left quarter of the Warframe window and report the detected era.
 #[tracing::instrument(level = "debug", skip_all)]
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn debug_detect_fissure_era() -> String {
     match crate::ocr::detect_fissure_era() {
         Some(era) => format!("Detected era: {}", era),
@@ -342,8 +342,10 @@ pub(crate) fn show_overlay_window(
     let win = app.get_webview_window("relic-overlay")
         .ok_or_else(|| "relic-overlay window not found".to_string())?;
     if overlay_layer::active() {
-        show_band_layer(&app, &win, [x, y], [w, h]);
-        return Ok(());
+        let (off_x, off_y) = saved_offset(&app, "relic");
+        let at = |v: i32, off: f64| v + off.round() as i32;
+        overlay_layer::place(&win, [at(x, off_x), at(y, off_y), w as i32, h as i32]);
+        return win.show().map_err(|e| e.to_string());
     }
     let _ = win.set_size(tauri::Size::Physical(
         tauri::PhysicalSize { width: w, height: h }
@@ -384,30 +386,6 @@ pub(crate) fn show_overlay_window(
     Ok(())
 }
 
-/// The band's window has been on no monitor before its first show, so its own
-/// scale factor is not the game's; the monitor under the rect has the right one.
-fn show_band_layer(app: &tauri::AppHandle, win: &tauri::WebviewWindow, at: [i32; 2], size: [u32; 2]) {
-    let scale = win
-        .available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .find(|m| {
-            let (p, s) = (m.position(), m.size());
-            (p.x..p.x + s.width as i32).contains(&at[0]) && (p.y..p.y + s.height as i32).contains(&at[1])
-        })
-        .map_or(1.0, |m| m.scale_factor());
-    let (off_x, off_y) = saved_offset(app, "relic");
-    let rect = [
-        f64::from(at[0]) / scale + off_x,
-        f64::from(at[1]) / scale + off_y,
-        f64::from(size[0]) / scale,
-        f64::from(size[1]) / scale,
-    ];
-    overlay_layer::place(win, rect.map(|v| v.round() as i32));
-    let _ = win.show();
-}
-
-/// Put an overlay at a rect of the logical desktop.
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn place_overlay(

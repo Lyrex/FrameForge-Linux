@@ -634,6 +634,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             diagnostics::log_relic_fe,
             relic_pick::show_overlay_window,
             relic_pick::place_overlay,
+            overlay_layer::overlays_use_logical_pixels,
             relic_pick::move_overlay_offscreen,
             diagnostics::get_diag_folder_size,
             diagnostics::clear_diag_folder,

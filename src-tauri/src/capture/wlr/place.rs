@@ -213,16 +213,8 @@ fn rect_of(placed: &Placement) -> Result<Rect, String> {
     }
 }
 
-/// The game's rect in the pixels GDK gives a Wayland client: logical ones
-/// times the output's integer scale.
-pub(super) fn gdk_rect() -> Result<Rect, String> {
-    let (placed, _) = locate()?;
-    let rect = rect_of(&placed)?;
-    let scale = output_layout()?
-        .into_iter()
-        .find(|o| o.name == placed.output)
-        .map_or(1, |o| o.scale);
-    Ok(rect.map(|v| v * scale))
+pub(super) fn logical_rect() -> Result<Rect, String> {
+    rect_of(&locate()?.0)
 }
 
 /// The game's rect in XWayland pixels, the space the X11 backend reports in.
