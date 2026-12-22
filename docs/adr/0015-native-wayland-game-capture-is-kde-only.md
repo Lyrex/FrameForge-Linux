@@ -4,7 +4,8 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted. Amended by 16, which adds wlroots-family compositors.
+Accepted. Amended by 16, which adds wlroots-family compositors, and by 19,
+which adds the portal.
 
 ## Context
 

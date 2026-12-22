@@ -164,7 +164,7 @@ pub(super) fn locate() -> Result<(Placement, usize), String> {
     })
 }
 
-fn randr_monitors() -> Result<Vec<(String, Rect)>, String> {
+pub(in crate::capture) fn randr_monitors() -> Result<Vec<(String, Rect)>, String> {
     let (conn, screen) =
         xcb::Connection::connect_with_extensions(None, &[xcb::Extension::RandR], &[])
             .map_err(|e| format!("Cannot connect to the X server: {e}"))?;

@@ -39,7 +39,8 @@ const CAPTURE_LABELS = {
   x11: "X11 (the game runs through XWayland or X11, or is not running)",
   kdeWayland: "KDE Wayland (native Wayland game)",
   wlroots: "wlroots Wayland (native Wayland game on sway, Hyprland, niri, river, labwc or COSMIC)",
-  unsupportedWayland: "Native Wayland game on a desktop FrameForge cannot capture. Needs KDE Plasma 6.8 or newer or a wlroots-family compositor (sway, Hyprland, niri, river, labwc, COSMIC), or remove the Proton Wayland launch option.",
+  portal: "Screen sharing (native Wayland game). Choose the Warframe window here before you play, or the desktop asks over the game at the first capture.",
+  unsupportedWayland: "Native Wayland game on a desktop FrameForge cannot capture: it offers no screen-sharing portal. Remove the Proton Wayland launch option.",
 };
 const TOGGLE_BUTTON_CLASS = "min-w-16";
 const toggleButtonClass = (active: boolean) => TOGGLE_BUTTON_CLASS + (active ? " border-accent! bg-accent/15!" : "");
@@ -966,7 +967,9 @@ export default function SettingsModal(props: SettingsModalProps) {
                       <span className={ROW_LABEL_CLASS}>Screen Capture</span>
                       <span className={ROW_DESC_CLASS}>{CAPTURE_LABELS[capture]}</span>
                     </div>
-                    <div />
+                    {capture === "portal"
+                      ? <SecondaryButton onClick={() => invoke("choose_shared_window").catch(notifyFailure("Could not open the share dialog"))}>Choose Window</SecondaryButton>
+                      : <div />}
                     <div />
                     <div />
 
