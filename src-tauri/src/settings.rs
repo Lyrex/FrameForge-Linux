@@ -87,8 +87,14 @@ fn merge_settings(path: &std::path::Path, apply: impl FnOnce(&mut serde_json::Ma
 #[tracing::instrument(level = "debug", skip_all)]
 #[tauri::command]
 pub(crate) fn save_settings(app: tauri::AppHandle, state: State<AppState>, json: String) -> Result<(), String> {
+    let excluded = crate::mastery::excluded_classes(&state.settings_path);
     merge_patch(&state.settings_path, &json)?;
     app.emit(events::SETTINGS_UPDATED, ()).ok();
+    // Every save would otherwise make each window reload the whole catalogue.
+    if crate::mastery::excluded_classes(&state.settings_path) != excluded {
+        let count = state.wfcd_items.lock().unwrap_or_else(|e| e.into_inner()).len();
+        app.emit(events::CATALOGUE_UPDATED, count).ok();
+    }
     Ok(())
 }
 

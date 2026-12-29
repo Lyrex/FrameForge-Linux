@@ -160,12 +160,6 @@
         "tradeable_wfm": false
     },
     {
-        "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/AmbassadorReceiverBlueprint",
-        "name": "Ambassador Receiver Blueprint",
-        "category": "Blueprints",
-        "tradeable_wfm": false
-    },
-    {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/InfTransformClawsWeaponBladeBlueprint",
         "name": "Keratinos Blades Blueprint",
         "category": "Blueprints",
@@ -1195,31 +1189,31 @@
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/DuelistBowBlueprint",
-        "name": "Cintra Blueprint",
+        "name": "Nunchasa Blueprint",
         "category": "Blueprints",
         "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowGrip",
-        "name": "Cintra Grip",
+        "name": "Nunchasa Grip",
         "category": "Blueprints",
         "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowLowerLimb",
-        "name": "Cintra Lower Limb",
+        "name": "Nunchasa Lower Limb",
         "category": "Blueprints",
         "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowString",
-        "name": "Cintra String",
+        "name": "Nunchasa String",
         "category": "Blueprints",
         "tradeable_wfm": false
     },
     {
         "path": "/Lotus/Types/Recipes/Weapons/WeaponParts/DuelistBowUpperLimb",
-        "name": "Cintra Upper Limb",
+        "name": "Nunchasa Upper Limb",
         "category": "Blueprints",
         "tradeable_wfm": false
     },

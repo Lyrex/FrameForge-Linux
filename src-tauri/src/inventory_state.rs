@@ -918,3 +918,36 @@ mod inventory_quantity_tests {
         assert!(!cache(&blob).items.contains_key(ALIAS));
     }
 }
+
+#[cfg(test)]
+mod persist_inventory_state_cache_tests {
+    use super::{persist_inventory_state_cache, load_inventory_state_cache, CachedItem};
+
+    #[test]
+    fn concurrent_writers_do_not_lose_each_others_entries() {
+        let (_dir, path) = crate::cache::test_scratch("inventory-concurrent-writers");
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let path = &path;
+                s.spawn(move || {
+                    for i in 0..25 {
+                        let unique_name = format!("item_{t}_{i}");
+                        let _ = persist_inventory_state_cache(path, |inv| {
+                            inv.items.entry(unique_name.clone())
+                                .or_insert_with(|| CachedItem { unique_name, ..Default::default() })
+                                .wfm_price = Some(i);
+                        });
+                    }
+                });
+            }
+        });
+        let cache = load_inventory_state_cache(&path);
+        for t in 0..8 {
+            for i in 0..25u32 {
+                let key = format!("item_{t}_{i}");
+                let entry = cache.items.get(&key).unwrap_or_else(|| panic!("lost {key}"));
+                assert_eq!(entry.wfm_price, Some(i));
+            }
+        }
+    }
+}

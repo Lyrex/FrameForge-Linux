@@ -8,6 +8,7 @@ import { useContextMenu, CtxMenu } from "./shared/CtxMenu";
 import { extractItemName } from "./lib/itemContext";
 import { matchesSearchTerms, splitSearchTerms } from "./lib/search";
 import { openWiki, copyWikiLink } from "./lib/wiki";
+import { isMaxed } from "./lib/maxed";
 import { useModularWindow } from "./hooks/useModularWindow";
 import { useSettings } from "./hooks/useSettings";
 import { useInventoryData } from "./hooks/useInventoryData";
@@ -204,7 +205,7 @@ export default function App() {
   const [foundryFilters, setFoundryFilters] = useState<FoundryFilters>(FOUNDRY_FILTERS_DEFAULT);
   const [marketFilters, setMarketFilters] = useState<MarketFilters>(MARKET_FILTERS_DEFAULT);
   const [relicFilters, setRelicFilters] = useState<RelicFilters>(RELIC_FILTERS_DEFAULT);
-  const { category, search, filterOwned, filterRecent, filterPrime, filterVaulted, filterUnvaulted, filterTradeable, filterRank, sortMode } = inventoryFilters;
+  const { category, search, filterOwned, filterRecent, filterPrime, filterVaulted, filterUnvaulted, filterTradeable, filterRank, filterMaxed, filterNonMaxed, sortMode } = inventoryFilters;
   const { bulkPrices, loaded: bulkPricesLoaded, error: bulkPricesError, refresh: refreshBulkPrices } = useBulkPrices();
   const platinumPriceStatus = bulkPricesError || (bulkPricesLoaded && bulkPrices.size === 0)
     ? "unavailable" as const
@@ -520,6 +521,7 @@ export default function App() {
         plat != null || (i.ducats != null && i.ducats > 0) || i.category === "Mods" || i.category === "Arcanes"
       );
       if (filterTradeable && !isTradeable) continue;
+      if ((filterMaxed || filterNonMaxed) && isMaxed(i, inventory[i.unique_name]?.mastery_rank, modCopiesMap[i.unique_name]) !== filterMaxed) continue;
       if (isDucatRatioSort) {
         if (platinumPriceStatus === "ready" && (!(plat != null && plat > 0) || !(i.ducats != null && i.ducats > 0))) continue;
       } else {
