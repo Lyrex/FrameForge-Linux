@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { LogicalSize, availableMonitors } from "@tauri-apps/api/window";
+import { availableMonitors } from "@tauri-apps/api/window";
 import { overlayScale } from "./uiScale";
 import { PREFERENCE_KEYS } from "../constants/preferences";
 import { DEFAULT_OVERLAY_OFFSETS, parseOverlayOffsets, type OverlayOffsets } from "../types/settings";
@@ -35,14 +35,8 @@ export function setRivenLastTriggerMs(ms: number) {
   _rivenLastTriggerMs = ms;
 }
 
-export async function resizeRivenForScale() {
-  const win = _rivenWin;
-  if (!win) return;
-  try {
-    const factor = await win.scaleFactor();
-    const cur = (await win.innerSize()).toLogical(factor);
-    await win.setSize(new LogicalSize(Math.round(300 * overlayScale()), cur.height));
-  } catch {}
+export function isRivenWindowOpen(): boolean {
+  return _rivenWin !== null;
 }
 
 export function rivenWinHide(reason = "rivenWinHide", log = true) {
@@ -62,12 +56,16 @@ function savedOffsets(): OverlayOffsets {
   }
 }
 
+/** On niri the game rect and the overlays share the compositor's logical pixels. */
+export const overlaysUseLogicalPixels = invoke<boolean>("overlays_use_logical_pixels").catch(() => false);
+
 /**
  * The Warframe rect arrives in physical pixels, but WebviewWindow takes
  * x/y/width/height in logical pixels, so it has to be divided by the scale
  * factor of the monitor holding that rect.
  */
-async function scaleFactorAt(x: number, y: number): Promise<number> {
+export async function scaleFactorAt(x: number, y: number): Promise<number> {
+  if (await overlaysUseLogicalPixels) return 1;
   try {
     const monitors = await availableMonitors();
     const hit = monitors.find(m =>
@@ -97,7 +95,7 @@ export async function rivenPlacement(
   };
 }
 
-export async function ensureRivenWindow(wx: number, wy: number, wh: number, hidden = false): Promise<{ win: WebviewWindow; fresh: boolean } | null> {
+export async function ensureRivenWindow(wx: number, wy: number, wh: number): Promise<{ win: WebviewWindow; fresh: boolean } | null> {
   // 1. Existing valid handle
   if (_rivenWin) return { win: _rivenWin, fresh: false };
 
@@ -109,8 +107,9 @@ export async function ensureRivenWindow(wx: number, wy: number, wh: number, hidd
     return { win: _rivenWin, fresh: false };
   }
 
-  // 3. Create fresh at the correct position. Settings previews stay hidden until
-  // their listener is ready so a cancelled preview cannot flash a scan window.
+  // 3. Create fresh at the correct position. The backend shows it once its
+  // stacking hints are written; mapped before that, a tiling compositor would
+  // tile it beside the game.
   try {
     const p = await rivenPlacement(wx, wy, wh);
     _rivenWin = new WebviewWindow("riven-overlay", {
@@ -118,7 +117,7 @@ export async function ensureRivenWindow(wx: number, wy: number, wh: number, hidd
       title: "FrameForge Riven",
       transparent: true, decorations: false,
       alwaysOnTop: true, skipTaskbar: true,
-      visible: !hidden,
+      visible: false,
       resizable: false, focus: false,
       x: p.x, y: p.y, width: p.width, height: p.height,
     });

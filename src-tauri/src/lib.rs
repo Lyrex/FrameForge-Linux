@@ -23,7 +23,9 @@ mod logging;
 mod mem_regions;
 mod memory_scanner;
 mod memory_scanner_linux;
+mod capture;
 mod ocr;
+mod overlay_layer;
 mod overlay_linux;
 mod paths;
 mod refresh;
@@ -148,8 +150,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // under XWayland (it is a Proton/Wine X11 client), so the overlay ends up in
     // the same coordinate space as the window it tracks.
     //
+    // niri is the exception: see `overlay_layer`.
+    //
     // Set before any GTK call, which for Tauri means before the builder runs.
-    if std::env::var_os("GDK_BACKEND").is_none() {
+    if overlay_layer::choose() {
+        std::env::set_var("GDK_BACKEND", "wayland");
+    } else if std::env::var_os("GDK_BACKEND").is_none() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
 
@@ -427,25 +433,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             // and the window is hidden again immediately so nothing flashes on
             // screen.
             if let Some(win) = app.get_webview_window("relic-overlay") {
-                let _ = win.show();
-                park_overlay_offscreen(app.handle(), "relic-overlay");
+                // A window that has been mapped cannot become a layer surface.
+                if !overlay_layer::active() {
+                    let _ = win.show();
+                    park_overlay_offscreen(app.handle(), "relic-overlay");
+                }
+                overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
                 {
                     // The band reports on the rewards and is never clicked, so
                     // the pointer belongs to the game underneath it.
                     let _ = win.set_ignore_cursor_events(true);
-                    overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
                 }
             }
 
-            // The picker turns on click-through from its page as soon as it
-            // mounts. On GTK that request unwraps the window's GdkWindow, which
-            // a never-mapped window does not have yet, and the panic aborts the
-            // app. Mapping it once here creates the GdkWindow before the page
-            // can ask.
-            if let Some(win) = app.get_webview_window("relic-pick-overlay") {
-                let _ = win.show();
-                park_overlay_offscreen(app.handle(), "relic-pick-overlay");
-                overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
+            // Created hidden. Hinting realises them, which the picker also needs
+            // for itself: its page turns on click-through as soon as it mounts,
+            // and on GTK that request unwraps the window's GdkWindow and aborts
+            // the app if there is none yet.
+            for label in ["relic-pick-overlay", "arbitration-overlay"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    overlay_linux::hint_before_map(&win, overlay_linux::AfterHinting::LeaveHidden);
+                }
             }
 
             // The riven panel is created from the frontend on demand and is on
@@ -625,6 +633,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             relic_pick::get_pending_relic_rewards,
             diagnostics::log_relic_fe,
             relic_pick::show_overlay_window,
+            relic_pick::place_overlay,
+            capture::choose_shared_window,
+            overlay_layer::overlays_use_logical_pixels,
             relic_pick::move_overlay_offscreen,
             diagnostics::get_diag_folder_size,
             diagnostics::clear_diag_folder,

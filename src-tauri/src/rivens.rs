@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use tauri::State;
 use crate::app_state::AppState;
 use crate::monitor::{append_to_file, now_hms};
-use crate::{cache, ocr};
+use crate::{cache, capture, ocr};
 
 // ─── Riven database ───────────────────────────────────────────────────────────
 
@@ -592,7 +592,7 @@ pub(crate) async fn ocr_riven_screen(state: State<'_, AppState>) -> Result<serde
         //     "FITS IN" / weapon label text can interfere with reading the card's bottom stats.
         let attempt_result = tokio::task::spawn_blocking(move || {
             let ts = now_hms();
-            let px = ocr::capture_warframe_pixels().map_err(|e| format!("Capture: {}", e))?;
+            let px = capture::capture_warframe_pixels().map_err(|e| format!("Capture: {}", e))?;
             let (pixels, w, h) = px;
             let full_text = ocr::ocr_pixels_rect(&pixels, w, h, 0.0, 1.0, 0.0, 0.82)
                 .unwrap_or_default();
@@ -665,7 +665,7 @@ pub(crate) async fn ocr_riven_screen(state: State<'_, AppState>) -> Result<serde
     let (left_text, right_text) = if is_comparison {
         let riven_log3 = riven_log.clone();
         let cols = tokio::task::spawn_blocking(move || {
-            match ocr::capture_warframe_pixels() {
+            match capture::capture_warframe_pixels() {
                 Ok((px, w, h)) => {
                     // Wider y range to catch element-icon stat lines near card bottom
                     let left  = ocr::ocr_pixels_rect(&px, w, h, 0.18, 0.44, 0.25, 0.84).unwrap_or_default();
