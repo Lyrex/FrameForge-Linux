@@ -16,6 +16,7 @@ import { useCatalog } from "./hooks/useCatalog";
 import type { ArchonShard, CatalogItem, CraftingJob, InventoryItem, RecipeComponent, RecipeComponentStatus, RecipeMap, RelicDropMap } from "./types/items";
 import type { CraftPlan } from "./types/mastery";
 import { recipeUnknown } from "./lib/unknownItem";
+import { isMaxed } from "./lib/maxed";
 import { componentStatus, craftableNow, craftRows, distinct, type CraftRow } from "./lib/craftPlan";
 import { usePlanCrafts } from "./shared/usePlanCrafts";
 import { CraftCounts } from "./shared/CraftCounts";
@@ -657,7 +658,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
     return () => clearTimeout(id);
   }, [inputSearch]); // eslint-disable-line
 
-  const { search, activeCat, filterPrime, filterNonPrime, filterVaulted, filterUnvaulted, filterMastered, filterUnmastered, filterOwned, filterUnowned, filterReady, filterLvlCap, ignoreFormaKuva } = filters;
+  const { search, activeCat, filterPrime, filterNonPrime, filterVaulted, filterUnvaulted, filterMaxed, filterNonMaxed, filterOwned, filterUnowned, filterReady, filterLvlCap, ignoreFormaKuva } = filters;
   const set = <K extends keyof FoundryFilters>(k: K, v: FoundryFilters[K]) => onFiltersChange({ ...filters, [k]: v });
 
   useEffect(() => {
@@ -686,13 +687,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       .filter(i => !filterNonPrime || (!i.name.includes("Prime") && i.vaulted == null))
       .filter(i => !filterVaulted   || i.vaulted === true)
       .filter(i => !filterUnvaulted || i.vaulted === false)
-      .filter(i => {
-        if (!filterMastered && !filterUnmastered) return true;
-        if (!i.masterable) return false; // WFCD says not masterable → exclude from both filters
-        const rank = inventory[i.unique_name]?.mastery_rank ?? 0;
-        const cap = effectiveMaxCap(i) ?? 30;
-        return filterMastered ? rank >= cap : rank < cap;
-      })
+      .filter(i => (!filterMaxed && !filterNonMaxed) || isMaxed(i, inventory[i.unique_name]?.mastery_rank) === filterMaxed)
       .filter(i => {
         if (!filterOwned && !filterUnowned) return true;
         if (ignoreFormaKuva && (i.name.includes("Forma") || i.name === "Kuva")) return filterOwned;
@@ -702,10 +697,10 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
       .filter(i => !filterReady || (inventory[i.unique_name]?.quantity ?? 0) === 0)
       .filter(i => !filterLvlCap || (i.max_level_cap != null && i.max_level_cap > 30));
   }, [craftable, activeCat, search, filterPrime, filterNonPrime, filterVaulted, filterUnvaulted,
-      filterMastered, filterUnmastered, filterOwned, filterUnowned, filterReady, filterLvlCap, ignoreFormaKuva,
+      filterMaxed, filterNonMaxed, filterOwned, filterUnowned, filterReady, filterLvlCap, ignoreFormaKuva,
       // Only pull in inventory when a filter that actually reads it is active.
       // Without this guard, every 10-second scanner update re-renders all 100+ cards.
-      (filterMastered || filterUnmastered || filterOwned || filterUnowned || filterReady) ? inventory : null,
+      (filterMaxed || filterNonMaxed || filterOwned || filterUnowned || filterReady) ? inventory : null,
   ]);
 
   // Tracked ids with no recipe stay visible so tracking never looks like data loss.
@@ -731,7 +726,7 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
   // Without this guard, every 10-second scan resets the page mid-browse.
   useEffect(() => { setPage(0); }, [ // eslint-disable-line
     activeCat, search, filterPrime, filterNonPrime, filterVaulted, filterUnvaulted,
-    filterMastered, filterUnmastered, filterOwned, filterUnowned, filterReady, filterLvlCap, ignoreFormaKuva,
+    filterMaxed, filterNonMaxed, filterOwned, filterUnowned, filterReady, filterLvlCap, ignoreFormaKuva,
     craftable, pageSize,
   ]);
   const pageCount = Math.ceil(visible.length / PAGE_SIZE);
@@ -830,8 +825,8 @@ export default function Foundry({ inventory, refreshKey, crafting, subsummedWarf
           <FilterChip active={ignoreFormaKuva} onClick={() => set("ignoreFormaKuva", !ignoreFormaKuva)} title="Treat Forma and Kuva as always owned when filtering">Ignore Forma/Kuva</FilterChip>
           <FilterChip active={filterReady} onClick={() => set("filterReady", !filterReady)}>⚡ Ready</FilterChip>
           <FilterSeparator />
-          <FilterChip active={filterMastered} onClick={() => onFiltersChange({ ...filters, filterMastered: !filterMastered, filterUnmastered: false })}>★ Mastered</FilterChip>
-          <FilterChip active={filterUnmastered} onClick={() => onFiltersChange({ ...filters, filterUnmastered: !filterUnmastered, filterMastered: false })}>☆ Unmastered</FilterChip>
+          <FilterChip active={filterMaxed} onClick={() => onFiltersChange({ ...filters, filterMaxed: !filterMaxed, filterNonMaxed: false })}>★ Maxed</FilterChip>
+          <FilterChip active={filterNonMaxed} onClick={() => onFiltersChange({ ...filters, filterNonMaxed: !filterNonMaxed, filterMaxed: false })}>☆ Non-maxed</FilterChip>
           <FilterSeparator />
           <FilterChip active={filterLvlCap} onClick={() => onFiltersChange({ ...filters, filterLvlCap: !filterLvlCap, ...(!filterLvlCap ? { activeCat: "All" } : {}) })}>Lvl &gt; 30</FilterChip>
           <FilterSeparator />

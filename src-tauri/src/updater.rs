@@ -6,6 +6,7 @@
 //! asked about.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::utils::{config::BundleType, platform::bundle_type};
@@ -45,7 +46,10 @@ fn applies_own_updates() -> bool {
 
 async fn find_update(app: &AppHandle) -> Result<Option<UpdateAvailable>, String> {
     let update = app
-        .updater()
+        .updater_builder()
+        // The plugin sets no timeout, so an unreachable host would hang the check.
+        .timeout(Duration::from_secs(30))
+        .build()
         .map_err(|e| e.to_string())?
         .check()
         .await

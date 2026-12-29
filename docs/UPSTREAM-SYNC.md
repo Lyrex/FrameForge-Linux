@@ -160,3 +160,14 @@ inside release squashes and closes them unmerged, so PR state is not evidence
 | v2.8.0 | Riven OCR reads the whole card without its border | #27 |
 | v4.7.0 | Arbitrations tab: schedule, alerts, run history | #71 |
 | v4.7.2 | Mastery tab replacing Weapons | #101 |
+| v4.9.2 | Items the community data lacks are named from DE's Public Export, one name per relic refinement | – |
+| v4.9.2 | API session scan reads a nonce on either side of the id and regions of any size | – |
+| v4.9.2 | One lock around every inventory cache rewrite | – |
+| v4.9.2 | Completed trades match a listing by exact name and rank, and undo adds the sold copies back | – |
+| v4.9.2 | A rejected riven listing switch puts the old listing back | – |
+| v4.9.2 | An empty required category fails the catalogue build | – |
+| v4.9.2 | Relic drops of several copies count as several | – |
+| v4.9.2 | Mod max rank on the market popup comes from the catalogue | – |
+| v4.9.2 | Image names cannot leave the image cache | – |
+| v4.9.2 | The settings load is retried once | – |
+| v4.9.2 | Repeated inventory payloads keep the previous objects | – |

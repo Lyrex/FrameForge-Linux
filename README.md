@@ -1,4 +1,4 @@
-# FrameForge `v4.9.1`
+# FrameForge `v4.10.1`
 
 A desktop companion for Warframe on Linux: inventory, crafting, market prices and relic overlays in one app.
 

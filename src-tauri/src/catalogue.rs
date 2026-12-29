@@ -19,6 +19,8 @@ pub struct CatalogItem {
     pub ducats: Option<u32>,
     pub mastery_req: Option<u32>,
     pub max_level_cap: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fusion_limit: Option<u32>,
     /// Whether levelling this item grants mastery XP (from WFCD).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub masterable: Option<bool>,
@@ -273,6 +275,23 @@ fn catalogue_cap(corrections: &HashMap<String, CorrectionEntry>, i: &WfcdItem) -
     } else { i.max_level_cap }
 }
 
+/// Applies the `masteryExclude` settings. Owned items stay, because Founders
+/// still have the ones nobody else can get.
+fn apply_mastery_exclude(
+    result: &mut Vec<CatalogItem>,
+    corrections: &HashMap<String, CorrectionEntry>,
+    settings_path: &std::path::Path,
+    owned: &HashMap<String, i64>,
+) {
+    let excluded = crate::mastery::excluded_classes(settings_path);
+    result.retain(|i| {
+        owned.get(&i.unique_name).is_some_and(|&n| n > 0)
+            || corrections.get(&i.unique_name)
+                .and_then(|c| c.unobtainable)
+                .is_none_or(|class| !excluded.contains(&class))
+    });
+}
+
 #[tracing::instrument(level = "info", skip_all)]
 fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
     // Clone data and release locks immediately — the catalog build below is O(n²)
@@ -362,6 +381,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
                 ducats:        *bp_ducats,
                 mastery_req:   None,
                 max_level_cap: None,
+                fusion_limit:  None,
                 masterable:    None,
                 tradeable_wfm: None,
                 source_type:   None,
@@ -391,7 +411,8 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
             ducats:        i.ducats,
             mastery_req:   i.mastery_req,
             max_level_cap: catalogue_cap(corrections, i),
-            masterable:    i.masterable,
+            fusion_limit:  i.fusion_limit,
+            masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
             tradeable_wfm: None,
             source_type:   None,
         });
@@ -414,6 +435,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
             ducats:        item.ducats,
             mastery_req:   item.mastery_req,
             max_level_cap: None,
+            fusion_limit:  None,
             masterable:    None,
             tradeable_wfm: None,
             source_type:   None,
@@ -426,6 +448,9 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
             .map(|c| c.category.as_deref() != Some("Ignored"))
             .unwrap_or(true)
     });
+
+    apply_mastery_exclude(&mut result, corrections, &state.settings_path,
+        &state.unique_quantities.lock().unwrap_or_else(|e| e.into_inner()));
 
     // ── Corrections: override name/category/tradeable_wfm ─────────────────────
     for item in result.iter_mut() {
@@ -459,6 +484,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
                 ducats:        None,
                 mastery_req:   None,
                 max_level_cap: None,
+                fusion_limit:  None,
                 masterable:    None,
                 tradeable_wfm: c.tradeable_wfm,
                 source_type:   None,
@@ -482,6 +508,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
             ducats:        None,
             mastery_req:   None,
             max_level_cap: None,
+            fusion_limit:  None,
             masterable:    None,
             tradeable_wfm: None,
             source_type:   None,
@@ -508,6 +535,7 @@ fn get_all_items_inner(state: &AppState) -> Vec<CatalogItem> {
                     ducats:        None,
                     mastery_req:   None,
                     max_level_cap: None,
+                    fusion_limit:  None,
                     masterable:    None,
                     tradeable_wfm: None,
                     source_type:   None,
@@ -837,6 +865,7 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
                 ducats:        i.ducats,
                 mastery_req:   i.mastery_req,
                 max_level_cap: catalogue_cap(corrections, i),
+                fusion_limit:  i.fusion_limit,
                 masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
                 tradeable_wfm: None,
                 source_type:   None,
@@ -864,6 +893,7 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
             ducats:        None,
             mastery_req:   None,
             max_level_cap: None,
+            fusion_limit:  None,
             masterable:    None,
             tradeable_wfm: c.tradeable_wfm,
             source_type:   None,
@@ -895,12 +925,16 @@ pub(crate) fn get_craftable_items(state: State<AppState>) -> Vec<CatalogItem> {
             ducats:        i.ducats,
             mastery_req:   i.mastery_req,
             max_level_cap: catalogue_cap(corrections, i),
+            fusion_limit:  i.fusion_limit,
             masterable:    mastery_rules::masterable(corrections.get(&i.unique_name), i.masterable, &i.unique_name),
             tradeable_wfm: None,
             source_type:   Some(source.to_string()),
         });
     }
 
+    drop(items);
+    apply_mastery_exclude(&mut result, corrections, &state.settings_path,
+        &state.unique_quantities.lock().unwrap_or_else(|e| e.into_inner()));
     result
 }
 
@@ -985,6 +1019,37 @@ fn dedup_known_aliases(mut items: Vec<WfcdItem>) -> Vec<WfcdItem> {
         }
     }
     items
+}
+
+#[cfg(test)]
+mod apply_mastery_exclude_tests {
+    use super::*;
+    use crate::mastery_rules::Unobtainable;
+
+    const EXCALIBUR: &str = "/Lotus/Powersuits/Excalibur/Excalibur";
+    const PRIME: &str = "/Lotus/Powersuits/Excalibur/ExcaliburPrime";
+
+    #[test]
+    fn an_excluded_item_leaves_the_catalogue_unless_it_is_owned() {
+        let (_dir, settings) = crate::cache::test_scratch("catalogue-mastery-exclude");
+        let corrections = HashMap::from([(PRIME.to_string(), CorrectionEntry {
+            path: PRIME.into(), unobtainable: Some(Unobtainable::Founders), ..Default::default()
+        })]);
+        for (founders, owned, expected) in [
+            (true, 0, vec![EXCALIBUR]),
+            (true, 1, vec![PRIME, EXCALIBUR]),
+            (false, 0, vec![PRIME, EXCALIBUR]),
+        ] {
+            std::fs::write(&settings, format!(r#"{{"masteryExclude":{{"founders":{founders}}}}}"#)).expect("scratch file is writable");
+            let mut items: Vec<CatalogItem> = [PRIME, EXCALIBUR].map(|path| CatalogItem {
+                unique_name: path.into(), name: path.into(), category: "Warframes".into(), image_name: None,
+                vaulted: None, ducats: None, mastery_req: None, max_level_cap: None, fusion_limit: None,
+                masterable: None, tradeable_wfm: None, source_type: None,
+            }).into();
+            apply_mastery_exclude(&mut items, &corrections, &settings, &HashMap::from([(PRIME.to_string(), owned)]));
+            assert_eq!(items.iter().map(|i| i.unique_name.as_str()).collect::<Vec<_>>(), expected, "founders {founders}, owned {owned}");
+        }
+    }
 }
 
 #[cfg(test)]

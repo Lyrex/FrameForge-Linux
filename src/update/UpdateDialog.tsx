@@ -16,6 +16,11 @@ interface Props {
 
 type Phase = "prompt" | "installing" | "installed" | "failed";
 
+// The plugin sets no timeouts, and the dialog cannot be dismissed while a
+// stalled download is pending.
+const CHECK_TIMEOUT_MS = 30_000;
+const INSTALL_TIMEOUT_MS = 600_000;
+
 const OVERLAY = `${MODAL_OVERLAY} z-200 bg-black/60`;
 const PANEL = "flex w-130 max-w-[calc(100vw-32px)] max-h-[calc(100vh-32px)] flex-col gap-3 rounded-10 border border-border bg-surface px-5 py-4.5 outline-none";
 const RELEASE_NOTES = "overflow-auto min-h-0 [overflow-wrap:anywhere] rounded-6 border border-border bg-black/25 px-3 py-2.5 text-12 leading-1.5 text-foreground [&>:first-child]:mt-0 [&>:last-child]:mb-0 [&_h1,&_h2,&_h3]:mt-3 [&_h1,&_h2,&_h3]:mb-1 [&_h1,&_h2,&_h3]:text-12 [&_h1,&_h2,&_h3]:font-bold [&_p]:my-1.5 [&_ul,&_ol]:my-1 [&_ul,&_ol]:pl-4.5 [&_ul]:list-disc [&_ol]:list-decimal [&_li]:my-0.5 [&_a]:text-accent [&_a]:no-underline hover:[&_a]:underline [&_pre]:whitespace-pre-wrap [&_code]:rounded-3 [&_code]:bg-white/6 [&_code]:px-1 [&_code]:py-px [&_code]:text-11";
@@ -56,9 +61,9 @@ export default function UpdateDialog({ update, onDismiss }: Props) {
     try {
       // The launch check reports the new version but keeps no handle on it,
       // so the manifest is fetched again to get one that can be downloaded.
-      const handle = await check();
+      const handle = await check({ timeout: CHECK_TIMEOUT_MS });
       if (!handle) throw new Error("the release is no longer published");
-      await handle.downloadAndInstall(e => setProgress(p => advance(p, e)));
+      await handle.downloadAndInstall(e => setProgress(p => advance(p, e)), { timeout: INSTALL_TIMEOUT_MS });
       // Only Linux gets this far. On Windows the plugin hands the downloaded
       // package to the installer and exits, and the installer starts the new
       // version itself, so there is no restart to offer.
